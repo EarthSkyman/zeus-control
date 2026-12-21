@@ -1,0 +1,1160 @@
+{
+  "accept-htlc-tlv-type": {
+    "help": "HTLC TLV type to accept (can be used multiple times)",
+    "default": null,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "addr": {
+    "help": "Set an IP address (v4 or v6) to listen on and announce to the network for incoming connections",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "alias": {
+    "help": "Up to 32-byte alias for node",
+    "default": null,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "allow-deprecated-apis": {
+    "help": "Enable deprecated options, JSONRPC commands, fields, etc. (default: true)",
+    "default": true,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "always-use-proxy": {
+    "help": "Use the proxy always (default: false)",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "announce-addr": {
+    "help": "Set an IP address (v4 or v6) or .onion v3 to announce, but not listen on",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "announce-addr-discovered": {
+    "help": "Explicitly turns IP discovery 'on' or 'off'. (default: auto)",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "announce-addr-discovered-port": {
+    "help": "Sets the public TCP port to use for announcing discovered IPs. (default: 9735)",
+    "default": 9735,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "askrene-max-threads": {
+    "help": "How many routes to calculate at once. Defaults to 4 (default: 4)",
+    "default": 4,
+    "section": "Payment routing algorithms",
+    "position": 4
+  },
+  "askrene-timeout": {
+    "help": "How many seconds to try before giving up on calculating a route. Defaults to 10 seconds (default: 10)",
+    "default": 10,
+    "section": "Payment routing algorithms",
+    "position": 4
+  },
+  "autoclean-cycle": {
+    "help": "Perform cleanup every given seconds (default: 3600)",
+    "default": 3600,
+    "section": "History retention and automatic cleanup",
+    "position": 7
+  },
+  "autoclean-expiredinvoices-age": {
+    "help": "How old do expired invoices have to be before deletion (0 = never)",
+    "default": null,
+    "section": "History retention and automatic cleanup",
+    "position": 7
+  },
+  "autoclean-failedforwards-age": {
+    "help": "How old do failed forwards have to be before deletion (0 = never)",
+    "default": null,
+    "section": "History retention and automatic cleanup",
+    "position": 7
+  },
+  "autoclean-failedpays-age": {
+    "help": "How old do failed pays have to be before deletion (0 = never)",
+    "default": null,
+    "section": "History retention and automatic cleanup",
+    "position": 7
+  },
+  "autoclean-networkevents-age": {
+    "help": "How old do networkevents have to be before deletion (0 = never) (default: 2592000)",
+    "default": 2592000,
+    "section": "History retention and automatic cleanup",
+    "position": 7
+  },
+  "autoclean-paidinvoices-age": {
+    "help": "How old do paid invoices have to be before deletion (0 = never)",
+    "default": null,
+    "section": "History retention and automatic cleanup",
+    "position": 7
+  },
+  "autoclean-succeededforwards-age": {
+    "help": "How old do successful forwards have to be before deletion (0 = never)",
+    "default": null,
+    "section": "History retention and automatic cleanup",
+    "position": 7
+  },
+  "autoclean-succeededpays-age": {
+    "help": "How old do successful pays have to be before deletion (0 = never)",
+    "default": null,
+    "section": "History retention and automatic cleanup",
+    "position": 7
+  },
+  "autoconnect-seeker-peers": {
+    "help": "Seeker autoconnects to maintain this minimum number of gossip peers (default: 10)",
+    "default": 10,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "autolisten": {
+    "help": "If true, listen on default port and announce if it seems to be a public interface (default: true)",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "bind-addr": {
+    "help": "Set an IP address (v4 or v6) to listen on, but not announce",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "bitcoin-cli": {
+    "help": "bitcoin-cli pathname",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "bitcoin-datadir": {
+    "help": "-datadir arg for bitcoin-cli",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "bitcoin-retry-timeout": {
+    "help": "how long to keep retrying to contact bitcoind before fatally exiting (default: 60)",
+    "default": 60,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "bitcoin-rpcclienttimeout": {
+    "help": "bitcoind RPC timeout in seconds during HTTP requests (default: 60)",
+    "default": 60,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "bitcoin-rpcconnect": {
+    "help": "bitcoind RPC host to connect to",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "bitcoin-rpcpassword": {
+    "help": "bitcoind RPC password",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "bitcoin-rpcport": {
+    "help": "bitcoind RPC host's port",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "bitcoin-rpcuser": {
+    "help": "bitcoind RPC username",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "bkpr-currency": {
+    "help": "Look up and record this currency on each event",
+    "default": null,
+    "section": "Plugins and accounting",
+    "position": 9
+  },
+  "bwatch-poll-interval": {
+    "help": "Milliseconds between chain polls (default: 30000) (default: 30000)",
+    "default": 30000,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "channel-fee-max-base-msat": {
+    "help": "Channel lease rates, maximum channel fee base we'll charge for funds routed through a leased channel.",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "channel-fee-max-proportional-thousandths": {
+    "help": "Channel lease rates, maximum proportional fee (in thousandths, or ppt) we'll charge for funds routed through a leased channel. Note: 1ppt = 1,000ppm",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "clear-plugins": {
+    "help": "Remove all plugins added before this option",
+    "default": false,
+    "section": "Plugins and accounting",
+    "position": 9
+  },
+  "clnrest-certs": {
+    "help": "Path for certificates (for https)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "clnrest-cors-origins": {
+    "help": "Cross origin resource sharing origins (default: *)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "clnrest-csp": {
+    "help": "Content security policy (CSP) for the server (default: default-src 'self'; font-src 'self'; img-src 'self' data:; frame-src 'self'; sty...)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "clnrest-host": {
+    "help": "REST server host (default: 127.0.0.1)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "clnrest-port": {
+    "help": "REST server port to listen",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "clnrest-protocol": {
+    "help": "REST server protocol (default: https)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "clnrest-swagger-root": {
+    "help": "Root path for Swagger UI (default: /)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "cltv-delta": {
+    "help": "Number of blocks for cltv_expiry_delta (default: 34)",
+    "default": 34,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "cltv-final": {
+    "help": "Number of blocks for final cltv_expiry (default: 18)",
+    "default": 18,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "commit-fee": {
+    "help": "Percentage of fee to request for their commitment (default: 100)",
+    "default": 100,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "commit-feerate-offset": {
+    "help": "Additional feerate per kw to apply to feerate updates as the channel opener (default: 5)",
+    "default": 5,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "commit-time": {
+    "help": "Time after changes before sending out COMMIT (default: 10)",
+    "default": 10,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "conf": {
+    "help": "Specify configuration file",
+    "default": null,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "currencyrate-add-source": {
+    "help": "A source for cln-currencyrate to fetch price data from in the format of `NAME,URL,MEMBERS`",
+    "default": null,
+    "section": "Plugins and accounting",
+    "position": 9
+  },
+  "currencyrate-disable-source": {
+    "help": "The name of the cln-currencyrate source to disable",
+    "default": null,
+    "section": "Plugins and accounting",
+    "position": 9
+  },
+  "daemon": {
+    "help": "Run in the background, suppress stdout/stderr",
+    "default": false,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "database-upgrade": {
+    "help": "Set to true to allow database upgrades even on non-final releases (WARNING: you won't be able to downgrade!)",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "dev-allow-localhost": {
+    "help": "Announce and allow announcments for localhost address",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-allow-shutdown-destination-change": {
+    "help": "Allow destination override on close, even if risky",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-allowdustreserve": {
+    "help": "If true, we allow the `fundchannel` RPC command and the `openchannel` plugin hook to set a reserve that is below the dust limit. (default: false)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-any-channel-type": {
+    "help": "Allow sending any channel type, and accept any",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-bitcoind-poll": {
+    "help": "Time between polling for new transactions (default: 30)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-blake2b-activation-height": {
+    "help": "Height at which the proof of work changed, overriding the chain parameter (default: 0)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-builtin-plugins-unimportant": {
+    "help": "Make builtin plugins unimportant so you can plugin stop them.",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-crash-after": {
+    "help": "Crash if we are still going after this long.",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-debug-self": {
+    "help": "Fire up a terminal window with a debugger in it on initialization",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-debugger": {
+    "help": "Invoke gdb at start of <subprocess>",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-delay-confirmed-stfu": {
+    "help": "Seconds to wait before reporting a requested STFU (default: 0)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-disable-commit-after": {
+    "help": "Disable commit timer after this many commits (default: -1)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-disconnect": {
+    "help": "File containing disconnection points",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-fail-process-onionpacket": {
+    "help": "Force all processing of onion packets to fail",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-fast-gossip": {
+    "help": "Make gossip broadcast 1 second, etc",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-fast-gossip-prune": {
+    "help": "Make gossip pruning 120 seconds",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-fast-reconnect": {
+    "help": "Make max default reconnect delay 3 (not 300) seconds",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-fd-limit-multiplier": {
+    "help": "Try to set fd limit to this many times by number of channels (default: 2) (default: 2)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-force-bip32-seed": {
+    "help": "Force HSM to use this as bip32 seed",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-force-channel-secrets": {
+    "help": "Force HSM to use these for all per-channel secrets",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-force-features": {
+    "help": "Force the init/globalinit/node_announce/channel/bolt11/ features, each comma-separated bitnumbers OR a single +/-<bitnumber>",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-force-privkey": {
+    "help": "Force HSM to use this as node private key",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-force-tmp-channel-id": {
+    "help": "Force the temporary channel id, instead of random",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-gossip-cpu-budget": {
+    "help": "Total CPU usec per second for answering gossip queries (0: default) (default: 0)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-handshake-no-reply": {
+    "help": "Don't send or read init message after connection",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-hsmd-fail-preapprove": {
+    "help": "Tell hsmd to always deny preapprove_invoice / preapprove_keysend",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-hsmd-no-preapprove-check": {
+    "help": "Tell hsmd not to support preapprove_check msgs",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-keep-nagle": {
+    "help": "Tell connectd not to set TCP_NODELAY.",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-limit-connections-inflight": {
+    "help": "Throttle connection limiting down for testing.",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-low-prio-anchor-blocks": {
+    "help": "How many blocks to aim for low-priority anchor closes (default: 2016) (default: 2016)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-max-dualopen-negotiation-secs": {
+    "help": "Maximum seconds a peer opening or RBFing a dual-funded channel with us gets to reach commitment_signed. (default: 600)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-max-fee-multiplier": {
+    "help": "Allow the fee proposed by the remote end to be up to multiplier times higher than our own. Small values will cause channels to be closed more often due to fee fluctuations, large values may result in large fees. (default: 10)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-max-funding-unconfirmed-blocks": {
+    "help": "Maximum number of blocks we wait for a channel funding transaction to confirm, if we are the fundee. (default: 2016)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-no-htlc-timeout": {
+    "help": "Don't kill channeld if HTLCs not confirmed within 30 seconds",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-no-modern-onion": {
+    "help": "Ignore modern onion messages",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-no-ping-timer": {
+    "help": "Don't hang up if we don't get a ping response",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-no-plugin-checksum": {
+    "help": "Don't checksum plugins to detect changes",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-no-reconnect": {
+    "help": "Disable automatic reconnect-attempts by this node, but accept incoming",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-no-reconnect-private": {
+    "help": "Disable automatic reconnect-attempts to peers with private channel(s) only, but accept incoming",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-no-version-checks": {
+    "help": "Skip calling subdaemons with --version on startup",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-onion-reply-length": {
+    "help": "Send onion errors of custom length (default: 256)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-reject-closing-fee": {
+    "help": "Reject every closing fee the peer offers, as if outside our limits",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-save-plugin-io": {
+    "help": "Directory to place all plugin notifications/hooks JSON into.",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-shutdown-during-splice": {
+    "help": "Send shutdown without waiting for a pending splice to lock",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-abort-after-sigs": {
+    "help": "Let abort_channels reach channeld after we sent tx_signatures",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-abort-at-tx-complete": {
+    "help": "Send tx_abort on every splice we accept, once it completes",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-ack-contribution": {
+    "help": "Contribute this many sats in every splice_ack, without funding it (default: 0)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-coinbase-input": {
+    "help": "Let a splice add an input spending a coinbase output",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-corrupt-input-witness": {
+    "help": "Send splice tx_signatures first, with corrupted witnesses for our inputs",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-corrupt-shared-sig": {
+    "help": "Send a corrupted shared_input_signature in splice tx_signatures",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-exit-before-sending-sigs": {
+    "help": "Exit after storing i_sent_sigs, before replying to channeld",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-rbf-any-feerate": {
+    "help": "Let splice_init replace a pending splice at any feerate",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-sign-second": {
+    "help": "Never send splice tx_signatures first",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-warn-instead-of-sigs": {
+    "help": "Signing a splice second, send a warning instead of tx_signatures until reconnect",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-splice-without-unified-sigs": {
+    "help": "Start a splice of a channel without option_unified_sigs",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-strict-forwarding": {
+    "help": "Forward HTLCs along the channel specified",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-throttle-gossip": {
+    "help": "Throttle gossip right down, for testing",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-timeout-secs": {
+    "help": "Seconds to timeout if we don't receive INIT from peer (default: 60)",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "dev-warn-on-overgrind": {
+    "help": "Warn if we create signatures that are not exactly 71 bytes.",
+    "default": null,
+    "section": "Developer-only options",
+    "position": 12
+  },
+  "developer": {
+    "help": "Enable developer commands/options, disable legacy APIs",
+    "default": false,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "disable-dns": {
+    "help": "Disable DNS lookups of peers",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "disable-mpp": {
+    "help": "Disable multi-part payments.",
+    "default": false,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "disable-plugin": {
+    "help": "Disable a particular plugin by filename/name",
+    "default": null,
+    "section": "Plugins and accounting",
+    "position": 9
+  },
+  "experimental-bwatch": {
+    "help": "experimental: enable the bwatch chain watcher (off by default)",
+    "default": false,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "experimental-dual-fund": {
+    "help": "experimental: Advertise dual-funding and allow peers to establish channels via v2 channel open protocol.",
+    "default": false,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "experimental-lsps-client": {
+    "help": "Enables an LSPS client on the node.",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "experimental-lsps2-promise-secret": {
+    "help": "A 64-character hex string that is the secret for promises",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "experimental-lsps2-service": {
+    "help": "Enables lsps2 for the LSP service",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "experimental-shutdown-wrong-funding": {
+    "help": "EXPERIMENTAL: allow shutdown with alternate txids",
+    "default": false,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "experimental-splicing": {
+    "help": "experimental: Enables the ability to resize channels using splicing",
+    "default": false,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "exposesecret-passphrase": {
+    "help": "Enable exposesecret command to allow HSM Secret backup, with this passphrase",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "fee-base": {
+    "help": "Millisatoshi minimum to charge for HTLC (default: 1000)",
+    "default": 1000,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "fee-per-satoshi": {
+    "help": "Microsatoshi fee for every satoshi in HTLC (default: 10)",
+    "default": 10,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "fetchinvoice-noconnect": {
+    "help": "Don't try to connect directly to fetch/pay an invoice.",
+    "default": null,
+    "section": "Payment routing algorithms",
+    "position": 4
+  },
+  "force-feerates": {
+    "help": "Set testnet/regtest feerates in sats perkw, opening/mutual_close/unlateral_close/delayed_to_us/htlc_resolution/penalty: if fewer specified, last number applies to remainder",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "funder-fund-probability": {
+    "help": "Percent of requests to consider. Defaults to 100%. Setting to 0% will disable dual-funding (default: 100)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funder-fuzz-percent": {
+    "help": "Percent to fuzz the policy contribution by. Defaults to 0%. Max is 100% (default: 0)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funder-lease-requests-only": {
+    "help": "Only fund lease requests. Defaults to true if channel lease rates are being advertised (default: true)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funder-max-their-funding": {
+    "help": "Maximum funding peer may open with to activate our policy (default: 4294967295sat)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funder-min-their-funding": {
+    "help": "Minimum funding peer must open with to activate our policy (default: 10000sat)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funder-per-channel-max": {
+    "help": "Maximum funding we'll add to a channel. We cap all contributions to this (default: 4294967295sat)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funder-per-channel-min": {
+    "help": "Minimum funding we'll add to a channel. If we can't meet this, we don't fund (default: 10000sat)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funder-policy": {
+    "help": "Policy to use for dual-funding requests. [match, available, fixed] (default: fixed)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funder-policy-mod": {
+    "help": "Percent to apply policy at (match/available); or amount to fund (fixed) (default: 0)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funder-reserve-tank": {
+    "help": "Amount of funds we'll always leave available. (default: 0sat)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "funding-confirms": {
+    "help": "Confirmations required for funding transaction (default: 3)",
+    "default": 3,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "grpc-host": {
+    "help": "Which host should the grpc listen for incomming connections? (default: 127.0.0.1)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "grpc-msg-buffer-size": {
+    "help": "Number of notifications which can be stored in the grpc message buffer. Notifications can be skipped if this buffer is full (default: 1024)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "grpc-port": {
+    "help": "Which port should the grpc plugin listen for incoming connections? (default: 9736)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "help": {
+    "help": "Print this message.",
+    "default": null,
+    "section": "Logging and diagnostics",
+    "position": 11
+  },
+  "hsm-passphrase": {
+    "help": "Prompt for passphrase for encrypted hsm_secret (replaces --encrypted-hsm)",
+    "default": false,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "htlc-maximum-msat": {
+    "help": "The default maximal value an HTLC must carry in order to be forwardable for new channel (default: 18446744073709551615)",
+    "default": null,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "htlc-minimum-msat": {
+    "help": "The default minimal value an HTLC must carry in order to be forwardable for new channels (default: 0)",
+    "default": null,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "i-promise-to-fix-broken-api-user": {
+    "help": "Re-enable a long-deprecated API (which will be removed entirely next version!)",
+    "default": null,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "ignore-fee-limits": {
+    "help": "(DANGEROUS) allow peer to set any feerate (default: false)",
+    "default": false,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "important-plugin": {
+    "help": "Add an important plugin to be run (can be used multiple times). Die if the plugin dies.",
+    "default": null,
+    "section": "Plugins and accounting",
+    "position": 9
+  },
+  "invoices-onchain-fallback": {
+    "help": "Include an onchain address in invoices and mark them as paid if payment is received on-chain",
+    "default": false,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "lease-fee-base-sat": {
+    "help": "Channel lease rates, base fee for leased funds, in satoshi.",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "lease-fee-basis": {
+    "help": "Channel lease rates, basis charged for leased funds (per 10,000 satoshi.)",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "lease-funding-weight": {
+    "help": "Channel lease rates, weight we'll ask opening peer to pay for in funding transaction",
+    "default": null,
+    "section": "Automatic channel funding and liquidity leasing",
+    "position": 5
+  },
+  "lightning-dir": {
+    "help": "Set base directory: network-specific subdirectory is under here (default: \"~/.lightning\")",
+    "default": null,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "list-features-only": {
+    "help": "List the features configured, and exit immediately",
+    "default": null,
+    "section": "Logging and diagnostics",
+    "position": 11
+  },
+  "log-file": {
+    "help": "Also log to file (- for stdout)",
+    "default": null,
+    "section": "Logging and diagnostics",
+    "position": 11
+  },
+  "log-level": {
+    "help": "log level (io, debug, info, unusual, broken) [:prefix] (default: info)",
+    "default": null,
+    "section": "Logging and diagnostics",
+    "position": 11
+  },
+  "log-prefix": {
+    "help": "log prefix",
+    "default": null,
+    "section": "Logging and diagnostics",
+    "position": 11
+  },
+  "log-timestamps": {
+    "help": "prefix log messages with timestamp (default: true)",
+    "default": true,
+    "section": "Logging and diagnostics",
+    "position": 11
+  },
+  "mainnet": {
+    "help": "Alias for --network=bitcoin",
+    "default": false,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "max-concurrent-htlcs": {
+    "help": "Number of HTLCs one channel can handle concurrently. Should be between 1 and 483 (default: 30)",
+    "default": 30,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "max-dust-htlc-exposure-msat": {
+    "help": "Max HTLC amount that can be trimmed (default: 50000000)",
+    "default": null,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "message-padding": {
+    "help": "If true, pad all messages to peers to make them equal length (default: false)",
+    "default": false,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "min-capacity-sat": {
+    "help": "Minimum capacity in satoshis for accepting channels (default: 10000)",
+    "default": 10000,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "min-emergency-msat": {
+    "help": "Amount to leave in wallet for spending anchor closes (default: 25000000)",
+    "default": null,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "network": {
+    "help": "Select the network parameters (bitcoin, testnet, signet, or regtest) (default: bitcoin)",
+    "default": null,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "offline": {
+    "help": "Start in offline-mode (do not automatically reconnect and do not accept incoming connections)",
+    "default": false,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "payment-fronting-node": {
+    "help": "Put this node in all invoices and offers, and use blinded path (bolt12) or route hints (bolt11) to route to this node. Must be a neighboring node. Can be specified multiple times.",
+    "default": null,
+    "section": "Routing and forwarding",
+    "position": 3
+  },
+  "pid-file": {
+    "help": "Specify pid file (default: \"~/.lightning/lightningd-bitcoin.pid\")",
+    "default": null,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "plugin": {
+    "help": "Add a plugin to be run (can be used multiple times)",
+    "default": null,
+    "section": "Plugins and accounting",
+    "position": 9
+  },
+  "plugin-dir": {
+    "help": "Add a directory to load plugins from (can be used multiple times)",
+    "default": null,
+    "section": "Plugins and accounting",
+    "position": 9
+  },
+  "proxy": {
+    "help": "Set a socks v5 proxy IP address and port",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "recover": {
+    "help": "Populate hsm_secret with the given codex32/hex/mnemonic secret and starts the node in `offline` mode.",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "regtest": {
+    "help": "Alias for --network=regtest",
+    "default": false,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "renepay-debug-mcf": {
+    "help": "Enable renepay MCF debug info.",
+    "default": false,
+    "section": "Payment routing algorithms",
+    "position": 4
+  },
+  "renepay-debug-payflow": {
+    "help": "Enable renepay payment flows debug info.",
+    "default": false,
+    "section": "Payment routing algorithms",
+    "position": 4
+  },
+  "require-confirmed-inputs": {
+    "help": "Confirmations required for inputs to funding transaction (v2 opens only) (default: false)",
+    "default": false,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "rescan": {
+    "help": "Number of blocks to rescan from the current head, or absolute blockheight if negative (default: 15)",
+    "default": 15,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "rgb": {
+    "help": "RRGGBB hex color for node",
+    "default": null,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "rpc-file": {
+    "help": "Set JSON-RPC socket (or /dev/tty) (default: \"lightning-rpc\")",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "rpc-file-mode": {
+    "help": "Set the file mode (permissions) for the JSON-RPC socket (default: 0600)",
+    "default": null,
+    "section": "RPC and external interfaces",
+    "position": 10
+  },
+  "signet": {
+    "help": "Alias for --network=signet",
+    "default": false,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "subdaemon": {
+    "help": "Arg specified as SUBDAEMON:PATH. Specifies an alternate subdaemon binary. If the supplied path is relative the subdaemon binary is found in the working directory. This option may be specified multiple times. For example, --subdaemon=hsmd:remote_signer would use a hypothetical remote signing subdaemon.",
+    "default": null,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "test-daemons-only": {
+    "help": "Test that subdaemons can be run, then exit immediately",
+    "default": null,
+    "section": "Logging and diagnostics",
+    "position": 11
+  },
+  "testnet": {
+    "help": "Alias for --network=testnet",
+    "default": false,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "testnet4": {
+    "help": "Alias for --network=testnet4",
+    "default": false,
+    "section": "Node identity and operation",
+    "position": 8
+  },
+  "tor-service-password": {
+    "help": "Set a Tor hidden service password",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "version": {
+    "help": "Print version and exit",
+    "default": null,
+    "section": "Logging and diagnostics",
+    "position": 11
+  },
+  "wallet": {
+    "help": "Location of the wallet database.",
+    "default": null,
+    "section": "Wallet and blockchain",
+    "position": 6
+  },
+  "watchtime-blocks": {
+    "help": "Blocks before peer can unilaterally spend funds (default: 144)",
+    "default": 144,
+    "section": "Channel management and security",
+    "position": 2
+  },
+  "wss-bind-addr": {
+    "help": "WSS proxy address to connect with WS",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "wss-certs": {
+    "help": "Certificate location for WSS proxy (default: ~/.lightning/bitcoin)",
+    "default": null,
+    "section": "Connectivity and networking",
+    "position": 1
+  },
+  "xpay-handle-pay": {
+    "help": "Make xpay take over pay commands it can handle. (default: true)",
+    "default": true,
+    "section": "Payment routing algorithms",
+    "position": 4
+  },
+  "xpay-slow-mode": {
+    "help": "Wait until all parts have completed before returning success or failure (default: false)",
+    "default": false,
+    "section": "Payment routing algorithms",
+    "position": 4
+  },
+  "xpay-user-layer": {
+    "help": "Add a layer that will be used for every payment",
+    "default": null,
+    "section": "Payment routing algorithms",
+    "position": 4
+  }
+}

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zeus Control</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
+<body>
+<dialog id="login"><form method="dialog" id="auth"><h2>Zeus Control</h2>
+<label class="field">Access token<input id="access" type="password" autocomplete="off" required maxlength="43" minlength="43"></label>
+<p id="authHint">Use the token file in your installation directory.</p>
+<button type="submit">Sign in</button></form></dialog>
+<header><div class="wrap top">
+<div class="brand"><svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#074c40"/><path d="M12 9h18l-9 10h7L12 33l6-11h-7l10-10H11z" fill="#98f1c2"/></svg> Zeus <span>Control</span></div>
+<nav aria-label="Main"><button data-tab="treasury" class="selected">Treasury</button><button data-tab="channels">Our channels</button><button data-tab="nodes">Available nodes</button><button data-tab="settings">Node Settings</button></nav>
+<div id="units" role="group" aria-label="Amount unit"><button data-unit="sat" aria-pressed="true">sat</button><button data-unit="XBT" aria-pressed="false">XBT</button></div>
+<button type="button" id="theme" role="switch" aria-label="Dark mode" aria-checked="false" title="Dark mode"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg><span>Dark mode</span></button>
+<button id="safety" disabled>Safe Mode …</button>
+<div class="node"><i id="dot"></i><div><b id="name">Connecting</b><small id="network">Verifying CLN</small></div></div>
+</div></header>
+<main class="wrap">
+<div class="heading"><div><h1 id="title">Treasury</h1><p id="subtitle">Loading native wallet and channels…</p></div>
+<div class="refresh"><small id="updated"></small><button id="refresh" title="Refresh now" aria-label="Refresh now">↻</button></div></div>
+<div id="alert" role="status" hidden></div>
+<section id="settings" hidden><div class="panel prefs">
+<div class="toolbar"><input id="filter" type="search" placeholder="Search settings" aria-label="Search settings"><select id="group" aria-label="Filter settings"><option>All settings</option><option>Live</option><option>Startup</option><option>Advanced</option><option>Pending</option><option>Read only</option><option>Build only</option></select><button id="restart">Restart CLN</button></div>
+<p id="settingsHint"></p><div id="options"></div></div></section>
+<section id="treasury"></section>
+<section id="tablePage" hidden>
+<section id="forwarding" class="panel" aria-label="Forwarding statistics" hidden></section>
+<div class="panel">
+<div class="toolbar">
+<label class="search"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg><input id="search" type="search" aria-label="Search alias or key" placeholder="Search alias or key"></label>
+<div class="tools"><button id="balance">Rebalance all</button><button id="subset">Rebalance selected</button><button id="policy">Edit fees</button>
+<label class="size"><input id="size" type="number" min="1" step="1" value="500000" required aria-label="Channel size in sat"> <span id="sizeUnit">sat / channel</span></label>
+<label class="choice" id="partialOption" hidden><input type="checkbox" id="partial" checked> Allow partial batch</label>
+<details id="connectionLimits" hidden><summary>Connection limits</summary>
+<label class="field">Per peer (1–20 seconds)<input id="connectSeconds" type="number" min="1" max="20" required value="5"></label>
+<label class="field">Total window (10–150 seconds)<input id="windowSeconds" type="number" min="10" max="150" required value="100"></label></details>
+<button class="solid" id="batch">Review batch</button></div></div>
+<div id="toolsError" role="status"></div>
+<div class="sort"><span id="results"></span><label>Sort by <select id="sort"></select></label><button id="order" aria-label="Reverse order">↓</button></div>
+<div id="grid"></div>
+<div class="pager"><span id="legend"></span><div><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></div></div></div>
+<div id="activity"></div></section>
+<footer><span id="version"></span><span id="identity"></span></footer>
+</main>
+<dialog id="dialog"><form id="form"><h2 id="modalTitle"></h2><div id="body"></div><p class="error" id="error" role="alert"></p>
+<div class="actions"><button type="button" id="cancel">Cancel</button><button class="solid" id="accept">Review</button></div></form></dialog>
+</body></html>

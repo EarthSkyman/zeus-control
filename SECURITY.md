@@ -1,0 +1,11 @@
+# Security and recovery
+
+This is single-operator beta software. It has not undergone an independent security audit. An authenticated operator can spend wallet funds on channels and fees. A process with native RPC access has broader powers than the dashboard exposes. Use a trusted host and a dedicated browser profile. Keep backups following your CLN distribution's recovery procedure.
+
+- Install reviewed code only. A matching checksum detects corruption. Verify its source separately. Never pipe a remote download directly to a shell.
+- Keep the socket and installation directory private. Never grant general access to the RPC socket. The server binds to IPv4 loopback, checks Host and Origin and requires a random bearer token for the API. HTTP is plaintext. Avoid public proxies and shared machines. Check the launcher owns the port before entering the token.
+- The token stays in browser session storage. Close the tab after use. Rotate it after suspected exposure. Browser extensions and other software running under your account can compromise it.
+- Treat the journal, configuration, invoices, operation history, screenshots and wallet records as sensitive. Do not upload them to issues. Report vulnerabilities privately to the maintainer using GitHub private vulnerability reporting when enabled. Withhold sensitive material until a private channel is established.
+- The dashboard checks the XBT checkpoint and compares CLN height with the backend reported through CLN. It checks initial sync, warnings and tip freshness for funding and payments. These checks trust the local node and its plugins. Other applications can change balances independently. Avoid concurrent node management.
+- A disconnect or timeout can follow successful submission. Refresh and inspect recent operations and native CLN records before acting. Never repeat an uncertain transaction or clear a journal lock by deleting state. A blocked operation may need manual investigation.
+- Stop the dashboard before backing up its directory. Keep the current journal with its matching node. Never restore an old journal to bypass an unresolved operation. Zeus Control state cannot recover CLN funds or channels.

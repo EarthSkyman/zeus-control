@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+*.sqlite*
+*.log
+*.lock
+.env*
+token
+config.json
+options.conf
+*.pem
+*.key
+*.tar.gz

@@ -1,0 +1,192 @@
+"""Install or serve a single local Zeus Control instance."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import sys
+import tempfile
+
+BASE = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE))
+from bridge import enroll, site
+from native import need
+from web import setup
+
+VERSION = "0.1.0-beta"
+HOME = Path.home() / ".local/share/zeus-control"
+FILES = """bridge.py control.py earnings.py graph.py manager.py native.py options.json
+settings.py web.py static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md""".split()
+
+
+def inspect(args):
+    path = (args.socket or Path.home() / ".lightning/bitcoin/lightning-rpc").resolve(strict=True)
+    cfg = enroll(path, args.node, args.address)
+    need(
+        not args.service
+        or (args.manage_options and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service", args.service)),
+        "Invalid service or missing --manage-options.",
+    )
+    cfg.update(service=args.service, manage_options=args.manage_options)
+    verify(cfg)
+    return cfg
+
+
+def verify(cfg):
+    manager = site(cfg, HOME)
+    snap = manager.snapshot()
+    need(manager.sync(snap.info), "Check chain and CLN synchronization.")
+    print("Verified XBT CLN node", snap.owner, flush=True)
+
+
+def atomic(name, value):
+    with tempfile.NamedTemporaryFile(mode="w", dir=HOME, delete=False) as out:
+        out.write(value)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, HOME / name)
+
+
+def switch(name, target):
+    tmp = HOME / (".link-" + secrets.token_hex(8))
+    tmp.symlink_to(target)
+    os.replace(tmp, HOME / name)
+
+
+def release(link):
+    name = os.readlink(HOME / link)
+    need(
+        re.fullmatch(r"release-[A-Za-z0-9_-]+", name)
+        and not (HOME / name).is_symlink()
+        and (HOME / name / "control.py").is_file(),
+        "Invalid release.",
+    )
+    return name
+
+
+def install(cfg):
+    for name in FILES:
+        need((BASE / name).is_file() and not (BASE / name).is_symlink(), "Missing or invalid package file.")
+    dest = Path(tempfile.mkdtemp(prefix="release-", dir=HOME))
+    (dest / "static").mkdir()
+    for name in FILES:
+        shutil.copyfile(BASE / name, dest / name)
+    if not (HOME / "config.json").exists():
+        atomic("options.conf", "")
+        atomic("enabled", "")
+        atomic("config.json", json.dumps(cfg))
+    atomic(dest / ".managed", "Zeus Control\n")
+    if not (HOME / "token").exists():
+        atomic("token", secrets.token_urlsafe(32) + "\n")
+    atomic(
+        "zeus-control",
+        """#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ "$#" -eq 0 ]; then set -- serve; fi
+exec python3 -IBS current/control.py "$@"
+""",
+    )
+    (HOME / "zeus-control").chmod(0o700)
+    if (HOME / "current").exists():
+        switch("previous", release("current"))
+    switch("current", dest.name)
+    print("Installed", VERSION, "Run", HOME / "zeus-control")
+    print("Private browser token file", HOME / "token")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "command",
+        nargs="?",
+        default="install",
+        choices=["install", "check", "serve", "update", "rollback", "uninstall", "rotate-token"],
+    )
+    parser.add_argument("--socket", type=Path)
+    parser.add_argument("--node", help="expected compressed CLN public key")
+    parser.add_argument("--address", help="existing CLN bech32 receiving address")
+    parser.add_argument(
+        "--manage-options", action="store_true", help="enable dedicated options.conf include"
+    )
+    parser.add_argument("--service", help="optional systemd system service for restart")
+    parser.add_argument("--port", type=int, default=8790)
+    parser.add_argument("--version", action="version", version=VERSION)
+    args = parser.parse_args()
+    need(
+        sys.platform == "linux" and sys.version_info >= (3, 10) and os.geteuid() != 0,
+        "Use Linux, Python 3.10+ and an unprivileged user with CLN RPC access.",
+    )
+    os.umask(0o077)
+    need(args.command == "serve" or args.port == 8790, "Pass --port to serve.")
+    if args.command == "check":
+        inspect(args)
+        return
+    if args.command == "install":
+        HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = HOME.lstat()
+    need(
+        stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and st.st_mode & 0o077 == 0,
+        "A private operator-owned installation directory is required.",
+    )
+    with (HOME / "instance.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        current = HOME / "current"
+        config = HOME / "config.json"
+        if not config.exists():
+            need(
+                args.command == "install" and {x.name for x in HOME.iterdir()} == {"instance.lock"},
+                "Refusing to overwrite an existing installation.",
+            )
+            install(inspect(args))
+            return
+        cfg = json.loads(config.read_text())
+        need(
+            not any((args.socket, args.node, args.address, args.manage_options, args.service)),
+            "Existing node configuration is pinned. Omit setup flags.",
+        )
+        if args.command == "uninstall":
+            for link in ("previous", "current"):
+                if (HOME / link).exists():
+                    release(link)
+                    (HOME / link).unlink()
+            for item in HOME.glob("release-*"):
+                if (
+                    not item.is_symlink()
+                    and (item / ".managed").is_file()
+                    and (item / ".managed").read_text() == "Zeus Control\n"
+                ):
+                    shutil.rmtree(item)
+            (HOME / "zeus-control").unlink(missing_ok=True)
+            print("Program removed. Private state retained in", HOME)
+        elif args.command == "rollback":
+            old, new = release("current"), release("previous")
+            switch("current", new)
+            switch("previous", old)
+        elif args.command == "rotate-token":
+            atomic("token", secrets.token_urlsafe(32) + "\n")
+        elif args.command in ("install", "update"):
+            need((args.command == "update") == current.exists(), "Use update for an installed instance.")
+            verify(cfg)
+            install(cfg)
+        else:
+            need(BASE == current.resolve(), "Use the installed launcher.")
+            with setup(HOME, cfg, args.port) as server:
+                print("Zeus Control", VERSION, "http://" + server.host, flush=True)
+                server.serve_forever()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except BlockingIOError:
+        sys.exit("Another instance is active. Stop Zeus Control before maintenance.")
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        sys.exit("Zeus Control stopped. " + str(err)[:200])

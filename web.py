@@ -1,0 +1,110 @@
+"""Single-operator loopback dashboard."""
+
+import http.server
+import json
+import secrets
+import sqlite3
+import subprocess
+from pathlib import Path
+
+from bridge import site
+from native import need
+
+ROOT = Path(__file__).resolve().parent
+ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "application/javascript"),
+    "/app.css": ("app.css", "text/css"),
+}
+
+
+class UI(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(10)
+
+    def send(self, body=b"", kind="text/plain", code=200):
+        self.send_response(code)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        )
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.headers.get("Host") != self.server.host or self.path not in ASSETS:
+            return self.send(code=404)
+        name, mime = ASSETS[self.path]
+        body = (ROOT / "static" / name).read_bytes()
+        self.send(body, mime)
+
+    def do_POST(self):
+        if (
+            self.path != "/api"
+            or self.headers.get("Host") != self.server.host
+            or self.headers.get("Origin") != "http://" + self.server.host
+            or self.headers.get("Content-Type") != "application/json"
+            or not secrets.compare_digest(
+                self.headers.get("Authorization", "").encode(), b"Bearer " + self.server.token
+            )
+        ):
+            return self.send(code=403)
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            if not 0 < n < 65536:
+                raise ValueError
+            raw = self.rfile.read(n)
+            if b"\n" in raw or len(raw) != n:
+                raise ValueError
+            reply = self.server.invoke(raw)
+        except ValueError:
+            return self.send(code=400)
+        except OSError:
+            return self.send(code=502)
+        self.send(reply, "application/json")
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = False
+
+    def handle_error(self, request, client_address):
+        # Do not log request data or RPC exceptions.
+        pass
+
+
+def invoke(home, cfg, raw):
+    try:
+        request = json.loads(raw)
+        need(type(request) is dict, "Invalid request.")
+        if request.get("action") == "review" and request["args"].get("kind") in ("balance", "shift"):
+            need(request["args"].get("adaptive") is True, "Reload to review adaptive routing limits.")
+        answer = site(cfg, home).handle(request)
+        if request.get("action") == "view":
+            answer["can_restart"] = bool(cfg.get("service"))
+            answer["manage_options"] = bool(cfg.get("manage_options"))
+    except ValueError as exc:
+        answer = {"error": str(exc)[:240]}
+    except (KeyError, AttributeError, IndexError, TypeError):
+        answer = {"error": "Unsupported request or native reply. Check operation history."}
+    except (OSError, sqlite3.Error, subprocess.SubprocessError):
+        answer = {"error": "Node or journal unavailable. Check progress before any new request."}
+    return json.dumps(answer, allow_nan=False, separators=(",", ":")).encode()
+
+
+def setup(home, cfg, port):
+    token = (home / "token").read_bytes().strip()
+    need(len(token) == 43, "Invalid token file.")
+    server = Server(("127.0.0.1", port), UI)
+    server.host = "127.0.0.1:" + str(server.server_port)
+    server.token = token
+    server.invoke = lambda raw: invoke(home, cfg, raw)
+    return server

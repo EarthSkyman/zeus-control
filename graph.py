@@ -1,0 +1,328 @@
+"""Public topology and explicit, single-part circular paths. Integer msat."""
+
+from collections import Counter, defaultdict, deque
+from fractions import Fraction
+from heapq import heappop, heappush
+from statistics import median
+
+
+def centrality(adj):
+    """Brandes on the simple undirected graph. Paths are counted in both directions."""
+    scores = dict.fromkeys(adj, 0.0)
+    for s in adj:
+        paths, distance = Counter({s: 1}), {s: 0}
+        queue, order, pred = deque([s]), [], defaultdict(list)
+        while queue:
+            u = queue.popleft()
+            order.append(u)
+            for v in adj[u]:
+                if v not in distance:
+                    distance[v] = distance[u] + 1
+                    queue.append(v)
+                if distance[v] == distance[u] + 1:
+                    paths[v] += paths[u]
+                    pred[v].append(u)
+        dep = Counter()
+        for v in reversed(order):
+            for u in pred[v]:
+                dep[u] += (dep[v] + 1) * paths[u] / paths[v]
+            if v != s:
+                scores[v] += dep[v]
+    scale = max(1, (len(adj) - 1) * (len(adj) - 2))
+    return {k: round(100 * v / scale, 5) for k, v in scores.items()}
+
+
+def directory(nodes, edges, connected, local, owner):
+    catalog = {n["nodeid"]: n for n in nodes}
+    keys = set(catalog) | connected | local | {owner}
+    adj, channels = defaultdict(set), defaultdict(dict)
+    out, inc, bases = defaultdict(list), defaultdict(list), defaultdict(list)
+    for e in edges:
+        if not e.get("public"):
+            continue
+        a, b = e["source"], e["destination"]
+        keys.update((a, b))
+        adj[a].add(b)
+        adj[b].add(a)
+        for k in a, b:
+            channels[k][e["short_channel_id"]] = e["amount_msat"]
+        out[a].append(e["fee_per_millionth"])
+        inc[b].append(e["fee_per_millionth"])
+        bases[a].append(e["base_fee_millisatoshi"])
+    scores = centrality({k: adj[k] for k in keys})
+
+    def middle(values):
+        return median(values) if values else None
+
+    result = {}
+    for k in sorted(keys - {owner}):
+        n = catalog.get(k, {})
+        addresses = [
+            f"{r['address']}:{r['port']}" for r in n.get("addresses", []) if "address" in r and "port" in r
+        ]
+        result[k] = dict(
+            peer=k,
+            alias=n.get("alias", ""),
+            online=k in connected,
+            addresses=addresses,
+            count=len(channels[k]),
+            capacity=sum(channels[k].values()),
+            central=scores[k],
+            outgoing=middle(out[k]),
+            incoming=middle(inc[k]),
+            base=middle(bases[k]),
+        )
+    return result
+
+
+def policy(edge):
+    return dict(
+        base=edge["base_fee_millisatoshi"],
+        ppm=edge["fee_per_millionth"],
+        delay=edge["delay"],
+        minimum=edge.get("htlc_minimum_msat", 0),
+        maximum=min(edge["amount_msat"], edge.get("htlc_maximum_msat", edge["amount_msat"])),
+    )
+
+
+def charge(q, p):
+    return q + p["base"] + q * p["ppm"] // 1_000_000
+
+
+def fits(q, p):
+    return p and p["minimum"] <= q <= p["maximum"]
+
+
+def hop(node, channel, q, delay):
+    return dict(id=node, channel=channel, amount_msat=q, delay=delay, style="tlv")
+
+
+def circular(owner, channels, edges, source, dest, amount, excluded, avoid=frozenset()):
+    a, b = channels[source], channels[dest]
+    if a["peer"] == b["peer"] or not a["usable"] or not b["usable"]:
+        raise ValueError("Select two online, normal channels with different peers.")
+    if any(excluded.intersection((r["peer"], r["id"], r["scid"], r["output"])) for r in (a, b)):
+        raise ValueError("Protected channel or peer.")
+    if sum(c["peer"] == b["peer"] for c in channels.values()) > 1:
+        raise ValueError("Parallel return channels cannot guarantee the selected destination.")
+    p = b["back"]
+    if not p or not fits(amount, p) or b["receive"] < amount or amount <= 0:
+        raise ValueError("Insufficient receivable liquidity or missing return policy / HTLC limit.")
+    reverse = defaultdict(list)
+    for e in edges:
+        if (
+            e.get("active")
+            and e.get("public")
+            and (e["short_channel_id"], e["destination"]) not in avoid
+            and not ({owner} | excluded).intersection((e["source"], e["destination"], e["short_channel_id"]))
+        ):
+            reverse[e["destination"]].append(e)
+    # Label-setting backwards from the return peer. Retain the cheapest
+    # feasible path discovered per node within the delay and hop bounds.
+    queue = [(charge(amount, p), 21 + p["delay"], b["peer"], (), [hop(owner, b["scid"], amount, 21)])]
+    seen = set()
+    while queue:
+        q, delay, key, ids, route = heappop(queue)
+        if key in seen or delay > 2016 or len(route) >= 20:
+            continue
+        seen.add(key)
+        if key == a["peer"]:
+            if q > a["spend"] or not fits(q, a["policy"]):
+                raise ValueError("Insufficient spendable liquidity including fees, or outgoing HTLC limit.")
+            return dict(
+                source=source,
+                dest=dest,
+                amount=amount,
+                fee=q - amount,
+                route=[hop(key, a["scid"], q, delay)] + route,
+            )
+        for e in reverse[key]:
+            k = e["source"]
+            edge = policy(e)
+            if k not in seen and fits(q, edge):
+                scid = e["short_channel_id"]
+                heappush(
+                    queue,
+                    (
+                        charge(q, edge),
+                        delay + edge["delay"],
+                        k,
+                        (scid,) + ids,
+                        [hop(key, scid, q, delay)] + route,
+                    ),
+                )
+    raise ValueError("No active circular path found at this amount. Public liquidity is unknown.")
+
+
+def direction(h):
+    return h["channel"], h["id"]
+
+
+def route_key(m):
+    return tuple(direction(h) for h in m["route"])
+
+
+def fee_order(m):
+    return Fraction(m["fee"], m["amount"]), -m["amount"], m["source"], m["dest"]
+
+
+def alternative(graph, src, dst, q, excluded, failures):
+    """For an unattributed failure avoid that path at that size, not every peer on it."""
+    bad = {route_key(f) for f in failures if f["amount"] <= q}
+    avoid = frozenset(tuple(f["edge"]) for f in failures if f.get("edge") and f["amount"] <= q)
+    stack = [avoid]
+    tried = set()
+    candidates = []
+    while stack and len(tried) < 16:
+        banned = stack.pop()
+        if banned in tried:
+            continue
+        tried.add(banned)
+        try:
+            m = circular(*graph, src, dst, q, excluded, banned)
+        except ValueError:
+            if len(tried) == 1:
+                raise
+            continue
+        key = route_key(m)
+        if key not in bad:
+            candidates.append(m)
+        else:
+            stack.extend(banned | {edge} for edge in key[1:-1])
+    if not candidates:
+        raise ValueError("Recently failed path at this amount.")
+    return min(candidates, key=fee_order)
+
+
+def quote(graph, src, dst, room, need, excluded, budget, minimum, failures):
+    """Find a feasible part within current sending room, requested delivery and remaining budget."""
+    q = min(room, need) // 1000 * 1000
+    reason = "Remaining amount below the minimum part."
+    while q >= minimum:
+        try:
+            move = alternative(graph, src, dst, q, excluded, failures)
+            if move["fee"] > budget:
+                reason = "Cumulative maximum fee would be exceeded."
+            elif q + move["fee"] > room:
+                reason = "Insufficient source after fees."
+                q = (room - move["fee"]) // 1000 * 1000
+                continue
+            else:
+                return move
+        except ValueError as exc:
+            reason = str(exc)
+        if q == minimum:
+            break
+        q = max(minimum, q // 2000 * 1000)
+    raise ValueError(reason)
+
+
+def allocation(graph, src, dst, room, need, excluded, budget, minimum, failures, rounds):
+    """Estimate a pair budget using the same part quoting rules as execution."""
+    parts = []
+    for _ in range(rounds):
+        try:
+            part = quote(graph, src, dst, room, need, excluded, budget, minimum, failures)
+        except ValueError:
+            if not parts:
+                raise
+            break
+        parts.append(part)
+        need -= part["amount"]
+        room -= part["amount"] + part["fee"]
+        budget -= part["fee"]
+        if min(need, room) < minimum:
+            break
+    return dict(
+        source=src,
+        dest=dst,
+        route=parts[0]["route"],
+        amount=sum(x["amount"] for x in parts),
+        fee=sum(x["fee"] for x in parts),
+        parts=parts,
+    )
+
+
+def distribute(
+    owner,
+    channels,
+    edges,
+    excluded,
+    low,
+    high,
+    target,
+    limit,
+    selected=None,
+    minimum=1000,
+    failures=(),
+    rounds=1,
+):
+    """Only an out-of-band channel can trigger a move. Neither end crosses target."""
+    if not 0 <= low < target < high <= 100:
+        raise ValueError("Use lower threshold < target < upper threshold.")
+    sources, sinks, skipped, triggered = {}, {}, [], {}
+    for key, c in sorted(channels.items()):
+        if selected is not None and key not in selected:
+            continue
+        total, owned = c["capacity"], c["owned"]
+        if not total or owned is None:
+            continue
+        pct = owned * 100
+        delta = owned - total * target // 100
+        outside = pct < low * total or pct > high * total
+        if outside:
+            triggered[key] = delta
+        room = min(abs(delta), (c["spend"] if delta > 0 else c["receive"]) or 0)
+        if not c["usable"] or room < 1000:
+            if outside:
+                skipped.append(c["scid"] + " · no usable liquidity")
+        else:
+            (sources if delta > 0 else sinks)[key] = room
+    graph = owner, channels, edges
+    moves = []
+    candidates = []
+    for src in sources:
+        for dst in sinks:
+            if src not in triggered and dst not in triggered:
+                continue
+            try:
+                m = allocation(
+                    graph, src, dst, sources[src], sinks[dst], excluded, limit, minimum, failures, rounds
+                )
+                candidates.append(m)
+            except ValueError as exc:
+                skipped.append(channels[src]["scid"] + " → " + channels[dst]["scid"] + " · " + str(exc))
+    # Rank by the fee per unit moved, then refresh quotes affected by earlier matches.
+    while candidates:
+        m = min(candidates, key=fee_order)
+        candidates.remove(m)
+        src, dst = m["source"], m["dest"]
+        if min(sources[src], sinks[dst]) < minimum:
+            continue
+        q = m["amount"]
+        if q + m["fee"] > sources[src] or q > sinks[dst] or m["fee"] > limit:
+            try:
+                candidates.append(
+                    allocation(
+                        graph, src, dst, sources[src], sinks[dst], excluded, limit, minimum, failures, rounds
+                    )
+                )
+            except ValueError as exc:
+                skipped.append(channels[src]["scid"] + " → " + channels[dst]["scid"] + " · " + str(exc))
+            continue
+        moves.append(m)
+        sources[src] -= q + m["fee"]
+        sinks[dst] -= q
+        limit -= m["fee"]
+        if src in triggered:
+            triggered[src] -= q + m["fee"]
+        if dst in triggered:
+            triggered[dst] += q
+    if not moves:
+        raise ValueError(skipped[0] if skipped else "No complementary channels outside this band.")
+    return (
+        moves,
+        skipped,
+        sum(max(0, d) for d in triggered.values()),
+        sum(max(0, -d) for d in triggered.values()),
+    )
