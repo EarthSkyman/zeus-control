@@ -6,6 +6,16 @@ Manage channels individually or in batches, change routing fees, rebalance, spli
 
 **This beta controls real funds.** Review [security and recovery](SECURITY.md) before installation. Safe Mode starts enabled. It still permits reviewed transactions. Run one manager per node. Pause competing writers and resolve pending commands first.
 
+[Download v0.1.0-beta and checksums](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.1.0-beta) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
+
+## Dashboard preview
+
+Both screenshots use synthetic data.
+
+![Channel balances and routing statistics](docs/channels.png)
+
+![Treasury in dark mode](docs/treasury.png)
+
 ## Requirements
 
 - A synchronized node with its XBT backend, access to the block at height 961640 and the current block, and at least one CLN bech32 receiving address.
