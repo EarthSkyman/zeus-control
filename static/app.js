@@ -2340,7 +2340,7 @@ function setLayout(advanced){
  if(!advanced&&['automation','statistics','map'].includes(tab))switchTab('channels');
  document.documentElement.classList.toggle('advanced',advanced);
  $('modeName').textContent=advanced?'Advanced':'Control';
- document.title=advanced?'Zeus Advanced':'Zeus Control';
+ document.title=(advanced?'Zeus Advanced':'Zeus Control')+' (CLN + LND)';
  $('mode').title=advanced?'Return to Zeus Control':'Switch to Zeus Advanced';
  $('mode').setAttribute('aria-pressed',String(advanced));
  $('networkNav').open=true;

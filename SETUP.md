@@ -1,6 +1,8 @@
-# Zeus Control Beta 5 · Linux setup
+# Zeus Control Beta 5 · Linux setup (CLN + LND)
 
-This candidate targets Debian 13 or Ubuntu 24.04 LTS on amd64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
+Zeus Control Beta 5 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+
+This beta targets Debian 13 or Ubuntu 24.04 LTS on amd64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
 
 ## Start
 
@@ -25,7 +27,7 @@ The following node provisioning and database replica instructions apply to CLN.
 
 The wizard lists accessible standard sockets. Enter the absolute path for a custom installation. Check your public key against CLN before connecting. The wizard checks the XBT build and network, block checkpoint and synchronization. It leaves CLN settings unmanaged unless you select the include option. Existing operators may keep their own recovery arrangements. Automated kits require the native socket inside the running daemon's network directory and the same Unix owner. Never relax RPC permissions to work around that check.
 
-If you already installed Beta 2 or Beta 3, stop its standalone launcher, disable both rebalance schedules and finish all pending work first. Back up the private installation. Install the new .deb first, relaunch setup, open **Updates** and install the local package version. Then set a password on Overview. If you have an external supervisor, keep using the dashboard-only installation method to avoid two managers.
+If you already installed Beta 2, 3 or 4, stop its standalone launcher, disable both rebalance schedules and finish all pending work first. Back up the private installation. Install the new .deb first, relaunch setup, open **Updates** and install the local package version. Then set a password on Overview. If you have an external supervisor, keep using the dashboard-only installation method to avoid two managers.
 
 ## New node
 

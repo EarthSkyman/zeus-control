@@ -1,4 +1,4 @@
-"""Install or serve a single local Zeus Control instance."""
+"""Install or serve Zeus Control for XBT Core Lightning (CLN) or Lightning Fork (LND)."""
 
 import argparse
 import fcntl

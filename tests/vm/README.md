@@ -1,4 +1,6 @@
-# Beta 5 isolated compatibility checks
+# Beta 5 isolated compatibility checks (CLN + LND)
+
+Zeus Control Beta 5 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](../../SETUP.md) for supported versions and differences.
 
 Use a disposable amd64 Linux builder with Docker, git, dpkg and the Beta 3 commit available. Do not copy real node files into the build context. The tests use no externally reachable RPC endpoints. Building a base image requires distribution package mirrors.
 

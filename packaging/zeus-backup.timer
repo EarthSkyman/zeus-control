@@ -1,5 +1,5 @@
 [Unit]
-Description=Watch CLN recovery files
+Description=Watch CLN and LND recovery files
 
 [Timer]
 OnStartupSec=10

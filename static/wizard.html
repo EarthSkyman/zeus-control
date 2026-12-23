@@ -1,14 +1,15 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Zeus Control · Setup</title><link rel="icon" href="data:,">
+<title>Zeus Control (CLN + LND) · Setup</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="/wizard.css"><script defer src="/wizard.js"></script>
 </head><body>
-<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Local setup · Beta 5</small></div></header>
+<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Beta 5 · CLN + LND</small></div></header>
 <main class="wrap">
 <nav><button data-page="home">Overview</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
 <section id="home">
 <h1 id="welcome">Set up your node</h1>
+<p>Supports XBT Core Lightning (CLN) and Lightning Fork (LND).</p>
 <p id="summary"></p>
 <div id="dash" hidden class="card"><h2>Zeus Control</h2><p id="dashState"></p><p id="loginMode"></p>
 <button data-action="dashboard">Start dashboard</button> <a href="http://127.0.0.1:8790/" rel="noreferrer" target="_blank">Open dashboard ↗</a></div>
@@ -27,7 +28,7 @@
 <p class="notice">Keep this console private. Setup expires after 30 minutes. Reopen Zeus Control to resume. Never share the setup URL or enter wallet secrets here.</p>
 </section>
 <section id="create" hidden>
-<small>01 / 04 · Node and network</small><h1>Create a new node</h1>
+<small>01 / 04 · Node and network</small><h1>Create a new CLN node</h1>
 <form class="card" id="createForm">
 <label>Public alias<input required name="alias" maxlength="32" placeholder="Choose a name"></label>
 <h2>Blockchain connection</h2>
@@ -112,7 +113,7 @@
 <label><input name="confirm" type="checkbox" required> I understand that the extracted files contain unencrypted wallet secrets.</label>
 <button>Verify and extract</button><p id="recovered"></p></form></section>
 <section id="updates" hidden>
-<h1>Updates</h1><div class="card"><h2>Zeus Control</h2><p id="versions"></p>
+<h1>Updates (CLN + LND)</h1><div class="card"><h2>Zeus Control</h2><p id="versions"></p>
 <p id="trust"></p>
 <label><input id="automatic" type="checkbox"> Check GitHub daily without installing</label>
 <button data-action="latest" class="minor">Check GitHub</button> <button id="apply" hidden></button>

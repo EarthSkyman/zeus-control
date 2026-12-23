@@ -1,4 +1,6 @@
-# Operator guide
+# Operator guide (CLN + LND)
+
+Zeus Control Beta 5 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 ## Screens
 

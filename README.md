@@ -1,6 +1,8 @@
-# Zeus Control — Beta 5 candidate · XBT Core Lightning (CLN) and Lightning Fork (LND)
+# Zeus Control — Beta 5 (CLN + LND)
 
-One dashboard and one installer for Debian 13 and Ubuntu 24.04 LTS on amd64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. This candidate is for isolated testing. Keep live nodes on the [previous CLN release](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.4.0-beta) pending further validation.
+[![Download Beta 5 (CLN + LND)](docs/download-beta5-cln-lnd.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.5.0-beta)
+
+**Zeus Control supports both XBT Core Lightning (CLN) and XBT Lightning Fork (LND).** One dashboard and one installer for Debian 13 and Ubuntu 24.04 LTS on amd64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. This experimental beta is for isolated testing. Keep live nodes on the [previous CLN release](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.4.0-beta) pending further validation.
 
 Lightning Fork supports atomic batch openings and individual splices when enabled. Multi-channel splices and managed daemon configuration remain CLN-specific. LND forwarding failures are only recorded while the event listener is connected. Treat cost totals as partial when wallet evidence is incomplete. Read [setup and limitations](SETUP.md) before testing.
 
@@ -10,9 +12,9 @@ Manage channels individually or in batches, change routing fees, rebalance, spli
 
 [Debian setup and recovery](SETUP.md) · [Source upgrade](#source-upgrade) · [Operator guide](OPERATIONS.md) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
 
-## Native installer · Debian 13 or Ubuntu 24.04 LTS on amd64
+## Native installer (CLN + LND) · Debian 13 or Ubuntu 24.04 LTS on amd64
 
-Install the verified Debian package with your software center or run `sudo apt install ./zeus-control_0.5.0-beta5_amd64.deb`. Open **Zeus Control** as your regular user. Select the existing node or the setup option for your daemon. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2 or Beta 3 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
+Install the verified Debian package with your software center or run `sudo apt install ./zeus-control_0.5.0-beta5_amd64.deb`. Open **Zeus Control** as your regular user. Select the existing node or the setup option for your daemon. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2, 3 or 4 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
 
 This is a test build. Live mainnet provisioning and disaster recovery with real funds still require independent validation.
 
@@ -26,7 +28,7 @@ The CLN wizard can reuse synchronized local Knots or reach a remote instance thr
 - Review multi-channel splices with **CLN mitigation** enabled by default. Each transaction has a configurable minimum and individual fallback stays disabled under mitigation.
 - Review peer opening minimums learned from explicit rejections. Zeus skips undersized attempts for seven days unless you override the minimum.
 
-## Dashboard previews
+## Dashboard previews (CLN + LND)
 
 **[Watch the Zeus Control video on YouTube](https://www.youtube.com/watch?v=gqhg84qDA0A)**
 
@@ -46,17 +48,17 @@ Turn on **Guide**, then hover over a **?** or focus it with the keyboard to see 
 
 [![Network Map showing a demo node and its channel peers](docs/network-map.png)](docs/network-map.png)
 
-## Requirements for dashboard-only installation
+## Dashboard-only installation (CLN + LND)
 
 - A synchronized node with its XBT backend and access to the block at height 961640 and the current block.
-- Linux with Python 3.10+ including SQLite. Use an unprivileged account that already has access to the native Unix RPC socket. Keep the installation on a private local filesystem.
+- Linux with Python 3.10+ including SQLite. Use an unprivileged account that already has access to the CLN Unix RPC socket or the local LND directory and REST API. Keep the installation on a private local filesystem.
 - A modern browser. All runtime assets ship locally. There are no pip, Node.js or container requirements.
 
 The dashboard-only installer leaves CLN, its wallet, system services and networking in your hands. For Lightning Fork supply the absolute LND directory with `--socket`. The remaining socket instructions apply to CLN.
 
 ## Source upgrade
 
-1. Disable both rebalance schedules and finish pending operations. Stop the dashboard and back up the private installation directory, CLN configuration, and node recovery material separately.
+1. Disable both rebalance schedules and finish pending operations. Stop the dashboard and back up the private installation directory, daemon configuration, and node recovery material separately.
 2. Download the **zeus-control-0.5.0-beta.tar.gz** release asset and **SHA256SUMS** into an empty directory. Verify the release source before running the installer.
 3. As the original operator, run
 
@@ -67,7 +69,7 @@ cd zeus-control-0.5.0-beta &&
 ./install.sh update
 ```
 
-Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It does not restart CLN. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the Beta 5 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
+Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the Beta 5 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
 
 ## Dashboard-only quick start
 
@@ -93,7 +95,7 @@ Check the node identity, synchronization, wallet and channels before making chan
 
 **Configuration access** — a fresh install may create an address and add an include to a writable CLN configuration. Use `./install.sh check` for preflight only. The `--read-only` flag limits configuration editing. Authenticated operators can still spend funds.
 
-## Automatic settings management
+## Automatic settings management (CLN only)
 
 Run `./install.sh` as the local user who runs CLN. Zeus locates the active configuration via CLN and adds a single include to the explicit configuration or the network-specific config. It backs up an existing target to the private installation directory as `config.before-zeus`. The initial include leaves native plugin defaults unchanged. No plugin is enabled by installation. Use `--read-only` for read-only settings or `--manage-options` to require integration.
 
@@ -117,6 +119,8 @@ Wait for operations to finish, stop the dashboard with Ctrl+C, and back up the p
 Start the launcher again after maintenance. Reinstall with `./install.sh` to reuse retained state. Rollback never reverses transactions. If retiring the installation, remove the CLN include reference before removing the file. Preserve the journal.
 
 ## Development
+
+For CLN and LND test instructions see [the isolated test guide](tests/vm/README.md).
 
 Run `python3 -B -m unittest discover -s tests` as a non-root user. The offline suite uses synthetic data and a temporary Unix socket. For browser tests, install Playwright and Chromium in a separate test environment and run each `tests/*browser.py` with Python.
 

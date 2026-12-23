@@ -16,7 +16,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: Zeus Control <38808715+EarthSkyman@users.noreply.github.com>
 Depends: python3 (>= 3.11), systemd, dbus-user-session, libpam-systemd, age, openssl, openssh-client, polkitd, ca-certificates, tor, xdg-utils, libpq5, libsqlite3-0, libsodium23, libgmp10, libevent-2.1-7t64, libevent-pthreads-2.1-7t64, libstdc++6, libzmq5, libssl3t64, libffi8, zlib1g, libunwind8
-Description: Zeus Control local setup and node management for XBT CLN and Lightning Fork
+Description: Zeus Control local setup and node management for XBT Core Lightning (CLN) and Lightning Fork (LND)
  Guided installation, recovery copies and authenticated dashboard updates.
 EOF
 install -m644 *.py options.json *.md LICENSE "$base/"
@@ -38,8 +38,8 @@ chmod 755 "$dest/usr/bin/zeus-setup"
 cat >"$dest/usr/share/applications/zeus-control.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Zeus Control
-Comment=Set up and manage XBT CLN and Lightning Fork
+Name=Zeus Control (CLN + LND)
+Comment=Set up and manage XBT Core Lightning (CLN) and Lightning Fork (LND)
 Icon=network-server
 Exec=/usr/bin/zeus-setup
 Categories=Network;Finance;

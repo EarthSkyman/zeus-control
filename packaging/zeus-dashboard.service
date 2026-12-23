@@ -1,5 +1,5 @@
 [Unit]
-Description=Zeus Control dashboard
+Description=Zeus Control dashboard (CLN + LND)
 After=zeus-cln.service
 ConditionPathExists=%h/.local/share/zeus-control/current/control.py
 
