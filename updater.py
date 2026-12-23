@@ -1,6 +1,7 @@
 """Authenticated dashboard updates only. Never change node software or databases."""
 
 import http.client
+import urllib.error
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,8 @@ from provision import download, run, service, ROOT, save
 HOME = control.HOME
 REPO = "EarthSkyman/zeus-control"
 KEY = Path("/etc/zeus-control/release.pem")
+if not KEY.exists() and not KEY.is_symlink():
+    KEY = Path("/usr/lib/zeus-control/release.pem")
 DASH = "zeus-dashboard.service"
 
 
@@ -36,7 +39,9 @@ def installed():
 
 def latest():
     current = installed() or control.VERSION
-    releases = json.loads(download(f"https://api.github.com/repos/{REPO}/releases?per_page=50", 2 << 20))
+    releases = json.loads(
+        download(f"https://api.github.com/repos/{REPO}/releases?per_page=50", 2 << 20)
+    )
     candidates = []
     for entry in releases:
         tag = entry["tag_name"]
@@ -44,7 +49,9 @@ def latest():
             continue
         if version(tag[1:]) > version(current):
             candidates.append(tag[1:])
-    result = dict(checked=int(time.time()), version=max(candidates, key=version, default=None))
+    result = dict(
+        checked=int(time.time()), version=max(candidates, key=version, default=None)
+    )
     save(ROOT / "latest.json", json.dumps(result).encode())
     return result
 
@@ -63,8 +70,20 @@ def signed_source(dest, release):
     url = f"https://github.com/{REPO}/releases/download/v{release}/{name}.tar.gz"
     archive = dest / "package"
     signature = dest / "package.sig"
-    save(signature, download(url + ".sig", 128))
-    save(archive, download(url, 32 << 20))
+    try:
+        sig = download(url + ".sig", 128)
+        data = download(url, 32 << 20)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        # The release branch contains the original signed bytes, unlike GitHub's generated zip.
+        minor = version(release)[1]
+        branch = f"beta-{minor}" if release == f"0.{minor}.0-beta" else "v" + release
+        url = f"https://raw.githubusercontent.com/{REPO}/refs/heads/downloads/{branch}/{name}.tar.gz"
+        sig = download(url + ".sig", 128)
+        data = download(url, 32 << 20)
+    save(signature, sig)
+    save(archive, data)
     run(
         "/usr/bin/openssl",
         "pkeyutl",
@@ -83,7 +102,10 @@ def signed_source(dest, release):
         for m in tf:
             parts = Path(m.name).parts
             need(
-                parts and parts[0] == name and ".." not in parts and (m.isfile() or m.isdir()),
+                parts
+                and parts[0] == name
+                and ".." not in parts
+                and (m.isfile() or m.isdir()),
                 "Unsafe package member.",
             )
             remaining -= m.size
@@ -97,7 +119,9 @@ def signed_source(dest, release):
 
 
 def invoke(source, *args):
-    return run(sys.executable, "-IBS", source / "control.py", *args, timeout=100).decode()
+    return run(
+        sys.executable, "-IBS", source / "control.py", *args, timeout=100
+    ).decode()
 
 
 def running():
@@ -119,7 +143,8 @@ def health():
             response = conn.getresponse()
             if (
                 response.status == 200
-                and response.read(2 << 20) == (HOME / "current/static/index.html").read_bytes()
+                and response.read(2 << 20)
+                == (HOME / "current/static/index.html").read_bytes()
                 and running()
             ):
                 return
@@ -134,9 +159,11 @@ def health():
 def activate(source, release):
     before = control.release("current")
     need(
-        version(release) > version(installed()) and invoke(source, "--version").strip() == release,
+        version(release) > version(installed())
+        and invoke(source, "--version").strip() == release,
         "Version mismatch or downgrade.",
     )
+    service("daemon-reload")
     control.check_rollback()
     cfg = json.loads((HOME / "config.json").read_text())
     control.verify(cfg)
@@ -153,7 +180,10 @@ def activate(source, release):
     except Exception:
         service("stop", DASH)
         if control.release("current") != before:
-            need(control.release("previous") == before, "Check previous release manually.")
+            need(
+                control.release("previous") == before,
+                "Check previous release manually.",
+            )
             invoke(source, "rollback")
         if was_running:
             service("start", DASH)

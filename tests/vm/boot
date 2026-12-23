@@ -1,6 +1,8 @@
 #!/bin/bash
 set -eu
-cp -a /usr/lib/x86_64-linux-gnu/libkmod.so* /guest/usr/lib/x86_64-linux-gnu/
+kernel=/vmlinuz; initrd=/initrd.img
+if test -f /vm-kernel; then kernel=/vm-kernel; initrd=/vm-initrd; elif test -f /ubuntu-kernel; then kernel=/ubuntu-kernel; initrd=/ubuntu-initrd; else cp -a /usr/lib/x86_64-linux-gnu/libkmod.so* /guest/usr/lib/x86_64-linux-gnu/; fi
+if test -f /guest/var/lib/systemd/linger/tester; then mv /guest/var/lib/systemd/linger/tester /tmp/lab-before; fi
 cp /tmp/beta.deb /guest/opt/
 mkdir /guest/opt/old
 tar xf /tmp/old.tar -C /guest/opt/old
@@ -12,10 +14,11 @@ chmod 755 /guest/testboot
 mkdir -p /guest/etc/systemd/system/multi-user.target.wants
 cat >/guest/etc/systemd/system/testboot.service <<'EOF'
 [Unit]
-After=user@1000.service
+After=user@1000.service systemd-logind.service
 Wants=user@1000.service
 [Service]
 Type=oneshot
+TimeoutStartSec=550
 ExecStart=/testboot
 StandardOutput=tty
 TTYPath=/dev/ttyS0
@@ -25,5 +28,5 @@ ln -s ../testboot.service /guest/etc/systemd/system/multi-user.target.wants/
 truncate -s 26G /disk
 mkfs.ext4 -q -F -d /guest /disk
 for i in 1 2; do
- timeout 290 qemu-system-x86_64 -machine accel=tcg -cpu max -smp 2 -m 1536 -nographic -no-reboot -nic none -drive file=/disk,format=raw,if=virtio -kernel /vmlinuz -initrd /initrd.img -append 'root=/dev/vda rw quiet console=ttyS0 random.trust_cpu=on zeus_disposable_vm=1'
+ timeout 600 qemu-system-x86_64 -machine accel=tcg -cpu max -smp 2 -m 1536 -nographic -no-reboot -nic none -drive file=/disk,format=raw,if=virtio -kernel "$kernel" -initrd "$initrd" -append 'root=/dev/vda rw quiet console=ttyS0 random.trust_cpu=on zeus_disposable_vm=1'
 done

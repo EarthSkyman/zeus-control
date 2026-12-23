@@ -1,0 +1,13 @@
+[Unit]
+Description=Zeus private Knots SSH forward
+ConditionPathExists=%h/.local/share/zeus-system/node/tunnel.json
+
+[Service]
+ExecStart=/usr/bin/zeus-setup tunnel
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

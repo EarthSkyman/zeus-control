@@ -1,5 +1,7 @@
 """Private per-user node installation. No root calls or external service edits."""
 
+import backend
+import json
 import hashlib
 import ipaddress
 import os
@@ -37,7 +39,9 @@ SOURCES = {
 def private(path):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     need(
-        path.resolve() == path and owned(path, True) and not path.stat().st_mode & 0o077,
+        path.resolve() == path
+        and owned(path, True)
+        and not path.stat().st_mode & 0o077,
         "Use a private, operator-owned directory without symbolic links.",
     )
 
@@ -56,9 +60,12 @@ def save(path, data):
 
 
 def run(*cmd, timeout=30, data=None):
-    p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    p = subprocess.run(
+        cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout
+    )
     need(
-        p.returncode == 0, f"{Path(cmd[0]).name} failed. Check permissions, service status and storage."
+        p.returncode == 0,
+        f"{Path(cmd[0]).name} failed. Check permissions, service status and storage.",
     )
     return p.stdout
 
@@ -69,7 +76,11 @@ def service(*args):
 
 def download(url, limit):
     need(
-        url.startswith("https://github.com/") or url.startswith("https://api.github.com/"),
+        url.startswith("https://github.com/")
+        or url.startswith("https://api.github.com/")
+        or url.startswith(
+            "https://raw.githubusercontent.com/EarthSkyman/zeus-control/"
+        ),
         "Invalid download source.",
     )
     with urllib.request.urlopen(url, timeout=25) as response:
@@ -85,7 +96,10 @@ def binaries(dest):
         path = CACHE / name
         if not path.exists():
             data = download("https://github.com/" + repo + name, 160 << 20)
-            need(hashlib.sha256(data).hexdigest() == digest, "Download checksum mismatch.")
+            need(
+                hashlib.sha256(data).hexdigest() == digest,
+                "Download checksum mismatch.",
+            )
             save(path, data)
         need(owned(path) and path.stat().st_size <= 160 << 20, "Unsafe cached archive.")
         with path.open("rb") as f:
@@ -103,7 +117,9 @@ def binaries(dest):
                     )
                     if name == KNOTS and rel not in ("bin/bitcoin-cli", "bin/bitcoind"):
                         continue
-                    if not entry.isfile() or not rel.startswith(("bin/", "libexec/c-lightning/")):
+                    if not entry.isfile() or not rel.startswith(
+                        ("bin/", "libexec/c-lightning/")
+                    ):
                         continue
                     need(".." not in Path(rel).parts, "Unsafe archive path.")
                     target = dest / rel
@@ -123,11 +139,18 @@ def detect():
         Path("/var/lib/lightning/bitcoin/lightning-rpc"),
     ]
     candidates.extend(Path.home().glob(".lightning*/bitcoin/lightning-rpc"))
-    return list(dict.fromkeys(str(p) for p in candidates if p.is_socket() and os.access(p, os.W_OK)))
+    return list(
+        dict.fromkeys(
+            str(p) for p in candidates if p.is_socket() and os.access(p, os.W_OK)
+        )
+    )
 
 
 def probe(path):
-    need(path.is_absolute() and path.is_socket(), "Select the full path of a local CLN socket.")
+    need(
+        path.is_absolute() and path.is_socket(),
+        "Select the full path of a local CLN socket.",
+    )
     scope = bridge.credentials(path)
     info = bridge.bounded_request(path, scope, "getinfo", {})
     bridge.check_node(info, info["id"])
@@ -158,7 +181,7 @@ def config(args):
         "bitcoin-cli=" + str(NODE / "bin/bitcoin-cli"),
         "bitcoin-datadir=" + str(NODE / "chain"),
         "bitcoin-rpcconnect=127.0.0.1",
-        "bitcoin-rpcport=18441",
+        f"bitcoin-rpcport={backend.settings(args)[0]}",
         "disable-plugin=clnrest",
         "disable-plugin=cln-grpc",
         "disable-plugin=commando",
@@ -184,7 +207,10 @@ def config(args):
         if addr:
             ip = ipaddress.ip_address(addr)
             need(
-                ip.version == version and ip.is_global and not ip.is_multicast and "%" not in addr,
+                ip.version == version
+                and ip.is_global
+                and not ip.is_multicast
+                and "%" not in addr,
                 "Use a globally routable address for each selected IP family.",
             )
             host = f"[{ip}]" if version == 6 else str(ip)
@@ -200,6 +226,7 @@ def config(args):
 
 
 def create(args):
+    rpc, auth, link = backend.settings(args)
     conf = config(args)
     need(
         platform.machine() == "x86_64"
@@ -207,13 +234,17 @@ def create(args):
         and len(os.fsencode(SOCKET)) < 108,
         "Managed mode needs amd64 and a short home path without spaces.",
     )
-    need(not NODE.exists() and not detect(), "A node already exists. Connect it instead.")
     need(
-        shutil.disk_usage(ROOT).free >= 20 * 2**30,
-        "At least 20 GiB free required to begin. Allow space for the full chain.",
+        not NODE.exists() and not detect(), "A node already exists. Connect it instead."
+    )
+    need(
+        shutil.disk_usage(ROOT).free >= (2 if auth else 20) * 2**30,
+        "Allow 2 GiB to start with existing Knots or 20 GiB plus full chain space for new Knots.",
     )
     need(args.get("confirm") is True, "Confirm the new node and storage requirements.")
-    for port in [18441, 9735] + ([19050, 19051] if args.get("tor") else []):
+    for port in ([9735] if auth else [18441, 9735]) + (
+        [19050, 19051] if args.get("tor") else []
+    ):
         import socket
 
         with socket.socket() as s:
@@ -226,8 +257,27 @@ def create(args):
             (dest / folder).mkdir(mode=0o700)
         save(
             dest / "chain/bitcoin.conf",
-            b"server=1\nlisten=0\ndisablewallet=1\nrpcbind=127.0.0.1\nrpcallowip=127.0.0.1\nrpcport=18441\n",
+            auth.encode()
+            if auth
+            else b"server=1\nlisten=0\ndisablewallet=1\nrpcbind=127.0.0.1\nrpcallowip=127.0.0.1\nrpcport=18441\n",
         )
+        if auth:
+            save(dest / "external", b"1")
+            if link:
+                save(
+                    dest / "tunnel.json",
+                    json.dumps([args["host"], args["rpcport"]]).encode(),
+                )
+            with backend.temporary_link(link):
+                backend.validate(
+                    lambda *method: run(
+                        dest / "bin/bitcoin-cli",
+                        "-datadir=" + str(dest / "chain"),
+                        "-rpcclienttimeout=10",
+                        *method,
+                        timeout=15,
+                    )
+                )
         save(dest / "lightning/config", conf.encode())
         if args.get("tor"):
             save(
@@ -241,8 +291,11 @@ def create(args):
 def start():
     need((NODE / "lightning/config").is_file(), "No managed installation.")
     service("daemon-reload")
-    units = ["zeus-knots.service"]
+    units = [] if (NODE / "external").exists() else ["zeus-knots.service"]
+    if (NODE / "tunnel.json").exists():
+        units.append("zeus-tunnel.service")
     if (NODE / "tor/torrc").exists():
         units.append("zeus-tor.service")
-    service("enable", "--now", *units)
+    if units:
+        service("enable", "--now", *units)
     service("enable", "--now", "zeus-cln.service")

@@ -5,8 +5,8 @@
 <body>
 <div id="guideBubble" role="tooltip" hidden></div>
 <dialog id="login"><form method="dialog" id="auth"><h2>Zeus Control</h2>
-<label class="field">Access token<input id="access" type="password" autocomplete="off" required maxlength="43" minlength="43"></label>
-<p id="authHint">Use the token file in your installation directory.</p>
+<label class="field">Dashboard password or access token<input id="access" type="password" autocomplete="current-password" required maxlength="256" minlength="12"></label>
+<p id="authHint">Use your setup password. Existing installations can still use their private token.</p>
 <button type="submit">Sign in</button></form></dialog>
 <header><div class="wrap top">
 <button id="mode" class="brand" type="button" title="Switch to Zeus Advanced"><svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#074c40"/><path d="M12 9h18l-9 10h7L12 33l6-11h-7l10-10H11z" fill="#98f1c2"/></svg> Zeus <span id="modeName">Control</span><svg aria-hidden="true" width="15" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button>

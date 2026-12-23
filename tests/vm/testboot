@@ -3,13 +3,18 @@ set -euo pipefail
 grep -qw zeus_disposable_vm=1 /proc/cmdline && test -f /testboot || exit 78
 trap 'echo "TEST END $?"; systemctl poweroff --no-block' EXIT
 echo TEST-BEGIN
-cat /etc/debian_version
+grep PRETTY_NAME /etc/os-release; uname -r
 export XDG_RUNTIME_DIR=/run/user/1000
 asuser(){ runuser -u tester -- env HOME=/home/tester XDG_RUNTIME_DIR=/run/user/1000 "$@"; }
 cd /home/tester
 if ! test -f /first; then
  dpkg -i /opt/beta.deb
+ asuser loginctl show-user 1000 -p Linger || true
+ asuser python3 -IBS -c 'import sys;sys.path.insert(0,"/usr/lib/zeus-control");import preferences,updater;assert updater.trusted();preferences.startup(True);print("Linger and signing key OK")'
  touch /first
+ mkdir -p /mnt/test-drive
+ mount -t tmpfs -o uid=1000,mode=700 tmpfs /mnt/test-drive
+ asuser python3 -IBS -c 'import sys;sys.path.insert(0,"/usr/lib/zeus-control");import preferences as p;assert "/mnt/test-drive" in p.volumes();p.destination({"targetDrive":"/mnt/test-drive"},"target");print("Drive detection OK")'
  asuser mkdir -m700 -p .cache/zeus-control
  asuser cp /cache/cln.tar.xz .cache/zeus-control/clightning-v26.06.10-blake2b.4-Ubuntu-24.04-amd64.tar.xz
  asuser cp /cache/knots.tar.gz .cache/zeus-control/bitcoin-29.5.1.knots20260508-x86_64-linux-gnu.tar.gz

@@ -1,0 +1,85 @@
+#!/bin/bash
+# Only run in an isolated disposable test container with no external network.
+set -euo pipefail
+test -f /.dockerenv && test -f /tmp/cln.tar.xz && test ! -e /sys/class/net/eth0 || exit 78
+mkdir -p /run/sshd
+ssh-keygen -A
+/usr/sbin/sshd -p 2222 -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no -E /tmp/sshlog
+chmod 644 /tmp/*tar*
+cd /home/tester
+runuser -u tester -- bash -se <<'INNER'
+umask 077
+mkdir .ssh
+ssh-keygen -q -t ed25519 -N '' -f .ssh/id_ed25519
+cp .ssh/id_ed25519.pub .ssh/authorized_keys
+echo "Host lab
+ HostName 127.0.0.1
+ Port 2222" >.ssh/config
+echo "[127.0.0.1]:2222 $(cat /etc/ssh/ssh_host_ed25519_key.pub)" >.ssh/known_hosts
+ssh -n -o BatchMode=yes -o StrictHostKeyChecking=yes lab true
+python3 -IBS - <<'PY'
+import os,sys,time,json,subprocess
+sys.path.insert(0,"/usr/lib/zeus-control")
+import provision as p, backend
+from pathlib import Path
+p.private(p.CACHE)
+for f,src in [(p.CLN,'cln.tar.xz'),(p.KNOTS,'knots.tar.gz')]:
+    p.shutil.copyfile('/tmp/'+src,p.CACHE/f)
+home=Path.home()
+folder=home/'.bitcoin'
+p.private(folder)
+p.private(p.ROOT)
+p.binaries(p.ROOT)
+bin=p.ROOT/'bin'
+def query(folder,*args):
+    return p.run(bin/'bitcoin-cli','-datadir='+str(folder),*args)
+for remote in [False,True]:
+    user,secret='labuser','labPassword89'
+    cfg='rpcport=18332\nserver=1\nlisten=0\ndisablewallet=1\n'
+    if remote: cfg+=f'rpcuser={user}\nrpcpassword={secret}\n'
+    p.save(folder/'bitcoin.conf',cfg.encode())
+    proc=subprocess.Popen([bin/'bitcoind','-datadir='+str(folder)],stdout=subprocess.DEVNULL)
+    try:
+        for i in range(50):
+            try: query(folder,'getblockchaininfo');break
+            except ValueError: time.sleep(.25)
+        assert backend.discover()[0]['port']==18332
+        args=dict(backend='remote',rpcuser=user,rpcpassword=secret,host='lab',rpcport=18332) if remote else dict(backend='local',datadir=str(folder),rpcport=18332)
+        rpc,auth,cmd=backend.settings(args)
+        client=p.ROOT/'client'
+        p.private(client)
+        p.save(client/'bitcoin.conf',auth.encode())
+        with backend.temporary_link(cmd):
+            result=json.loads(query(client,'getblockchaininfo'))
+            assert result['chain']=='main' and result['blocks']==0
+            print('Knots RPC OK',args['backend'],flush=True)
+            # Exercise the actual CLN client with disposable offline genesis only.
+            # Production enrollment must separately reject this unsynced chain.
+            lightning=home/args['backend']
+            p.private(lightning)
+            config=p.config(dict(args,alias='Lab')).replace('127.0.0.1:9735','127.0.0.1:'+str(19735+int(remote))).replace(str(p.NODE/'bin'),str(bin)).replace(str(p.NODE/'chain'),str(client))
+            p.save(lightning/'config',config.encode())
+            daemon=subprocess.Popen([bin/'lightningd','--lightning-dir='+str(lightning)],stdout=subprocess.DEVNULL)
+            try:
+                for _ in range(150):
+                    if daemon.poll() is not None: raise AssertionError("CLN exited")
+                    try:
+                        info=json.loads(p.run(bin/'lightning-cli','--lightning-dir='+str(lightning),'getinfo'))
+                        assert info['network']=='bitcoin' and 'warning_bitcoind_sync' in info
+                        print('CLN RPC OK',args['backend'],flush=True)
+                        break
+                    except ValueError: time.sleep(.35)
+                else: raise AssertionError("CLN not ready")
+            finally:
+                if daemon.poll() is None: p.run(bin/'lightning-cli','--lightning-dir='+str(lightning),'stop',timeout=50)
+                daemon.wait(timeout=45)
+        try: p.create(dict(args,alias='Isolation',confirm=True))
+        except ValueError as exc:
+            assert 'synchronized' in str(exc),exc
+        else: raise AssertionError('Unsynced backend accepted')
+        assert not p.NODE.exists()
+        print('Rejected before wallet creation',args['backend'])
+    finally:
+        proc.terminate();proc.wait(timeout=45)
+PY
+INNER

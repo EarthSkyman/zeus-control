@@ -1,6 +1,7 @@
 [Unit]
 Description=Zeus private XBT Knots backend
 ConditionPathExists=%h/.local/share/zeus-system/node/chain/bitcoin.conf
+ConditionPathExists=!%h/.local/share/zeus-system/node/external
 
 [Service]
 UMask=0077

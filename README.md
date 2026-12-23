@@ -1,6 +1,6 @@
-# Zeus Control · Beta 3
+# Zeus Control · Beta 4
 
-A self-hosted dashboard for operators running **XBT Core Lightning `v26.06.10-blake2b.4`** on Linux. Version **0.3.0-beta** supports this build on XBT mainnet only.
+A self-hosted dashboard for operators running **XBT Core Lightning `v26.06.10-blake2b.4`** on Linux. Version **0.4.0-beta** supports this build on XBT mainnet only.
 
 Manage channels individually or in batches, change routing fees, rebalance, splice and request cooperative closes. Treasury shows wallet outputs, liquidity and earnings, and creates Lightning invoices with local QR codes. The dashboard supports mobile layouts, dark mode and sat/XBT display units.
 
@@ -8,11 +8,13 @@ Manage channels individually or in batches, change routing fees, rebalance, spli
 
 [Debian setup and recovery](SETUP.md) · [Source upgrade](#source-upgrade) · [Operator guide](OPERATIONS.md) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
 
-## Native installer · Debian 13 amd64
+## Native installer · Debian 13 or Ubuntu 24.04 LTS on amd64
 
-Install the verified Debian package with your software center or run `sudo apt install ./zeus-control_0.3.0-beta3_amd64.deb`. Open **Zeus Control** as your regular user. Choose **Connect existing CLN** or **Create a new node**. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
+Install the verified Debian package with your software center or run `sudo apt install ./zeus-control_0.4.0-beta4_amd64.deb`. Open **Zeus Control** as your regular user. Choose **Connect existing CLN** or **Create a new node**. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2 or Beta 3 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
 
 This is a test build. Live mainnet provisioning and disaster recovery with real funds still require independent validation.
+
+The wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. Existing installations must install the new native package to upgrade the wizard itself.
 
 ## Dashboard features
 
@@ -53,17 +55,17 @@ The dashboard-only installer leaves CLN, its wallet, system services and network
 ## Source upgrade
 
 1. Disable both rebalance schedules and finish pending operations. Stop the dashboard and back up the private installation directory, CLN configuration, and node recovery material separately.
-2. Download the **zeus-control-0.3.0-beta.tar.gz** release asset and **SHA256SUMS** into an empty directory. Verify the release source before running the installer.
+2. Download the **zeus-control-0.4.0-beta.tar.gz** release asset and **SHA256SUMS** into an empty directory. Verify the release source before running the installer.
 3. As the original operator, run
 
 ```sh
 sha256sum -c SHA256SUMS &&
-tar -xzf zeus-control-0.3.0-beta.tar.gz &&
-cd zeus-control-0.3.0-beta &&
+tar -xzf zeus-control-0.4.0-beta.tar.gz &&
+cd zeus-control-0.4.0-beta &&
 ./install.sh update
 ```
 
-Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It does not restart CLN. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the Beta 3 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
+Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It does not restart CLN. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the Beta 4 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
 
 ## Dashboard-only quick start
 
@@ -107,7 +109,7 @@ Wait for operations to finish, stop the dashboard with Ctrl+C, and back up the p
 | --- | --- |
 | `./install.sh update` | Check the pinned node and activate the local release. |
 | `./install.sh rollback` | Switch to the previous installed code. Check journal compatibility first. |
-| `./install.sh rotate-token` | Replace the browser credential. |
+| `./install.sh rotate-token` | Replace the recovery token. A configured dashboard password remains valid. |
 | `./install.sh uninstall` | Remove the launcher and installed code. Keep configuration, token, include and journal. |
 
 Start the launcher again after maintenance. Reinstall with `./install.sh` to reuse retained state. Rollback never reverses transactions. If retiring the installation, remove the CLN include reference before removing the file. Preserve the journal.

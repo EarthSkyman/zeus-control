@@ -1,7 +1,7 @@
 [Unit]
 Description=Zeus XBT Core Lightning
-Requires=zeus-knots.service
-After=zeus-knots.service zeus-tor.service
+Wants=zeus-knots.service zeus-tunnel.service
+After=zeus-tunnel.service zeus-knots.service zeus-tor.service
 
 [Service]
 UMask=0077

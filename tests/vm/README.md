@@ -1,0 +1,38 @@
+# Beta 4 isolated compatibility checks
+
+Use a disposable amd64 Linux builder with Docker, git, dpkg and the Beta 3 commit available. Do not copy real node files into the build context. The tests use no externally reachable RPC endpoints. Building a base image requires distribution package mirrors.
+
+## Boot and reboot
+
+Place the two pinned upstream archives named in provision.py in the cache directory. From a Git checkout run each command separately.
+
+```sh
+tests/vm/run.sh /path/to/cache debian:trixie-slim
+tests/vm/run.sh /path/to/cache ubuntu:24.04
+```
+
+The runner boots a temporary root filesystem twice using QEMU, without a NIC. The guest uses systemd, a normal test account, preinstalled dependencies and a local package. It selects regtest for the managed services, compares decrypted emergency files with the original regtest files, and checks startup, mount selection, identity, upgrade and rollback. Upgrade uses a simulated synchronized local RPC socket. Never execute testboot on a host. It shuts down the disposable guest.
+
+## Backend and signed-update checks
+
+Use the guest stage alone for the link and signed update checks. Build from the same temporary context as run.sh or an empty directory with the Dockerfile. The guest stage needs no cache files during build.
+
+```sh
+docker build --target guest --build-arg OS=ubuntu:24.04 -t zeus-guest -f tests/vm/Dockerfile /path/to/empty
+```
+
+For link-test, prepare a temporary folder with the new package named beta.deb, the two archives named cln.tar.xz and knots.tar.gz, and a copy of link-test. From this folder run
+
+```sh
+tar cf - beta.deb cln.tar.xz knots.tar.gz link-test | docker run --rm --network none -i zeus-guest bash -ec 'cd /tmp; tar xf -; dpkg -i beta.deb; bash link-test'
+```
+
+The test creates disposable SSH identities and forwards to a local test server inside the disconnected container. Both Knots and CLN run at genesis only. A successful RPC connection must still fail enrollment while unsynchronized.
+
+For signed.py prepare beta.deb, the public Beta 3 tarball and detached signature, and old.tar created by running git archive v0.2.0-beta. Copy signed.py into the folder. Run
+
+```sh
+tar cf - beta.deb old.tar signed.py zeus-control-0.3.0-beta.tar.gz* | docker run --rm --network none -i zeus-guest bash -ec 'cd /tmp; tar xf -; dpkg -i beta.deb; mkdir old; tar xf old.tar -C old; chmod -R a+rX old; chmod 644 signed.py *.gz *.sig; runuser -u tester -- python3 -IBS signed.py'
+```
+
+The replay uses the packaged verification key, a recorded response for the signed archive, a local dashboard process and synthetic CLN data. No production signing key is needed.

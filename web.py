@@ -1,5 +1,6 @@
 """Single-operator loopback dashboard."""
 
+import access
 import http.server
 import json
 import secrets
@@ -52,14 +53,15 @@ class UI(http.server.BaseHTTPRequestHandler):
         self.send(body, mime)
 
     def do_POST(self):
+        login=self.path=="/login" and hasattr(self.server,"sessions")
+        auth=self.headers.get("Authorization","").encode()
         if (
-            self.path != "/api"
+            (self.path != "/api" and not login)
             or self.headers.get("Host") != self.server.host
             or self.headers.get("Origin") != "http://" + self.server.host
             or self.headers.get("Content-Type") != "application/json"
-            or not secrets.compare_digest(
-                self.headers.get("Authorization", "").encode(), b"Bearer " + self.server.token
-            )
+            or (not login and not secrets.compare_digest(auth,b"Bearer "+self.server.token)
+                and not (hasattr(self.server,"sessions") and auth.startswith(b"Bearer ") and self.server.sessions.valid(auth[7:])))
         ):
             return self.send(code=403)
         try:
@@ -69,6 +71,12 @@ class UI(http.server.BaseHTTPRequestHandler):
             raw = self.rfile.read(n)
             if b"\n" in raw or len(raw) != n:
                 raise ValueError
+            if login:
+                try:
+                    value=self.server.sessions.login(json.loads(raw)["password"])
+                except (KeyError,ValueError,TypeError,OSError):
+                    return self.send(code=403)
+                return self.send(json.dumps(dict(token=value)).encode(),"application/json")
             reply = self.server.invoke(raw)
         except ValueError:
             return self.send(code=400)
@@ -138,6 +146,7 @@ def setup(home, cfg, port):
     server = Server(("127.0.0.1", port), UI)
     server.host = "127.0.0.1:" + str(server.server_port)
     server.token = token
+    server.sessions=access.Sessions(home/"password")
     server.invoke = lambda raw: invoke(home, cfg, raw)
     def check():
         try:

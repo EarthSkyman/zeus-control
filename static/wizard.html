@@ -4,36 +4,57 @@
 <title>Zeus Control · Setup</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="/wizard.css"><script defer src="/wizard.js"></script>
 </head><body>
-<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Local setup · Beta 3</small></div></header>
+<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Local setup · Beta 4</small></div></header>
 <main class="wrap">
 <nav><button data-page="home">Overview</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
 <section id="home">
 <h1 id="welcome">Set up your node</h1>
 <p id="summary"></p>
-<div id="dash" hidden class="card"><h2>Zeus Control</h2><p id="dashState"></p><p>Sign in with the private token in <code>~/.local/share/zeus-control/token</code>.</p>
+<div id="dash" hidden class="card"><h2>Zeus Control</h2><p id="dashState"></p><p id="loginMode"></p>
 <button data-action="dashboard">Start dashboard</button> <a href="http://127.0.0.1:8790/" rel="noreferrer" target="_blank">Open dashboard ↗</a></div>
 <div class="grid" id="choices">
 <button class="card choice" data-page="connect"><strong>Connect existing CLN ↗</strong>Check your socket and confirm the node identity. Keep your current setup.</button>
-<button class="card choice" id="new" data-page="create"><strong>Create a new node ↗</strong>Install XBT Knots and Core Lightning under your account.</button>
+<button class="card choice" id="new" data-page="create"><strong>Create a new node ↗</strong>Create a Lightning wallet with new, local or remote XBT Knots.</button>
 </div>
 <div id="progress" class="card" hidden><h2>Managed node</h2><p id="sync"></p><button data-action="start" class="minor">Start services</button> <button data-action="status" class="minor">Refresh</button> <button id="resume" data-page="connect">Continue setup</button></div>
+<div class="card"><h2>Startup</h2><p id="bootState"></p>
+<label><input type="checkbox" id="linger"> Start user services before login</label>
+<p>This keeps all enabled services for this Linux account running after logout. Ensure home, replica and backup disks are available at boot.</p></div>
+<details id="credentials" class="card" hidden><summary>Set or change dashboard password</summary><form id="passwordForm"><div class="grid"><label>Dashboard password<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password" placeholder="At least 12 characters"></label>
+<label>Repeat password<input name="repeat" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label></div>
+<p>Choose a unique password for this dashboard. Keep it separate from wallet and backup secrets.</p><button>Save password</button></form></details>
 <p class="notice">Keep this console private. Setup expires after 30 minutes. Reopen Zeus Control to resume. Never share the setup URL or enter wallet secrets here.</p>
 </section>
 <section id="create" hidden>
 <small>01 / 04 · Node and network</small><h1>Create a new node</h1>
 <form class="card" id="createForm">
 <label>Public alias<input required name="alias" maxlength="32" placeholder="Choose a name"></label>
+<h2>Blockchain connection</h2>
+<label>Knots backend<select id="backend" name="backend">
+<option value="new">Install a new local Knots node</option>
+<option value="local">Use existing local Knots</option>
+<option value="remote">Connect to remote Knots over SSH</option></select></label>
+<p id="found"></p>
+<fieldset id="existing" hidden disabled>
+<p>Use a synchronized, unpruned XBT mainnet node. Zeus checks its block history before creating your wallet. Keep this backend running independently.</p>
+<label id="localDir">Knots data folder<input name="datadir" id="datadir" list="folders" placeholder="Folder containing .cookie"><datalist id="folders"></datalist></label>
+<label hidden id="remoteHost">SSH host alias<input name="host" autocomplete="off" placeholder="knots-server"><small>Prepare a trusted SSH host with non-interactive key access and local forwarding. Zeus forwards port 18442 to the remote loopback address.</small></label>
+<label>Knots RPC port<input id="rpcport" name="rpcport" type="number" min="1" max="65535" required value="8332"></label>
+<p id="authNote"></p>
+<div class="grid"><label>RPC username<input name="rpcuser" autocomplete="off"></label>
+<label>RPC password<input type="password" name="rpcpassword" autocomplete="off"></label></div>
+<p>Supplied RPC credentials are stored in an owner-only file on this computer. Use a dedicated RPC account.</p></fieldset>
 <h2>Lightning connectivity</h2><label><input type="checkbox" name="tor" checked> Tor onion service</label>
 <p>Tor alone routes Lightning traffic through Tor. Knots connects directly. Adding a public address reveals it to peers. Leave all methods empty for outbound-only Lightning with a local listener.</p>
 <div class="grid"><label>Public IPv4<input name="ipv4" placeholder="Optional" autocomplete="off"></label>
 <label>Public IPv6<input name="ipv6" placeholder="Optional" autocomplete="off"></label></div>
 <p>For direct connections, allow inbound TCP 9735 and configure your router. The dashboard stays on loopback. Zeus does not modify firewall rules.</p>
 <h2>Storage and startup</h2><p id="storage"></p>
-<p>The full chain is stored in <code>~/.local/share/zeus-system/node/chain</code>. Initial sync can take days. CLN creates a new wallet. Services start at user login.</p>
+<p>CLN creates a new wallet. Services start at user login.</p>
 <details><summary>Optional live database replica</summary>
 <label>Empty private directory on a second local disk<input name="mirror" placeholder="/mnt/always-online/zeus"></label>
 <p>CLN will mirror its SQLite database here. Use an encrypted, permanently mounted local disk. Losing the mount can interrupt CLN. Never start a second node from this file.</p></details>
-<label><input required type="checkbox" name="confirm"> Download verified XBT binaries, create a wallet and start the services.</label>
+<label><input required type="checkbox" name="confirm"> Download verified software, create a new wallet and start services.</label>
 <button>Install and start</button>
 </form></section>
 <section id="connect" hidden>
@@ -51,8 +72,8 @@
 <button data-page="connect" id="verify">Check node first</button>
 <form id="backupForm" hidden>
 <p>Use two separate private folders on different devices. Keep the backup volume mounted. Store the recovery key offline after verification. A person with both files can access your funds.</p>
-<label>Mounted backup folder<input name="target" required placeholder="/media/user/backups"></label>
-<label>Separate key folder<input name="keys" required placeholder="/media/user/recovery"></label>
+<button type="button" class="minor" data-action="status">Refresh drives</button>
+<div class="grid"><div><label>Backup drive<select id="targetDrive" name="targetDrive"></select></label><label id="targetPath">Folder path<input name="target" required placeholder="/mnt/…"></label></div><div><label>Offline key drive<select id="keysDrive" name="keysDrive"></select></label><label id="keysPath">Folder path<input name="keys" required placeholder="/mnt/…"></label></div></div><p>Drive selection creates a private folder on the mounted drive. For manual paths, choose existing private folders.</p>
 <p>Zeus encrypts <code>hsm_secret</code> and <code>emergency.recover</code> with age, verifies decryption, then checks for changes every minute. Keep any CLN passphrase separately. Emergency recovery may close channels. This kit cannot resume a running channel database.</p>
 <button>Create and verify recovery kit</button></form>
 <button data-page="finish" id="next">Continue</button></div>
@@ -60,7 +81,9 @@
 <section id="finish" hidden>
 <small>04 / 04 · Final review</small><h1>Connect the dashboard</h1>
 <form id="finishForm" class="card">
-<code id="review"></code>
+<code id="review"></code><div class="grid"><label>Dashboard password<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password" placeholder="At least 12 characters"></label>
+<label>Repeat password<input name="repeat" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label></div>
+<p>Choose a unique password for this dashboard. Keep it separate from wallet and backup secrets.</p>
 <p>This dashboard can spend funds. Installation pins this node and may generate a receiving address. Safe Mode still permits reviewed transactions.</p>
 <label><input type="checkbox" name="settings"> Let Zeus add a managed settings include to CLN</label>
 <label><input type="checkbox" name="verified" required> I checked the node identity, saved my recovery material separately and understand the risks.</label>

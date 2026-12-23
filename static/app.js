@@ -11,10 +11,16 @@ $('theme')?.addEventListener('click',()=>{
 });
 let token=sessionStorage.getItem('zc.token')||'';
 $('login').oncancel=e=>e.preventDefault();
-$('auth').onsubmit=e=>{
+$('auth').onsubmit=async e=>{
  e.preventDefault();
- token=$('access').value;
+ const value=$('access').value;
  $('access').value='';
+ try{
+  const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:value}),cache:'no-store'});
+  if(r.ok)token=(await r.json()).token;
+  else if(/^[A-Za-z0-9_-]{43}$/.test(value))token=value;
+  else throw Error();
+ }catch{$('authHint').textContent='Sign-in failed. Check your password and wait before retrying.';return}
  $('login').close();
  refresh();
 };
@@ -54,7 +60,7 @@ async function call(action,args={}){
  if(r.status===403){
   sessionStorage.removeItem('zc.token');
   token='';
-  $('authHint').textContent='Access denied. Check the server token and local URL.';
+  $('authHint').textContent='Sign in again. Check your credentials and local URL.';
   if(!$('login').open)$('login').showModal();
  }
  if(r.ok)sessionStorage.setItem('zc.token',token);

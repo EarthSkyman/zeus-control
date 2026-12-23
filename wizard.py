@@ -14,6 +14,7 @@ import time
 import webbrowser
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import access, backend, preferences
 import control
 import provision
 import updater
@@ -47,6 +48,11 @@ def status():
         version=control.VERSION,
         managed=NODE.is_dir(),
         choices=provision.detect(),
+        backends=backend.discover() if not cfg and not NODE.exists() else [],
+        external=(NODE / "external").exists(),
+        drives=preferences.volumes(),
+        linger=preferences.lingering(),
+        password=(control.HOME / "password").exists(),
         socket=cfg.get("socket"),
         pin=cfg.get("node"),
         free=shutil.disk_usage(ROOT).free // 2**30,
@@ -76,7 +82,13 @@ def status():
             result["backup"] = vault.check()
             result["backup"]["watching"] = (
                 subprocess.run(
-                    ["systemctl", "--user", "is-active", "--quiet", "zeus-backup.timer"],
+                    [
+                        "systemctl",
+                        "--user",
+                        "is-active",
+                        "--quiet",
+                        "zeus-backup.timer",
+                    ],
                     stderr=subprocess.DEVNULL,
                 ).returncode
                 == 0
@@ -93,8 +105,21 @@ def perform(req):
     if action == "probe":
         return probe(Path(req["socket"]).resolve(strict=True))
     if action == "create":
-        need(not (control.HOME / "config.json").exists(), "Zeus is already bound to a node.")
+        need(
+            not (control.HOME / "config.json").exists(),
+            "Zeus is already bound to a node.",
+        )
         provision.create(req)
+    elif action == "startup":
+        preferences.startup(req.get("enabled"))
+    elif action == "password":
+        need(
+            updater.version(updater.installed()) >= (0, 4, 0, False),
+            "Upgrade your dashboard to Beta 4 first.",
+        )
+        provision.save(
+            control.HOME / "password", access.record(req["password"], req["repeat"])
+        )
     elif action == "start":
         provision.start()
     elif action == "recover":
@@ -113,7 +138,17 @@ def perform(req):
                     json.loads(binding.read_text())["node"] == info["node"],
                     "Backup must match the installed dashboard.",
                 )
-            vault.configure(path, req["node"], req["target"], req["keys"])
+            need(
+                not req.get("targetDrive")
+                or req.get("targetDrive") != req.get("keysDrive"),
+                "Choose different devices.",
+            )
+            vault.configure(
+                path,
+                req["node"],
+                preferences.destination(req, "target"),
+                preferences.destination(req, "keys"),
+            )
             service("enable", "--now", "zeus-backup.timer")
         else:
             need(info["synced"], "Wait for chain sync and check again.")
@@ -124,6 +159,7 @@ def perform(req):
                     "Verify your recovery kit first.",
                 )
                 service("enable", "--now", "zeus-backup.timer")
+            record = access.record(req["password"], req["repeat"])
             updater.invoke(
                 control.BASE,
                 "install",
@@ -133,6 +169,8 @@ def perform(req):
                 info["node"],
                 "--manage-options" if req.get("settings") else "--read-only",
             )
+            provision.save(control.HOME / "password", record)
+            service("daemon-reload")
             service("enable", "--now", updater.DASH)
             updater.health()
     elif action == "backup":
@@ -144,7 +182,11 @@ def perform(req):
     elif action == "latest":
         updater.latest()
     elif action == "automatic":
-        service("enable" if req["enabled"] is True else "disable", "--now", "zeus-updates.timer")
+        service(
+            "enable" if req["enabled"] is True else "disable",
+            "--now",
+            "zeus-updates.timer",
+        )
     elif action == "update":
         need(req["confirm"] is True, "Confirm the dashboard restart.")
         updater.apply(req["version"])
@@ -163,7 +205,13 @@ def invoke(raw):
             return json.dumps(perform(req)).encode()
         except ValueError as exc:
             return json.dumps({"error": str(exc)[:180]}).encode()
-        except (OSError, subprocess.SubprocessError, KeyError, TypeError, AttributeError):
+        except (
+            OSError,
+            subprocess.SubprocessError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ):
             return b'{"error":"Step failed. Check the paths, user services and connection, then refresh status."}'
     finally:
         LOCK.release()
@@ -172,7 +220,10 @@ def invoke(raw):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "command", nargs="?", choices=["setup", "backup", "check-updates"], default="setup"
+        "command",
+        nargs="?",
+        choices=["tunnel", "setup", "backup", "check-updates"],
+        default="setup",
     )
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--port", type=int, default=8791)
@@ -180,6 +231,9 @@ def main():
     need(os.getuid() != 0, "Run as the node operator, never as root.")
     os.umask(0o077)
     private(ROOT)
+    if args.command == "tunnel":
+        cmd = backend.tunnel(*json.loads((NODE / "tunnel.json").read_text()))
+        os.execv(cmd[0], cmd)
     if args.command == "backup":
         try:
             state = vault.check(refresh=True)

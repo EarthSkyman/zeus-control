@@ -18,6 +18,44 @@ function navigate(id){
   message();
   window.scrollTo(0,0);
 }
+function options(id,values){
+  const el=$(id),current=el.value;
+  el.replaceChildren(new Option('Choose a folder manually',''),...values.map(v=>new Option(v,v)));
+  if(current && !values.includes(current))el.add(new Option('Disconnected · '+current,current));
+  el.value=current;
+  el.onchange();
+}
+function backendFields(){
+  const local=$('backend').value==='local',remote=$('backend').value==='remote';
+  $('existing').disabled=!remote&&!local;
+  show('existing',remote||local);
+  show('localDir',local);show('remoteHost',remote);
+  const fields=$('createForm').elements;
+  fields.host.required=remote;
+  fields.rpcpassword.required=fields.rpcuser.required=remote;
+  text('authNote',remote?'Enter the remote Knots RPC credentials. Never enter your SSH password.':'Leave both fields empty to use the local authentication cookie.');
+  text('storage',state.free+' GiB free · '+(remote||local?'Existing blockchain. No second sync.':'Allow room for the entire blockchain and future growth. The 20 GiB startup check covers only initial setup. Sync can take days.'));
+}
+$('backend').onchange=()=>{
+  const fields=$('createForm').elements;
+  fields.rpcpassword.value=fields.rpcuser.value='';
+  backendFields();
+};
+$('datadir').oninput=()=>{
+  const match=state.backends.find(b=>b.path===$('datadir').value);
+  if(match)$('rpcport').value=match.port;
+};
+for(const name of ['target','keys']){
+  $(name+'Drive').onchange=()=>{
+    const manual=!$(name+'Drive').value;
+    show(name+'Path',manual);
+    $('backupForm').elements[name].required=manual;
+  };
+}
+$('linger').onchange=()=>{
+  if(confirm('Change startup before login for all user services?'))request('startup',{enabled:$('linger').checked});
+  else $('linger').checked=state.linger;
+};
 function draw(s){
   state=s;
   text('welcome',s.installed?'Your node':s.managed?'Node setup':'Set up your node');
@@ -30,7 +68,20 @@ function draw(s){
   show('resume',!s.installed);
   text('sync',s.starting?'Waiting for Knots. If startup stalls, check free space and user service logs.':
     'Chain height '+s.blocks+' / '+s.headers+' headers · '+(s.choices.length?'CLN socket detected':'Waiting for CLN'));
-  text('storage',s.free+' GiB available. Keep enough space for the full XBT blockchain and its growth. The 20 GiB startup check does not guarantee sufficient space.');
+  text('found',s.backends.length?'Found '+s.backends.length+' possible Knots folders. Confirm the RPC port.':'No standard local Knots folder detected. You can enter a custom location.');
+  $('folders').replaceChildren(...s.backends.map(b=>new Option(b.path,b.path)));
+  if(!$('backend').dataset.ready && s.backends.length){
+    $('backend').value='local';
+    $('datadir').value=s.backends[0].path;
+    $('datadir').oninput();
+  }
+  $('backend').dataset.ready='yes';
+  backendFields();
+  for(const name of ['target','keys'])options(name+'Drive',s.drives);
+  $('linger').checked=!!s.linger;
+  text('bootState',s.linger==null?'Startup policy unavailable. Check your user session.':s.linger?'Enabled services start at boot.':'Enabled services start when you sign in.');
+  show('credentials',s.installed);
+  text('loginMode',s.password?'Sign in with your dashboard password.':'Existing token access. Upgrade to Beta 4 to set a password below.');
   $('sockets').replaceChildren(...s.choices.map(value=>new Option(value,value)));
   if(!$('socket').value&&document.activeElement!==$('socket'))$('socket').value=s.socket||s.choices[0]||'';
   const b=s.backup;
@@ -54,7 +105,7 @@ function draw(s){
 async function request(action,args={}){
   if(busy)return;
   busy=true;
-  const controls=[...document.querySelectorAll('button,input')].filter(el=>!el.disabled);
+  const controls=[...document.querySelectorAll('button,input,select')].filter(el=>!el.disabled);
   for(const el of controls)el.disabled=true;
   message(action==='create'?'Downloading and verifying node software. Keep this window open…':'Checking…');
   try{
@@ -76,11 +127,12 @@ async function request(action,args={}){
       text('recovered','Verified '+result.node+' · Extracted to '+result.directory+'. Keep the old node offline. Follow CLN emergency recovery instructions before starting any replacement.');
     }else{
       draw(result);
+      if(action==='password')message('Password saved. Sign in again on the dashboard.');
       if(['create','install','dashboard'].includes(action))navigate('home');
       if(action==='configure')message('Verified. Disconnect the recovery key device and keep it offline.');
       if(action==='backup')message('Encrypted copy saved.');
     }
-  }catch(e){message(e.message,true)}
+  }catch(e){if(action==='startup')$('linger').checked=state.linger;message(e.message,true)}
   finally{for(const el of controls)el.disabled=false;busy=false}
 }
 for(const btn of document.querySelectorAll('[data-page]'))btn.onclick=()=>navigate(btn.dataset.page);
@@ -88,13 +140,14 @@ for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=()=>requ
 $('socket').oninput=()=>{node=null;show('identity',false);draw(state)};
 $('automatic').onchange=()=>request('automatic',{enabled:$('automatic').checked});
 $('apply').onclick=()=>{if(confirm('Install this version and restart the dashboard?'))request('update',{version:$('apply').dataset.version,confirm:true})};
-for(const [id,action] of Object.entries({createForm:'create',checkForm:'probe',backupForm:'configure',finishForm:'install',recoverForm:'recover'})){
+for(const [id,action] of Object.entries({passwordForm:'password',createForm:'create',checkForm:'probe',backupForm:'configure',finishForm:'install',recoverForm:'recover'})){
   $(id).onsubmit=e=>{
     e.preventDefault();
     const args=Object.fromEntries(new FormData(e.target));
     for(const input of e.target.querySelectorAll('[type=checkbox]'))args[input.name]=input.checked;
     if(action==='probe')args.socket=$('socket').value;
     if(['configure','install'].includes(action)){args.socket=node.socket;args.node=node.node}
+    for(const input of e.target.querySelectorAll('input[type=password]'))input.value='';
     request(action,args);
   };
 }
