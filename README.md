@@ -16,7 +16,23 @@ Manage channels individually or in batches, change routing fees, rebalance, spli
 - Review multi-channel splices with **CLN mitigation** enabled by default. Each transaction has a configurable minimum and individual fallback stays disabled under mitigation.
 - Review peer opening minimums learned from explicit rejections. Zeus skips undersized attempts for seven days unless you override the minimum.
 
-![Network Map with synthetic channel data](docs/network-map.png)
+## Dashboard previews
+
+Select an image to view it at full size. All previews use simulated data.
+
+| Light mode | Dark mode |
+| --- | --- |
+| [![Zeus Control Treasury in light mode](docs/treasury-light.png)](docs/treasury-light.png) | [![Zeus Control Treasury in dark mode](docs/treasury-dark.png)](docs/treasury-dark.png) |
+
+### Guide
+
+Turn on **Guide**, then hover over a **?** or focus it with the keyboard to see an explanation.
+
+[![Guide explaining Total Capacity in Treasury](docs/treasury-guide.png)](docs/treasury-guide.png)
+
+### Zeus Advanced · Network Map
+
+[![Network Map showing a demo node and its channel peers](docs/network-map.png)](docs/network-map.png)
 
 ## Requirements
 
