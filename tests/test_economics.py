@@ -100,7 +100,7 @@ class Forecast(unittest.TestCase):
         with sqlite3.connect(self.m.home/"control.sqlite") as db:
             self.assertFalse(eco.dashboard(db,"other",self.now)["history"])
             self.assertEqual(eco.observed(db,"other",self.now,30)[1][0]["payments"],0)
-            eco.prune(db,self.now+eco.KEEP+1)
+            eco.prune(db,db.execute("SELECT MAX(at) FROM economic_samples").fetchone()[0]+eco.KEEP+1)
             for name in ("economic_runs","economic_events"):
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM "+name).fetchone()[0],0)
 

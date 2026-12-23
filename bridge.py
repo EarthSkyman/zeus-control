@@ -268,6 +268,9 @@ def enroll(path, pin=None, address=None, *, create=False):
 
 
 def site(cfg, home, *, checking=False):
+    if cfg.get("backend") == "lnd":
+        import lnd
+        return lnd.site(cfg, home, checking)
     path = Path(cfg["socket"])
     scope = credentials(path)
     need(scope[1] == cfg["uid"], "RPC owner changed.")

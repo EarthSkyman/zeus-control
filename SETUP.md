@@ -1,13 +1,25 @@
-# Zeus Control Beta 4 · Linux setup
+# Zeus Control Beta 5 · Linux setup
 
-This candidate targets Debian 13 or Ubuntu 24.04 LTS on amd64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as CLN can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
+This candidate targets Debian 13 or Ubuntu 24.04 LTS on amd64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
 
 ## Start
 
-1. Verify the origin and digest of the package before installation. Open it with a Debian package manager or run `sudo apt install ./zeus-control_0.4.0-beta4_amd64.deb` in the download folder. APT resolves dependencies including Tor and age. Installing the package alone does not create a wallet.
+1. Verify the origin and digest of the package before installation. Open it with a Debian package manager or run `sudo apt install ./zeus-control_0.5.0-beta5_amd64.deb` in the download folder. APT resolves dependencies including Tor and age. Installing the package alone does not create a wallet.
 2. Launch **Zeus Control** from the desktop as the operator. Alternatively run `zeus-setup`. On a headless server use `zeus-setup --no-browser` and forward loopback ports 8791 and 8790 over SSH. Open the printed private URL only in a trusted browser. Never publish either port or share the URL.
 3. Choose an existing or new node. The setup URL expires after 30 minutes. Reopen the launcher to resume. Set a unique dashboard password of 12–256 characters in final review. Password sessions expire after eight hours. Change or reset it under **Overview** with the trusted local launcher. This invalidates password sessions. The independent recovery token in `~/.local/share/zeus-control/token` still grants full access.
 4. Services run under the logged-in user. For unattended startup turn on **Start user services before login** in Overview. Zeus requests lingering through systemd and polkit. An administrator may need to approve this under local policy. Check that the home and any replica disk are mounted at boot. This also keeps other user services running after logout.
+
+## Lightning Fork (LND)
+
+Use a separate Linux account per installation. A CLN wallet, journal or backup cannot be converted into an LND wallet through Zeus. Keep the existing identity and its recovery material intact. Never run two instances of the same identity.
+
+- For an existing unlocked XBT Lightning Fork node select **Connect CLN or LND** and its local directory, normally `~/.lnd`. Zeus checks the local TLS certificate, XBT checkpoint, version and public key. REST must listen on 127.0.0.1 port 8080. Protect `data/chain/bitcoin/mainnet/admin.macaroon` with owner-only permissions. This credential permits spending. Keep it off the network.
+- **Create an LND node** uses the bundled Lightning Fork and an existing synced, unpruned local XBT Knots instance with cookie RPC and loopback ZMQ. Configure `zmqpubrawblock=tcp://127.0.0.1:28332` and `zmqpubrawtx=tcp://127.0.0.1:28333` on Knots. Leave ports 9735, 8080 and 10009 free. Tor requires a working local Tor service and controller.
+- Complete wallet creation locally with `zeus-lncli create`. Keep the 24 words and optional seed passphrase offline. Unlock after restart with `zeus-lncli unlock`. Connect a trusted XBT peer using `zeus-lncli connect publickey@host:port` and wait for chain and graph sync. Verify identity with `zeus-lncli getinfo`. Check the service with `systemctl --user status zeus-lnd`.
+- The encrypted kit contains the verified static channel backup. Keep the seed separately. Refresh after channel changes. Recovery requires the original seed, the passphrase if set and the current backup. Follow the fork's static channel recovery procedure with the previous daemon permanently offline. Expect peer-assisted channel closes. Extracting a kit alone does not restore a wallet.
+- LND controls its own configuration and batch coin selection. A refused batch never falls back to individual transactions. Splicing requires support on both sides. Zeus does not enable experimental splice database changes automatically. Review fork migration and downgrade restrictions before enabling them. Signed dashboard updates do not upgrade a running daemon. Review bundled daemon changes before replacing the native package.
+
+The following node provisioning and database replica instructions apply to CLN.
 
 ## Existing node
 
@@ -49,7 +61,7 @@ The package includes the maintainer's Ed25519 public key. Verify its DER SHA-256
 For maintainers, keep the signing key offline. To prepare release assets for a tagged version, substitute the actual tag and sign on the trusted machine.
 
 ```sh
-v=0.4.0-beta
+v=0.5.0-beta
 git archive --prefix="zeus-control-$v/" "v$v" | gzip -n > "zeus-control-$v.tar.gz"
 packaging/sign-release.sh /secure/release-key.pem "zeus-control-$v.tar.gz"
 ```
@@ -60,4 +72,4 @@ Upload the archive and its .sig to that GitHub release. GitHub's automatic sourc
 
 Use `systemctl --user status zeus-knots zeus-tunnel zeus-cln zeus-tor zeus-dashboard zeus-backup.timer` for the managed services. Inspect local logs with `journalctl --user -u zeus-cln`. Never post raw logs or wallet material. Before uninstalling, settle pending work and stop managed services in reverse dependency order. Keep the binaries and data until recovery and any migration are complete.
 
-Build from a reviewed checkout with `packaging/build.sh /tmp/zeus-control_0.4.0-beta4_amd64.deb`. The build does not download keys or binaries.
+From a clean reviewed checkout use `packaging/candidate.sh ../beta5-build` on Linux amd64 with Git, make, Go matching the pinned fork and dpkg. This builds the pinned source and creates an unsigned package, source archive and checksum file. For offline rebuilds set LND_BIN to a trusted directory containing lnd, lncli and LICENSE from that build. Use the same variable for tests/vm/run.sh. Keep signing separate from the build.

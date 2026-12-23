@@ -147,6 +147,11 @@ def detect():
 
 
 def probe(path):
+    if path.is_dir():
+        from lnd import Client
+        i = Client(path).identity()
+        return dict(backend="lnd", addresses=[], alias=i["alias"], node=i["id"],
+                    height=i["blockheight"], synced=i["synced"], version=i["version"], peers=i["num_peers"])
     need(
         path.is_absolute() and path.is_socket(),
         "Select the full path of a local CLN socket.",
@@ -299,3 +304,77 @@ def start():
     if units:
         service("enable", "--now", *units)
     service("enable", "--now", "zeus-cln.service")
+
+
+def create_lnd(req):
+    """New user-local Lightning Fork node. Wallet creation stays in lncli."""
+    import http.client
+    import base64
+    import backend
+
+    root = Path.home() / ".lnd"
+    need(
+        not root.exists() and not root.is_symlink() and req.get("confirm") is True,
+        "Use an empty LND installation. Existing directories are never replaced.",
+    )
+    need(Path("/usr/lib/zeus-control/lnd").is_file(), "Install the unified Debian package first.")
+    alias = req["alias"].strip()
+    need(
+        re.fullmatch(r"[\w .-]+", alias) and len(alias.encode()) <= 32,
+        "Use a short alias (32 bytes maximum).",
+    )
+    cookie = Path(req["datadir"]) / ".cookie"
+    need(
+        cookie.is_absolute()
+        and cookie.resolve() == cookie
+        and cookie.is_file()
+        and not re.search(r"[\r\n#]", str(cookie)),
+        "Select a local Knots folder with a readable cookie.",
+    )
+    auth = base64.b64encode(cookie.read_bytes().strip()).decode()
+    port = backend.port(req["port"])
+
+    def query(method, *params):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/",
+                json.dumps(dict(id=1, method=method, params=list(params))),
+                {"Authorization": "Basic " + auth, "Content-Type": "application/json"},
+            )
+            res = conn.getresponse()
+            need(res.status == 200, "Check Knots RPC access.")
+            result = json.loads(res.read(1 << 20))["result"]
+            return (result if isinstance(result, str) else json.dumps(result)).encode()
+        finally:
+            conn.close()
+
+    backend.validate(lambda method, *p: query(method, *map(int, p)))
+    publishers = {x["type"]: x["address"] for x in json.loads(query("getzmqnotifications"))}
+    for topic in ("pubrawblock", "pubrawtx"):
+        need(
+            re.fullmatch(r"tcp://127\.0\.0\.1:[0-9]+", publishers.get(topic, "")),
+            "Enable local Knots raw block and transaction ZMQ notifications.",
+        )
+    listen = {"local": "127.0.0.1", "ipv4": "0.0.0.0", "ipv6": "[::]", "tor": "127.0.0.1"}[req["network"]]
+    config = f"""[Application Options]
+alias={alias}
+listen={listen}:9735
+rpclisten=127.0.0.1:10009
+restlisten=127.0.0.1:8080
+[Bitcoin]
+bitcoin.mainnet=true
+bitcoin.node=bitcoind
+[Bitcoind]
+bitcoind.rpchost=127.0.0.1:{port}
+bitcoind.rpccookie={cookie}
+bitcoind.zmqpubrawblock={publishers['pubrawblock']}
+bitcoind.zmqpubrawtx={publishers['pubrawtx']}
+"""
+    if req["network"] == "tor":
+        config += "[Tor]\ntor.active=true\ntor.v3=true\n"
+    root.mkdir(mode=0o700)
+    save(root / "lnd.conf", config.encode())
+    service("daemon-reload")
+    service("enable", "--now", "zeus-lnd.service")

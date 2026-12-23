@@ -116,7 +116,7 @@ function receive(){
  <div class="sides"><div>${dot('green','Outbound')}${explain('Outbound')}<b>${amount(owned)}</b><small>Spendable · ${amount(sending)}</small></div>
  <div>${dot('blue','Inbound')}${explain('Inbound')}<b>${amount(remote)}</b><small>Receivable · ${amount(receiving)}</small></div></div></div>
  </div>
- <div class="panel receive"><div class="kicker"><span class="icon">↙</span><h2>Receive XBT on-chain</h2><small>Native CLN wallet</small></div>
+ <div class="panel receive"><div class="kicker"><span class="icon">↙</span><h2>Receive XBT on-chain</h2><small>Native ${data?.caps?.lnd?'LND':'CLN'} wallet</small></div>
  <div class="address"><code id="address">${esc(data.address)}</code><button id="copy">Copy address</button></div>
  <div class="outputs"><h3>Wallet outputs</h3>${w.map(x=>`<div class="output"><code title="${esc(x.output)}">${short(x.output)}</code><span>${x.reserved?'Reserved':esc(x.status)} · ${num(x.depth)} confirmations</span><b>${amount(x.amount)}</b></div>`).join('')||'No wallet outputs'}</div></div>
  ${lightningPanel(receiving)}
@@ -139,7 +139,7 @@ function lightningPanel(receivable){
  return `<div class="panel receive lightning">
  <div class="kicker"><span class="icon">ϟ</span><h2>Receive Lightning</h2><button class="solid" id="createInvoice" ${block()||!data.sync||!invoices?'disabled':''}>Create invoice</button></div>
  <p>XBT Lightning · BOLT11 · ${amount(receivable)} receivable</p>
- ${!invoices?'<p role="status">Invoice history unavailable. Refresh to check CLN.</p>':invoices.length?
+ ${!invoices?'<p role="status">Invoice history unavailable. Refresh to check the node.</p>':invoices.length?
  '<h3>Recent invoices</h3>'+invoices.map((i,n)=>`<button class="invoiceRow" data-invoice="${n}">
  <span>${esc(i.description)}<small>${invoiceTime(i)}</small></span><b>${amount(i.received??i.amount)}</b>
  <span class="invoiceState ${invoiceState(i)}">${invoiceState(i)}</span></button>`).join(''):''}</div>`;
@@ -198,10 +198,10 @@ function report(r){
  if(r.kind==='close'&&r.status==='settled')return line('Wallet proceeds',amount(r.proceeds))+line('Total transaction fee',amount(r.mining_fee));
  if(r.kind==='open'){
   const batch=r.count>1&&r.partial_allowed!=null;
-  const summary=batch?line('Partial funding',r.partial_allowed?'Allowed':'Off')+line('Offered to CLN',num(r.offered_count)+' / '+num(r.count)):'';
+  const summary=batch?line('Partial funding',r.partial_allowed?'Allowed':'Off')+line('Offered to node',num(r.offered_count)+' / '+num(r.count)):'';
   const diagnostics=(r.rejections||[]).map(d=>
    '<p><b>'+ (d.peer?detailText(d.peer):'Funding request')+'</b>'+
-   (d.reason?'<br>CLN reported “'+esc(d.reason)+'”':'')+'</p>'+
+   (d.reason?'<br>Node reported “'+esc(d.reason)+'”':'')+'</p>'+
    (d.minimum_sat!=null?line(d.usable?'Minimum usable capacity':'Minimum channel size',principal(d.minimum_sat)):'')+
    (d.usable?'<p>Funding must also cover reserves and applicable fees.</p>':'')
   ).join('');
@@ -346,7 +346,7 @@ function buttons(){
  $('minimumOption').hidden=!Object.keys(data?.opening_minimums||{}).length;
  if($('minimumOption').hidden)$('overrideMinimum').checked=false;
  $('batch').textContent=selected()?'Review batch ('+selected()+')':'Review batch';
- $('partialOption').querySelector('.partialText').textContent=channels()?'Allow partial openings':'Allow partial batch';
+ $('partialOption').querySelector('.partialText').textContent=data?.caps?.lnd?'Skip unreachable peers':channels()?'Allow partial openings':'Allow partial batch';
  $('partialOption').hidden=$('connectionLimits').hidden=selected()<2;
  $('batch').disabled=!!block()||!selected()||!data.sync;
  for(const el of document.querySelectorAll('.all'))el.disabled=!!block()||!selectable.length;
@@ -370,7 +370,7 @@ function showGuide(target){
  guideTarget=target;
  const host=target.closest('dialog')||document.body;
  if(bubble.parentElement!==host)host.append(bubble);
- bubble.textContent=target.dataset.guide;
+ bubble.textContent=data?.caps?.lnd?target.dataset.guide.replaceAll('CLN','Lightning Fork'):target.dataset.guide;
  bubble.hidden=false;
  target.setAttribute('aria-describedby',bubble.id);
  positionGuide();
@@ -860,7 +860,7 @@ function forwardSummary(){
  const realFee=volume>0?(100*revenue/volume).toLocaleString('en-US',{maximumSignificantDigits:6})+'%':'—';
  const metrics=[['Routing revenue',amount(data.routing?.revenue)],['Forwarded volume',amount(data.routing?.volume)],
   ['Real fee',realFee],['Real ppm',num(realPpm(revenue,volume))],['Settled',num(settled)],['Attempts',num(attempts)],['Success rate',attempts?(100*settled/attempts).toFixed(2)+'%':'—']];
- panel.innerHTML='<div class="kicker"><h3>Aggregate Statistics</h3><small>All channels · Retained CLN history</small></div>'+
+ panel.innerHTML='<div class="kicker"><h3>Aggregate Statistics</h3><small>All channels · '+(data?.caps?.lnd?'LND settlements and locally observed failures':'Retained CLN history')+'</small></div>'+
   '<div class="forwardMetrics">'+metrics.map(([label,value])=>`<div><small>${label}${explain(label)}</small><b>${value}</b></div>`).join('')+'</div>';
  describeSections(panel);
 }
@@ -874,7 +874,7 @@ function render(){
  $('subtitle').textContent=tab==='treasury'?'Wallet balances and directional liquidity':channels()?
    items.filter(c=>!c.closure).length+' channels · '+(items.some(c=>c.closure)?items.filter(c=>c.closure).length+' on-chain · ':'')+items.filter(c=>c.usable).length+' operational':
    items.length+' peers without a channel · '+items.filter(p=>p.online).length+' connected';
- $('version').textContent='Core Lightning · '+data.version;$('identity').textContent=short(data.node);$('identity').title=data.node;
+ $('version').textContent=(data?.caps?.lnd?'Lightning Fork (LND) · ':'Core Lightning · ')+data.version;$('identity').textContent=short(data.node);$('identity').title=data.node;
  const treasury=tab==='treasury',prefs=tab==='settings';
  $('settings').hidden=!prefs;
  $('systemPanel').hidden=!data.system;
@@ -1060,7 +1060,7 @@ function splice(c){
   (data.caps.splicein?'<option value="in">Splice in · Wallet to channel</option>':'')+
   (data.caps.spliceout?'<option value="out">Splice out · Channel to wallet</option>':'')+
   '</select></label>'+field('spliceAmount','Amount (sat)','',1)+
-  '<p>CLN sets the mining fee. Leave enough funds on the sending side to cover it.</p>',
+  '<p>Your node sets the mining fee. Leave enough funds on the sending side to cover it.</p>',
   ()=>({kind:'splice',id:c.id,...($('overrideHold')?.checked?{override_hold:true}:{}),direction:$('spliceDirection').value,sat:val('spliceAmount')}));
 }
 function editFees(keys){
@@ -1853,7 +1853,7 @@ async function loadAttempts(panel,page=1){
   const pages=Math.max(1,Math.ceil(log.total/30));
   panel.dataset.page=log.page;
   const aliasFor=scid=>data.channels.find(c=>c.scid===scid)?.alias||scid;
-  box.innerHTML='<small>'+num(log.total)+' attempts · '+(outcome==='unresolved'?'Awaiting CLN verification':'Last 7 days')+'</small>'+
+  box.innerHTML='<small>'+num(log.total)+' attempts · '+(outcome==='unresolved'?'Awaiting node verification':'Last 7 days')+'</small>'+
    log.rows.map((x,index)=>{
     const route=aliasFor(x.path[0])+' → '+aliasFor(x.path.at(-1));
     const rate=outcome==='settled'?realPpm(x.fee,x.amount):null;
@@ -2030,8 +2030,8 @@ function showReview(q){
  if(p.kind==='open'){
   if(p.legs.length===1)html=line('Peer',esc(alias([...data.channels,...data.peers].find(c=>c.peer===p.legs[0].peer))))+'<code>'+esc(p.legs[0].peer)+'</code>';
   if(p.legs.length>1){
-   html+=line('Connection limits',p.connect_seconds+' s per peer · '+p.window+' s total')+line('Funding rule',p.partial?'Any 1–'+p.legs.length+' accepting peers':'All '+p.legs.length+' required')+
-    (p.partial?'<p>Skip unreachable or refusing peers. One transaction, no substitutions. Final costs depend on the accepted set.</p>':'')+
+   html+=line('Connection limits',p.connect_seconds+' s per peer · '+p.window+' s total')+line('Funding rule',p.partial&&data?.caps?.lnd?'Connected peers · minimum 2':p.partial?'Any 1–'+p.legs.length+' accepting peers':'All '+p.legs.length+' required')+
+    (data?.caps?.lnd?'<p>One atomic transaction. LND chooses confirmed inputs. A refusal cancels the entire batch.</p>':p.partial?'<p>Skip unreachable or refusing peers. One transaction, no substitutions. Final costs depend on the accepted set.</p>':'')+
     '<details><summary>Reviewed destinations</summary>'+p.legs.map(l=>line(esc(data.peers.find(c=>c.peer===l.peer)?.alias||short(l.peer)),principal(l.sat))+'<code>'+esc(l.peer)+'</code>').join('')+'</details>';
   }
   if(p.below_minimum?.length){
@@ -2045,8 +2045,8 @@ function showReview(q){
   html=line('Peer',esc(c?alias(c):p.peer))+line('Channel',esc(p.scid))+
    line('Capacity',amount(p.capacity))+line('Your balance before fees',amount(p.owned))+
    '<details><summary>Channel and wallet details</summary><small>Channel ID</small><code>'+esc(p.ids[0])+
-   '</code><small>Funding output</small><code>'+esc(p.output)+'</code><small>CLN wallet</small><code>'+esc(p.address)+'</code></details>'+
-   '<p>This permanently closes only this channel. CLN negotiates the mining fee with the peer. Fees and dust limits can reduce your payout.</p>'+
+   '</code><small>Funding output</small><code>'+esc(p.output)+'</code><small>Wallet</small><code>'+esc(p.address)+'</code></details>'+
+   '<p>This permanently closes only this channel. Your node negotiates the mining fee with the peer. Fees and dust limits can reduce your payout.</p>'+
    '<p>There is no automatic force-close timeout. Other operations will wait for confirmation. An unresponsive peer can delay closure indefinitely.</p>'+
    '<label class="field">Type CLOSE to confirm<input id="closeConfirm" pattern="CLOSE" required autocomplete="off" spellcheck="false"></label>';
  }else if(p.kind==='splice'&&p.replacements){
@@ -2079,9 +2079,10 @@ function showReview(q){
   html=(p.override_hold?line('Cooldown override',esc(holdText(p.override_hold))):'')+line('Peer',esc(c?alias(c):p.peer))+line('Channel',esc(p.scid))+'<code>'+esc(p.ids[0])+'</code>'+
     line('Direction',incoming?'Wallet to channel':'Channel to wallet')+
     line('Amount',principal(p.sat))+line('Current capacity',amount(p.capacity))+
+    (p.quote?line('Estimated capacity',amount(p.quote.capacity))+line('Estimated mining fee',principal(p.quote.fee)):
     line(incoming?'New capacity':'Capacity before mining fee',amount(p.capacity+(incoming?1:-1)*p.sat*1000))+
     '<p>CLN chooses the mining fee at execution. It is paid from '+(incoming?'your wallet':'the channel')+
-    ' in addition to the amount. This action has no user-set fee ceiling.</p>'+
+    ' in addition to the amount. This action has no user-set fee ceiling.</p>')+
     '<p>Other operations will wait for confirmation. A lost response may require manual verification.</p>';
  }else if(p.kind==='fees'){
   html=line('Base fee',feeAmount(p.base))+line('Proportional fee',num(p.ppm)+' ppm');
@@ -2391,7 +2392,7 @@ function earningsHtml(){
  ${e.uncertain?'<p>Some fees could not be attributed. Totals unavailable.</p>':rows.length?`<div class="earningsPlot"><div class="scale">${scale}</div><svg role="img" aria-label="Cumulative Lightning earnings" viewBox="0 0 800 120" preserveAspectRatio="none">${grid}${lines}</svg></div>
  <div class="line"><small>${new Date(first*1000).toLocaleString()}</small><small>${new Date(last*1000).toLocaleString()}</small></div>
  <p class="series">${legend}</p>`:''}
- <small>Retained CLN history · Net earnings divided by ${amount(e.capital)} locally funded at opening · Not annualized</small></div>`
+ <small>Retained node history · Net earnings divided by ${amount(e.capital)} locally funded at opening · Not annualized</small></div>`
 }
 const editableOption=x=>!x.locked&&['Live','Startup'].includes(x.mode);
 const pendingOption=x=>['Live','Startup'].includes(x.mode)&&x.current!==x.saved;
@@ -2477,6 +2478,13 @@ function editBundle(name){
 $('bundleList').onclick=e=>editBundle(e.target.dataset.bundle);
 
 function preferences(){
+ if(data?.caps?.lnd){
+  $('filter').closest('.toolbar').hidden=true;
+  $('subtitle').textContent='Lightning Fork · '+data.version;
+  $('settingsHint').textContent='Node settings are managed in lnd.conf. Restart Lightning Fork separately after configuration changes.';
+  $('options').textContent='CLN plugins and startup settings are unavailable on LND.';
+  return;
+ }
  const opts=data.settings,filter=$('filter').value.toLowerCase(),group=$('group').value;
  const changes=opts.filter(pendingOption);
  const pluginChanges=(data.bundled||[]).filter(p=>p.pending).length;

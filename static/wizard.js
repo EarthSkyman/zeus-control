@@ -59,7 +59,7 @@ $('linger').onchange=()=>{
 function draw(s){
   state=s;
   text('welcome',s.installed?'Your node':s.managed?'Node setup':'Set up your node');
-  text('summary',s.installed?'Bound to '+s.socket:s.choices.length+' local CLN sockets found · '+s.free+' GiB free');
+  text('summary',s.installed?'Bound to '+s.socket:s.choices.length+' local node paths found · '+s.free+' GiB free');
   show('dash',s.installed);
   text('dashState',s.installed+' · '+(s.running?'Dashboard running':'Service stopped'));
   show('choices',!s.installed&&!s.managed);
@@ -116,6 +116,12 @@ async function request(action,args={}){
     message();
     if(action==='probe'){
       node={...result,socket:args.socket};
+      const lnd=node.backend==='lnd';
+      show('lndRecovery',lnd);
+      show('clnRecovery',!lnd);
+      const settings=document.querySelector('[name=settings]');
+      settings.checked=false;
+      settings.closest('label').hidden=lnd;
       text('alias',node.alias||'Unnamed node');
       text('pin',node.node);
       text('review',node.alias+' · '+node.node);
@@ -124,9 +130,14 @@ async function request(action,args={}){
       show('identity',true);
       draw(state);
     }else if(action==='recover'){
-      text('recovered','Verified '+result.node+' · Extracted to '+result.directory+'. Keep the old node offline. Follow CLN emergency recovery instructions before starting any replacement.');
+      text('recovered','Verified '+result.node+' · Extracted to '+result.directory+'. Keep the old node offline. Follow the recovery guide for your node. LND also needs the original seed.');
     }else{
       draw(result);
+      if(action==='create_lnd'){
+        $('socket').value=state.home+'/.lnd';
+        $('socket').oninput();
+        message('Service started. Complete wallet setup below before checking identity.');
+      }
       if(action==='password')message('Password saved. Sign in again on the dashboard.');
       if(['create','install','dashboard'].includes(action))navigate('home');
       if(action==='configure')message('Verified. Disconnect the recovery key device and keep it offline.');
@@ -140,7 +151,7 @@ for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=()=>requ
 $('socket').oninput=()=>{node=null;show('identity',false);draw(state)};
 $('automatic').onchange=()=>request('automatic',{enabled:$('automatic').checked});
 $('apply').onclick=()=>{if(confirm('Install this version and restart the dashboard?'))request('update',{version:$('apply').dataset.version,confirm:true})};
-for(const [id,action] of Object.entries({passwordForm:'password',createForm:'create',checkForm:'probe',backupForm:'configure',finishForm:'install',recoverForm:'recover'})){
+for(const [id,action] of Object.entries({lndForm:'create_lnd',passwordForm:'password',createForm:'create',checkForm:'probe',backupForm:'configure',finishForm:'install',recoverForm:'recover'})){
   $(id).onsubmit=e=>{
     e.preventDefault();
     const args=Object.fromEntries(new FormData(e.target));

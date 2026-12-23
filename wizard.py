@@ -47,7 +47,7 @@ def status():
         installed=updater.installed(),
         version=control.VERSION,
         managed=NODE.is_dir(),
-        choices=provision.detect(),
+        choices=provision.detect()+[str(p) for p in (Path.home()/".lnd",) if (p/"tls.cert").is_file()],
         backends=backend.discover() if not cfg and not NODE.exists() else [],
         external=(NODE / "external").exists(),
         drives=preferences.volumes(),
@@ -104,7 +104,10 @@ def perform(req):
         return status()
     if action == "probe":
         return probe(Path(req["socket"]).resolve(strict=True))
-    if action == "create":
+    if action == "create_lnd":
+        need(not (control.HOME / "config.json").exists() and not NODE.exists(),"Node setup already started.")
+        provision.create_lnd(req)
+    elif action == "create":
         need(
             not (control.HOME / "config.json").exists(),
             "Zeus is already bound to a node.",
@@ -152,6 +155,11 @@ def perform(req):
             service("enable", "--now", "zeus-backup.timer")
         else:
             need(info["synced"], "Wait for chain sync and check again.")
+            if path.is_dir():
+                need(req.get("verified") is True,"Verify your seed and channel backup first.")
+                if vault.POLICY.exists():
+                    check=vault.check(refresh=True)
+                    need(check["node"]==info["node"] and check["current"],"Check the LND recovery kit.")
             if path == SOCKET:
                 check = vault.check(refresh=True)
                 need(

@@ -20,14 +20,20 @@ import integration
 from native import need
 from web import setup
 
-VERSION = "0.4.0-beta"
+VERSION = "0.5.0-beta"
 HOME = Path.home() / ".local/share/zeus-control"
-FILES = """access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py native.py options.json
+FILES = """lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py native.py options.json
 settings.py web.py static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md SETUP.md""".split()
 
 
 def inspect(args):
     path = (args.socket or Path.home() / ".lightning/bitcoin/lightning-rpc").resolve(strict=True)
+    if path.is_dir():
+        import lnd
+        need(not (args.service or args.manage_options or args.address), "LND manages its own configuration and receiving address.")
+        cfg = lnd.enroll(path, args.node, args.command=="install")
+        verify(cfg, checking=args.command=="check")
+        return cfg
     need(not (args.read_only and args.manage_options), "Conflicting settings modes.")
     need(
         not args.service
@@ -50,8 +56,8 @@ def inspect(args):
 def verify(cfg, *, checking=False):
     manager = site(cfg, HOME, checking=checking)
     snap = manager.snapshot()
-    need(manager.sync(snap.info), "Check chain and CLN synchronization.")
-    print("Verified XBT CLN node", snap.owner, flush=True)
+    need(manager.sync(snap.info), "Check chain and node synchronization.")
+    print("Verified XBT node", snap.owner, flush=True)
 
 
 def atomic(name, value):
@@ -146,7 +152,7 @@ def main():
         choices=["install", "check", "serve", "update", "rollback", "uninstall", "rotate-token"],
     )
     parser.add_argument("--socket", type=Path)
-    parser.add_argument("--node", help="expected compressed CLN public key")
+    parser.add_argument("--node", help="expected compressed node public key")
     parser.add_argument("--address", help="existing CLN bech32 receiving address")
     parser.add_argument(
         "--manage-options", action="store_true", help="enable dedicated options.conf include"
@@ -158,7 +164,7 @@ def main():
     args = parser.parse_args()
     need(
         sys.platform == "linux" and sys.version_info >= (3, 10) and os.geteuid() != 0,
-        "Use Linux, Python 3.10+ and an unprivileged user with CLN RPC access.",
+        "Use Linux, Python 3.10+ and an unprivileged user with local node access.",
     )
     os.umask(0o077)
     need(args.command == "serve" or args.port == 8790, "Pass --port to serve.")

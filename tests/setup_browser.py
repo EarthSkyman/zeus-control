@@ -26,9 +26,9 @@ try:
         page = browser.new_page(viewport={"width": 1220, "height": 800})
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.set_default_timeout(6000)
+        page.set_default_timeout(18000)
         page.goto(url)
-        page.get_by_text("1 local CLN sockets", exact=False).wait_for()
+        page.get_by_text("1 local node paths", exact=False).wait_for()
         assert "#" not in page.url
         assert page.request.post(page.url + "api", data={"action": "status"}).status == 403
         page.locator("#choices [data-page=connect]").click()

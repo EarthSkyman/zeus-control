@@ -10,17 +10,24 @@ mkdir -p "$base/static" "$units" "$dest/DEBIAN" "$dest/usr/bin" "$dest/usr/share
 chmod 755 "$dest"
 cat > "$dest/DEBIAN/control" <<'EOF'
 Package: zeus-control
-Version: 0.4.0~beta4
+Version: 0.5.0~beta5
 Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: Zeus Control <38808715+EarthSkyman@users.noreply.github.com>
 Depends: python3 (>= 3.11), systemd, dbus-user-session, libpam-systemd, age, openssl, openssh-client, polkitd, ca-certificates, tor, xdg-utils, libpq5, libsqlite3-0, libsodium23, libgmp10, libevent-2.1-7t64, libevent-pthreads-2.1-7t64, libstdc++6, libzmq5, libssl3t64, libffi8, zlib1g, libunwind8
-Description: Zeus Control local setup and node management for XBT Core Lightning
+Description: Zeus Control local setup and node management for XBT CLN and Lightning Fork
  Guided installation, recovery copies and authenticated dashboard updates.
 EOF
 install -m644 *.py options.json *.md LICENSE "$base/"
 install -m644 packaging/release.pem "$base/release.pem"
+bin=${LND_BIN:?Build Lightning Fork with packaging/build-lnd.sh and set LND_BIN}
+for exe in lnd lncli; do
+ "$bin/$exe" --version | grep -F '0.21.8-beta-blake2b.24.9' >/dev/null
+ install -m755 "$bin/$exe" "$base/$exe"
+done
+install -m644 "$bin/LICENSE" "$base/LICENSE-Lightning-Fork"
+ln -s /usr/lib/zeus-control/lncli "$dest/usr/bin/zeus-lncli"
 install -m644 static/* "$base/static/"
 install -m644 packaging/zeus-*.* "$units/"
 cat >"$dest/usr/bin/zeus-setup" <<'EOF'
@@ -32,11 +39,11 @@ cat >"$dest/usr/share/applications/zeus-control.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Zeus Control
-Comment=Set up and manage XBT Core Lightning
+Comment=Set up and manage XBT CLN and Lightning Fork
 Icon=network-server
 Exec=/usr/bin/zeus-setup
 Categories=Network;Finance;
 MimeType=x-scheme-handler/zeus-control;
 Terminal=false
 EOF
-dpkg-deb --root-owner-group -Zxz --build "$dest" "${1:-../zeus-control_0.4.0-beta4_amd64.deb}"
+dpkg-deb --root-owner-group -Zgzip -z5 --build "$dest" "${1:-../zeus-control_0.5.0-beta5_amd64.deb}"

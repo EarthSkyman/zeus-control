@@ -1,0 +1,14 @@
+[Unit]
+Description=Zeus XBT Lightning Fork
+ConditionPathExists=%h/.lnd/lnd.conf
+
+[Service]
+UMask=0077
+NoNewPrivileges=yes
+ExecStart=/usr/lib/zeus-control/lnd
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=180
+
+[Install]
+WantedBy=default.target

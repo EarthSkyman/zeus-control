@@ -56,7 +56,7 @@ try:
                 state.update(linger=req["enabled"])
             if req["action"] == "probe":
                 return route.fulfill(
-                    json=dict(node="fixture", version="lab", synced=True, addresses=[])
+                    json=dict(backend="lnd", node="fixture", version="lab", synced=True, addresses=[])
                 )
             return route.fulfill(json=state)
 
@@ -65,6 +65,10 @@ try:
         page.goto("http://127.0.0.1:8791/#fixture")
         page.click("#linger")
         page.wait_for_selector("text=Enabled services start at boot.")
+        page.click("#choices [data-page=lndSetup]")
+        assert page.input_value("#lndForm select") == "local"
+        assert page.evaluate("document.documentElement.scrollWidth<=360")
+        page.click("nav [data-page=home]")
         page.click("#new")
         assert page.input_value("#backend") == "local"
         assert page.input_value("#rpcport") == "28332"
@@ -78,6 +82,8 @@ try:
         page.fill("#socket", "/test")
         page.click("#checkForm button")
         page.click("#identity [data-page=backup]")
+        assert page.locator("#lndRecovery").is_visible()
+        assert not page.locator("#clnRecovery").is_visible()
         page.select_option("#targetDrive", "/mnt/a")
         page.select_option("#keysDrive", "/mnt/b")
         assert not page.locator("#targetPath").is_visible()

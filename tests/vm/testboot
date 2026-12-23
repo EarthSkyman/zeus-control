@@ -68,6 +68,7 @@ PY
   asuser systemctl --user enable --now zeus-backup.timer
   asuser systemctl --user start zeus-backup.service
   if ! test -f /upgraded; then asuser python3 -IBS /opt/upgrade.py; touch /upgraded; fi
+  if ! test -f /lnd-ok; then asuser env PATH="$PWD/bin:$PATH" ZEUS_LAB_ONLY=1 bash /opt/lnd-regtest; touch /lnd-ok; fi
   echo PASS
   exit 0
  fi

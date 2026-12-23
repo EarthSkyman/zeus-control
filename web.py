@@ -167,5 +167,8 @@ def setup(home, cfg, port):
         except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
             pass  # Retry next tick without logging private node data.
 
+    if cfg.get("backend")=="lnd":
+        import lnd
+        lnd.watch(home,cfg,server)
     server.monitor = check
     return server

@@ -648,6 +648,7 @@ def splice_plan(s, args, rows):
         direction=direction,
         sat=sat,
         capacity=c["capacity"],
+        **({"quote":s.estimate(key,direction,sat,s.rate)} if s.caps.get("lnd") else {}),
         available=available,
         rate=s.rate,
         wallet=wallet,
@@ -807,6 +808,8 @@ def opening_plan(s, args, rows):
         raise ValueError(f'Below the remembered peer minimum ({below[0]["minimum_sat"]:,} sat). '
                          'Increase the amount or tick Override minimum for this review.' if len(legs)==1 else
                          'All selected peers exceed this amount. Increase it or tick Override minimum.')
+    if s.caps.get("lnd") and len(legs)>1:
+        need(len(eligible)>=2, "LND batches require at least two eligible peers.")
     p = funding(s, eligible, partial and len(eligible)>1)
     if below:
         p["below_minimum"] = below
@@ -1940,13 +1943,19 @@ class Manager:
             if self.sync:
                 data["sync"] = self.sync(s.info)
             invoices = None
-            if self.settings or self.db.execute("SELECT 1 FROM sqlite_master WHERE name='receive_requests'").fetchone():
+            if s.caps.get("lnd") or self.settings or self.db.execute("SELECT 1 FROM sqlite_master WHERE name='receive_requests'").fetchone():
                 try:
                     invoices = self.rpc("listinvoices")["invoices"]
                     recent = [i for i in invoices if re.fullmatch("zc-receive-[0-9a-f]{32}", i.get("label", ""))]
                     data["invoices"] = [self.received(i) for i in reversed(recent[-10:])]
                 except (KeyError, ValueError, OSError, TypeError):
                     data["invoices"] = None
+            if s.caps.get("lnd"):
+                data.update(settings=[], bundled=[], backend="lnd")
+                try:
+                    data["earnings"] = self.client.earnings(s, invoices, rows)
+                except (KeyError, ValueError, OSError, TypeError):
+                    data["earnings"] = None
             if self.settings:
                 data["settings"] = self.settings.view(safe=safe)
                 data["bundled"] = self.settings.plugins()
@@ -2147,6 +2156,8 @@ class Manager:
                     j["details"].append(peer + " · " + (error or "Peer disconnected"))
                 else:
                     j["offered"].append(peer)
+            if s.caps.get("lnd") and len(peers)>1 and len(j["offered"])<2:
+                return self.stop(j,"failed","Fewer than two connected peers. No funding submitted.")
             if not j["offered"] or (not p["partial"] and j["details"]):
                 return self.stop(j, "failed", j["details"][0].rstrip(".") + ". No funding submitted.")
             need(p == plan(s, j["args"], rows, safe), "Input or fee changed while connecting. Review again.")
@@ -2252,7 +2263,8 @@ class Manager:
                 details=[f"{p['peer']} · {p['scid']} · splice {p['direction']} · {p['sat']} sat"] + j["details"],
             )
             try:
-                reply = self.submit(j, "splice" + p["direction"], channel=key, amount=str(p["sat"]))
+                reply = self.submit(j, "splice" + p["direction"], channel=key, amount=str(p["sat"]),
+                                    **(dict(quote=p["quote"], rate=p["rate"]) if "quote" in p else {}))
             except ValueError as exc:
                 # Only a definitive RPC rejection with unchanged native funding can release the job.
                 if getattr(exc, "code", None) in (-32601, -32602):

@@ -1,0 +1,164 @@
+#!/bin/bash
+# Disposable networkless lab only. Wallet has no production seed.
+set -euo pipefail
+test "${ZEUS_LAB_ONLY:-}" = 1 && test ! -e "$HOME/.lnd" || exit 78
+umask 077
+dir=$(mktemp -d)
+cd "$dir"
+mkdir btc node dashboard
+export PATH="/usr/lib/zeus-control:$PATH"
+trap 'result=$?; if test "$result" != 0; then tail -12 daemon.log; tail -4 btc/regtest/debug.log; fi; kill ${extras:-} ${lp:-} ${bp:-} 2>/dev/null || true' EXIT
+bitcoind -datadir="$dir/btc" -regtest -testactivationheight=blake2b@1 -fallbackfee=0.00005 -listen=0 -server -rpcport=18555 -rpcuser=test -rpcpassword=disposable -zmqpubrawblock=tcp://127.0.0.1:28432 -zmqpubrawtx=tcp://127.0.0.1:28433 -printtoconsole=0 &
+bp=$!
+btc(){ bitcoin-cli -datadir="$dir/btc" -regtest -rpcport=18555 -rpcuser=test -rpcpassword=disposable -rpcwait -rpcwaittimeout=40 "$@"; }
+btc createwallet lab >/dev/null
+btc generatetoaddress 5 "$(btc getnewaddress)" >/dev/null
+lnd --lnddir="$dir/node" --bitcoin.regtest --bitcoin.blake2b-activation-height=1 --bitcoin.node=bitcoind --bitcoind.rpchost=127.0.0.1:18555 --bitcoind.rpcuser=test --bitcoind.rpcpass=disposable --bitcoind.zmqpubrawblock=tcp://127.0.0.1:28432 --bitcoind.zmqpubrawtx=tcp://127.0.0.1:28433 --protocol.splice --noseedbackup --listen=127.0.0.1:19735 --restlisten=127.0.0.1:8080 --rpclisten=127.0.0.1:10009 >daemon.log 2>&1 &
+lp=$!
+cli(){ lncli --lnddir="$dir/node" --network=regtest "$@"; }
+for i in {1..100}; do
+ kill -0 "$lp"
+ if cli getinfo >info 2>/dev/null && grep -q '"synced_to_chain": true' info;then break;fi
+ sleep 1
+done
+test -s info
+export CHECKPOINT=$(btc getblockhash 1)
+if test "${ZEUS_LAB_PEERS:-}" = 1; then
+ extras=""
+ for i in 1 2;do
+  lnd --lnddir="$dir/node$i" --bitcoin.regtest --bitcoin.blake2b-activation-height=1 --bitcoin.node=bitcoind --bitcoind.rpchost=127.0.0.1:18555 --bitcoind.rpcuser=test --bitcoind.rpcpass=disposable --bitcoind.zmqpubrawblock=tcp://127.0.0.1:28432 --bitcoind.zmqpubrawtx=tcp://127.0.0.1:28433 --protocol.splice --noseedbackup --listen=127.0.0.1:1973$i --restlisten=127.0.0.1:808$i --rpclisten=127.0.0.1:1000$i >peer$i.log 2>&1 &
+  extras="$extras $!"
+ done
+ mine(){ btc generatetoaddress "$1" "$(btc getnewaddress)" >/dev/null; }
+ mine 110
+ addr=$(cli newaddress p2wkh|awk -F'"' '/"address"/{print $4}')
+ btc sendtoaddress "$addr" 0.1 >/dev/null
+ mine 6
+ for i in 1 2;do
+  for t in {1..80};do
+   if lncli --lnddir="$dir/node$i" --rpcserver=127.0.0.1:1000$i --network=regtest getinfo >other 2>/dev/null && grep -q '"synced_to_chain": true' other; then break;fi
+   sleep 1
+  done
+  key=$(awk -F'"' '/identity_pubkey/{print $4}' other)
+  cli connect "$key@127.0.0.1:1973$i"
+ done
+fi
+touch dashboard/enabled
+python3 -IBS - <<'PY'
+import os,sys,json,time
+from pathlib import Path
+sys.path.insert(0,"/usr/lib/zeus-control")
+import lnd,vault,web,provision
+node=Path.cwd()/"node"
+home=Path.cwd()/"dashboard"
+lnd.MAC=lnd.MAC.replace('mainnet','regtest')
+client=lnd.Client(node)
+info=client.call("/v1/getinfo")
+assert info["chains"][0]["network"]=="regtest"
+try:client.identity()
+except ValueError:pass
+else:raise AssertionError("regtest accepted by production guard")
+original=lnd.Client.call
+# Substitute only chain identification and graph readiness in this offline lab.
+def lab(self,path,*a,**kw):
+    if path.startswith('/v2/chainkit/blockhash'):
+        path='/v2/chainkit/blockhash?block_height=1'
+    r=original(self,path,*a,**kw)
+    if path=="/v1/getinfo":
+        assert r['chains'][0]['network']=='regtest' and r['synced_to_chain']
+        r['chains'][0]['network']='mainnet'
+        r['synced_to_graph']=True
+    return r
+lnd.Client.call=lab
+lnd.CHECKPOINT=os.environ["CHECKPOINT"]
+cfg=lnd.enroll(node,info["identity_pubkey"],True)
+manager=lnd.site(cfg,home,False)
+view=manager.handle(dict(action="view"))
+assert view["backend"]=="lnd" and view["address"]==cfg["address"] and not view["caps"]["batch_splice"]
+print('LND dashboard OK')
+receipt=manager.handle(dict(action="receive",id="a"*32,sat=2000,description="Lab invoice"))
+assert receipt["amount"]==2000000 and receipt["bolt11"]
+assert manager.handle(dict(action='view'))['invoices'][0]['id']=='a'*32
+print("LND invoice OK")
+if os.environ.get("ZEUS_LAB_PEERS")=="1":
+    import subprocess
+    x=manager.client
+    s=manager.snapshot()
+    assert len(s.connected)==2 and s.wallet
+    result=x.guarded("multifundchannel",dict(destinations=[dict(id=k,amount=500000) for k in s.connected],feerate="1000perkw"),lambda:None)
+    assert len(result["txid"])==64
+    pending=manager.snapshot()
+    assert len(pending.channels)==2
+    print("Atomic batch OK")
+    def btc(*args):
+        return subprocess.check_output(["bitcoin-cli","-datadir="+str(Path.cwd()/"btc"),"-regtest","-rpcport=18555","-rpcuser=test","-rpcpassword=disposable",*args],text=True).strip()
+    btc("generatetoaddress","10",btc("getnewaddress"))
+    for _ in range(45):
+        time.sleep(1)
+        s=manager.snapshot()
+        if sum(c["usable"] for c in s.channels.values())==2:break
+    assert len(s.channels)==2 and all(c["usable"] for c in s.channels.values()), [(c["state"],c["policy"]) for c in s.channels.values()]
+    assert len(manager.handle(dict(action="view"))["channels"])==2
+    print("Funded channels OK")
+    if os.environ.get("ZEUS_LAB_TRIANGLE")=="1":
+        from graph import circular
+        def peer(n,*args):
+            return json.loads(subprocess.check_output(["lncli","--lnddir="+str(Path.cwd()/("node"+str(n))),
+              "--rpcserver=127.0.0.1:1000"+str(n),"--network=regtest",*args],text=True,timeout=45))
+        a,b=[peer(n,"getinfo")["identity_pubkey"] for n in (1,2)]
+        peer(1,"connect",b+"@127.0.0.1:19732")
+        btc("sendtoaddress",peer(1,"newaddress","p2wkh")["address"],"0.05")
+        def mine():
+            btc("generatetoaddress","10",btc("getnewaddress"))
+            time.sleep(3)
+        mine()
+        peer(1,"openchannel","--sat_per_vbyte=4",b,"500000")
+        mine()
+        invoice=peer(2,"addinvoice","--amt=100000")["payment_request"]
+        subprocess.run(["lncli","--lnddir="+str(node),"--network=regtest","payinvoice","--force",invoice],stdout=subprocess.DEVNULL,check=True,timeout=45)
+        for t in range(50):
+            s=manager.snapshot()
+            keys={c["peer"]:k for k,c in s.channels.items()}
+            try:q=circular(s.owner,s.channels,s.edges,keys[a],keys[b],10000000,set())
+            except ValueError:
+                time.sleep(1)
+                if t==49:raise
+                continue
+            break
+        inv=x.guarded("invoice",dict(label="lab",description="circular",amount_msat=q["amount"],expiry=180,cltv=18),lambda:None)
+        r=x.guarded("sendpay",dict(route=q["route"],payment_hash=inv["payment_hash"],payment_secret=inv["payment_secret"]),lambda:None)
+        assert r.get("status")=="SUCCEEDED",r.get("failure")
+        assert next(i for i in x.invoices() if i["label"]=="lab")["status"]=="paid"
+        assert next(i for i in x.payments() if i["payment_hash"]==inv["payment_hash"])["destination"]==s.owner
+        print("Circular payment OK")
+        x.guarded("setchannel",dict(id=keys[a],feebase=1050,feeppm=23),lambda:None)
+        assert manager.snapshot().channels[keys[a]]["ppm"]==23
+        print("Fee policy OK")
+        q=x.estimate(keys[a],"in",50000,1000)
+        r=x.guarded("splicein",dict(channel=keys[a],amount="50000",rate=1000,quote=q),lambda:None)
+        assert r["txid"]
+        time.sleep(2)
+        mine()
+        for t in range(30):
+            if manager.snapshot().channels[keys[a]]["capacity"]==550000000:break
+            time.sleep(1)
+        else:raise AssertionError("Splice not confirmed")
+        print("Single splice OK")
+        r=x.guarded("close",dict(id=keys[b]),lambda:None)
+        mine()
+        assert r["txids"][0] in [c["closing_tx_hash"] for c in x.call("/v1/channels/closed")["channels"]]
+        print("Cooperative close OK")
+vault.ROOT=home
+vault.POLICY=home/"backup.json"
+for d in ("dest","keys","out"):provision.private(home/d)
+vault.configure(node,cfg["node"],home/"dest",home/"keys")
+plan=vault.check(refresh=True)
+restored=vault.recover(home/"dest"/plan["filename"],home/"keys",home/"out")
+assert (Path(restored["directory"])/"channel.backup").read_bytes()==(node/lnd.MAC).with_name("channel.backup").read_bytes()
+print("LND recovery OK")
+PY
+cli stop
+wait "$lp"
+btc stop
+wait "$bp"
+echo LND-PASS

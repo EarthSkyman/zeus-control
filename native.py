@@ -298,11 +298,11 @@ def peer_only_splice(c):
 
 
 class Snapshot:
-    def __init__(self, rpc, info, excluded):
+    def __init__(self, rpc, info, excluded, *, caps=None):
         self.info = info
         self.owner = info["id"]
         self.excluded = set(excluded)
-        self.caps = capabilities(rpc)
+        self.caps = capabilities(rpc) if caps is None else caps
         self.coins = {point(x): x for x in rpc("listfunds", spent=True)["outputs"]}
         self.txs = {x["hash"]: x for x in rpc("listtransactions")["transactions"]}
         self.edges = rpc("listchannels")["channels"]

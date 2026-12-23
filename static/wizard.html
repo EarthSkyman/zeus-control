@@ -4,7 +4,7 @@
 <title>Zeus Control · Setup</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="/wizard.css"><script defer src="/wizard.js"></script>
 </head><body>
-<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Local setup · Beta 4</small></div></header>
+<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Local setup · Beta 5</small></div></header>
 <main class="wrap">
 <nav><button data-page="home">Overview</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
 <section id="home">
@@ -13,8 +13,9 @@
 <div id="dash" hidden class="card"><h2>Zeus Control</h2><p id="dashState"></p><p id="loginMode"></p>
 <button data-action="dashboard">Start dashboard</button> <a href="http://127.0.0.1:8790/" rel="noreferrer" target="_blank">Open dashboard ↗</a></div>
 <div class="grid" id="choices">
-<button class="card choice" data-page="connect"><strong>Connect existing CLN ↗</strong>Check your socket and confirm the node identity. Keep your current setup.</button>
-<button class="card choice" id="new" data-page="create"><strong>Create a new node ↗</strong>Create a Lightning wallet with new, local or remote XBT Knots.</button>
+<button class="card choice" data-page="lndSetup"><strong>Create an LND node ↗</strong>Use Lightning Fork with local XBT Knots. Keep the seed offline.</button>
+<button class="card choice" data-page="connect"><strong>Connect CLN or LND ↗</strong>Select your CLN socket or LND directory and confirm the node identity. Keep your current setup.</button>
+<button class="card choice" id="new" data-page="create"><strong>Create a CLN node ↗</strong>Create a Lightning wallet with new, local or remote XBT Knots.</button>
 </div>
 <div id="progress" class="card" hidden><h2>Managed node</h2><p id="sync"></p><button data-action="start" class="minor">Start services</button> <button data-action="status" class="minor">Refresh</button> <button id="resume" data-page="connect">Continue setup</button></div>
 <div class="card"><h2>Startup</h2><p id="bootState"></p>
@@ -57,9 +58,22 @@
 <label><input required type="checkbox" name="confirm"> Download verified software, create a new wallet and start services.</label>
 <button>Install and start</button>
 </form></section>
+<section id="lndSetup" hidden>
+<small>01 / 04 · Lightning Fork</small><h1>Set up LND</h1>
+<form class="card" id="lndForm">
+<p>Use an existing synchronized, unpruned XBT Knots node with local raw block and transaction ZMQ publishers. Zeus checks the chain before starting LND.</p>
+<label>Node alias<input required name="alias" maxlength="32"></label>
+<div class="grid"><label>Knots data directory<input name="datadir" required placeholder="/home/user/.bitcoin"></label><label>Knots RPC port<input name="port" required value="8332" type="number" min="1" max="65535"></label></div>
+<label>Peer listener<select name="network"><option value="local">Local only</option><option value="ipv4">IPv4 · all interfaces</option><option value="ipv6">IPv6 · all interfaces</option><option value="tor">Tor v3 · requires local Tor control access</option></select></label>
+<label><input required name="confirm" type="checkbox"> Create ~/.lnd and enable the local user service. I have no existing LND wallet here.</label>
+<button>Check Knots and start LND</button></form>
+<div class="card"><h2>Secure your wallet</h2>
+<p>When the service starts, run <code>zeus-lncli create</code> in a local terminal. Record all 24 words offline, including any seed passphrase. Never enter the seed into this dashboard. After restarts run <code>zeus-lncli unlock</code>.</p>
+<p>Connect to a trusted XBT peer using <code>zeus-lncli connect publickey@host:port</code> and wait for sync. Continue with your .lnd directory.</p>
+<button data-page="connect">Check LND identity</button></div></section>
 <section id="connect" hidden>
 <small>02 / 04 · Identity</small><h1>Check your node</h1>
-<form class="card" id="checkForm"><label>Local CLN socket<input list="sockets" required id="socket" placeholder="/path/to/lightning-rpc" autocomplete="off"></label>
+<form class="card" id="checkForm"><label>Local CLN socket or LND directory<input list="sockets" required id="socket" placeholder="/path/to/lightning-rpc" autocomplete="off"></label>
 <datalist id="sockets"></datalist><button>Check connection</button></form>
 <div id="identity" hidden class="card"><h2 id="alias"></h2><code id="pin"></code><p id="details"></p>
 <p>Compare this key with your node. Only continue if it matches.</p>
@@ -74,7 +88,8 @@
 <p>Use two separate private folders on different devices. Keep the backup volume mounted. Store the recovery key offline after verification. A person with both files can access your funds.</p>
 <button type="button" class="minor" data-action="status">Refresh drives</button>
 <div class="grid"><div><label>Backup drive<select id="targetDrive" name="targetDrive"></select></label><label id="targetPath">Folder path<input name="target" required placeholder="/mnt/…"></label></div><div><label>Offline key drive<select id="keysDrive" name="keysDrive"></select></label><label id="keysPath">Folder path<input name="keys" required placeholder="/mnt/…"></label></div></div><p>Drive selection creates a private folder on the mounted drive. For manual paths, choose existing private folders.</p>
-<p>Zeus encrypts <code>hsm_secret</code> and <code>emergency.recover</code> with age, verifies decryption, then checks for changes every minute. Keep any CLN passphrase separately. Emergency recovery may close channels. This kit cannot resume a running channel database.</p>
+<p id="lndRecovery" hidden>Zeus verifies and encrypts channel.backup. Keep your 24 seed words and any seed passphrase separately. Recovery normally closes channels. The archive alone cannot restore funds.</p>
+<p id="clnRecovery">Zeus encrypts <code>hsm_secret</code> and <code>emergency.recover</code> with age, verifies decryption, then checks for changes every minute. Keep any CLN passphrase separately. Emergency recovery may close channels. This kit cannot resume a running channel database.</p>
 <button>Create and verify recovery kit</button></form>
 <button data-page="finish" id="next">Continue</button></div>
 </section>
