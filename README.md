@@ -1,5 +1,7 @@
 # Zeus Control — XBT Core Lightning (CLN) Manager
 
+[![Download Beta 4 (CLN)](docs/download-beta4-cln.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.4.0-beta)
+
 Zeus Control is a self-hosted dashboard for managing your Lightning node. Beta 4 requires **XBT Core Lightning (CLN) `v26.06.10-blake2b.4`** on XBT mainnet. The installer supports Debian 13 and Ubuntu 24.04 LTS on amd64. **LND is currently unsupported.**
 
 Manage channels individually or in batches, change routing fees, rebalance, splice and request cooperative closes. Treasury shows wallet outputs, liquidity and earnings, and creates Lightning invoices with local QR codes. The dashboard supports mobile layouts, dark mode and sat/XBT display units.
