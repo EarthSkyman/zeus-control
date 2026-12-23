@@ -1,0 +1,14 @@
+[Unit]
+Description=Zeus Control dashboard
+After=zeus-cln.service
+ConditionPathExists=%h/.local/share/zeus-control/current/control.py
+
+[Service]
+UMask=0077
+NoNewPrivileges=yes
+ExecStart=%h/.local/share/zeus-control/zeus-control
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

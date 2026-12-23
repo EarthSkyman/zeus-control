@@ -1,0 +1,8 @@
+[Unit]
+Description=Check for newer Zeus Control releases
+
+[Service]
+Type=oneshot
+NoNewPrivileges=yes
+UMask=0077
+ExecStart=/usr/bin/zeus-setup check-updates

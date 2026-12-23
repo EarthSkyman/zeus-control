@@ -20,10 +20,10 @@ import integration
 from native import need
 from web import setup
 
-VERSION = "0.2.0-beta"
+VERSION = "0.3.0-beta"
 HOME = Path.home() / ".local/share/zeus-control"
 FILES = """recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py native.py options.json
-settings.py web.py static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md""".split()
+settings.py web.py static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md SETUP.md""".split()
 
 
 def inspect(args):
@@ -211,6 +211,8 @@ def main():
             atomic("token", secrets.token_urlsafe(32) + "\n")
         elif args.command in ("install", "update"):
             need((args.command == "update") == current.exists(), "Use update for an installed instance.")
+            if args.command=="update":
+                check_rollback()
             verify(cfg)
             install(cfg)
         else:

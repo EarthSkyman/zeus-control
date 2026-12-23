@@ -871,6 +871,8 @@ function render(){
  $('version').textContent='Core Lightning · '+data.version;$('identity').textContent=short(data.node);$('identity').title=data.node;
  const treasury=tab==='treasury',prefs=tab==='settings';
  $('settings').hidden=!prefs;
+ $('systemPanel').hidden=!data.system;
+ if(data.system)$('systemHealth').textContent=data.system.backup+(data.system.update?' · GitHub release '+data.system.update:'');
  $('automation').hidden=tab!=='automation';
  $('treasury').hidden=!treasury;$('tablePage').hidden=treasury||prefs||tab==='automation'||tab==='statistics'||tab==='map';
  $('market').hidden=tab!=='statistics';

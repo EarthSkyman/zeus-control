@@ -1,0 +1,52 @@
+"""Authenticated loopback setup UI with a disposable CLN fixture."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import shutil
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_install import Install, ROOT
+
+fixture = Install()
+fixture.setUp()
+proc = subprocess.Popen(
+    [sys.executable, "-IBS", str(ROOT / "wizard.py"), "--no-browser", "--port", "0"],
+    stdout=subprocess.PIPE,
+    text=True,
+    env=fixture.env,
+)
+try:
+    url = proc.stdout.readline().strip()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        page = browser.new_page(viewport={"width": 1220, "height": 800})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.set_default_timeout(6000)
+        page.goto(url)
+        page.get_by_text("1 local CLN sockets", exact=False).wait_for()
+        assert "#" not in page.url
+        assert page.request.post(page.url + "api", data={"action": "status"}).status == 403
+        page.locator("#choices [data-page=connect]").click()
+        page.locator("#checkForm button").click()
+        page.locator("#skip").wait_for()
+        assert "Synchronized" in page.locator("#details").inner_text()
+        assert "newaddr" not in fixture.server.calls
+        page.locator("#identity [data-page=backup]").click()
+        assert page.locator("#backupForm").is_visible()
+        page.locator("nav [data-page=updates]").click()
+        assert "disabled" in page.locator("#trust").inner_text()
+        page.locator("nav [data-page=recover]").click()
+        page.set_viewport_size(dict(width=360, height=780))
+        assert page.evaluate("document.documentElement.scrollWidth<=360")
+        assert not errors, errors
+        browser.close()
+        print("Setup browser passed")
+finally:
+    proc.terminate()
+    proc.wait(timeout=5)
+    fixture.doCleanups()

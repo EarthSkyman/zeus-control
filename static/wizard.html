@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zeus Control · Setup</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/wizard.css"><script defer src="/wizard.js"></script>
+</head><body>
+<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Local setup · Beta 3</small></div></header>
+<main class="wrap">
+<nav><button data-page="home">Overview</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
+<section id="home">
+<h1 id="welcome">Set up your node</h1>
+<p id="summary"></p>
+<div id="dash" hidden class="card"><h2>Zeus Control</h2><p id="dashState"></p><p>Sign in with the private token in <code>~/.local/share/zeus-control/token</code>.</p>
+<button data-action="dashboard">Start dashboard</button> <a href="http://127.0.0.1:8790/" rel="noreferrer" target="_blank">Open dashboard ↗</a></div>
+<div class="grid" id="choices">
+<button class="card choice" data-page="connect"><strong>Connect existing CLN ↗</strong>Check your socket and confirm the node identity. Keep your current setup.</button>
+<button class="card choice" id="new" data-page="create"><strong>Create a new node ↗</strong>Install XBT Knots and Core Lightning under your account.</button>
+</div>
+<div id="progress" class="card" hidden><h2>Managed node</h2><p id="sync"></p><button data-action="start" class="minor">Start services</button> <button data-action="status" class="minor">Refresh</button> <button id="resume" data-page="connect">Continue setup</button></div>
+<p class="notice">Keep this console private. Setup expires after 30 minutes. Reopen Zeus Control to resume. Never share the setup URL or enter wallet secrets here.</p>
+</section>
+<section id="create" hidden>
+<small>01 / 04 · Node and network</small><h1>Create a new node</h1>
+<form class="card" id="createForm">
+<label>Public alias<input required name="alias" maxlength="32" placeholder="Choose a name"></label>
+<h2>Lightning connectivity</h2><label><input type="checkbox" name="tor" checked> Tor onion service</label>
+<p>Tor alone routes Lightning traffic through Tor. Knots connects directly. Adding a public address reveals it to peers. Leave all methods empty for outbound-only Lightning with a local listener.</p>
+<div class="grid"><label>Public IPv4<input name="ipv4" placeholder="Optional" autocomplete="off"></label>
+<label>Public IPv6<input name="ipv6" placeholder="Optional" autocomplete="off"></label></div>
+<p>For direct connections, allow inbound TCP 9735 and configure your router. The dashboard stays on loopback. Zeus does not modify firewall rules.</p>
+<h2>Storage and startup</h2><p id="storage"></p>
+<p>The full chain is stored in <code>~/.local/share/zeus-system/node/chain</code>. Initial sync can take days. CLN creates a new wallet. Services start at user login.</p>
+<details><summary>Optional live database replica</summary>
+<label>Empty private directory on a second local disk<input name="mirror" placeholder="/mnt/always-online/zeus"></label>
+<p>CLN will mirror its SQLite database here. Use an encrypted, permanently mounted local disk. Losing the mount can interrupt CLN. Never start a second node from this file.</p></details>
+<label><input required type="checkbox" name="confirm"> Download verified XBT binaries, create a wallet and start the services.</label>
+<button>Install and start</button>
+</form></section>
+<section id="connect" hidden>
+<small>02 / 04 · Identity</small><h1>Check your node</h1>
+<form class="card" id="checkForm"><label>Local CLN socket<input list="sockets" required id="socket" placeholder="/path/to/lightning-rpc" autocomplete="off"></label>
+<datalist id="sockets"></datalist><button>Check connection</button></form>
+<div id="identity" hidden class="card"><h2 id="alias"></h2><code id="pin"></code><p id="details"></p>
+<p>Compare this key with your node. Only continue if it matches.</p>
+<button data-page="backup">Set up backups</button> <button id="skip" class="minor" data-page="finish">I manage my own backups</button></div>
+</section>
+<section id="backup" hidden>
+<small>03 / 04 · Recovery preparation</small><h1>Backups</h1>
+<div class="card"><p id="health"></p>
+<button data-action="backup" id="now">Back up now</button>
+<button data-page="connect" id="verify">Check node first</button>
+<form id="backupForm" hidden>
+<p>Use two separate private folders on different devices. Keep the backup volume mounted. Store the recovery key offline after verification. A person with both files can access your funds.</p>
+<label>Mounted backup folder<input name="target" required placeholder="/media/user/backups"></label>
+<label>Separate key folder<input name="keys" required placeholder="/media/user/recovery"></label>
+<p>Zeus encrypts <code>hsm_secret</code> and <code>emergency.recover</code> with age, verifies decryption, then checks for changes every minute. Keep any CLN passphrase separately. Emergency recovery may close channels. This kit cannot resume a running channel database.</p>
+<button>Create and verify recovery kit</button></form>
+<button data-page="finish" id="next">Continue</button></div>
+</section>
+<section id="finish" hidden>
+<small>04 / 04 · Final review</small><h1>Connect the dashboard</h1>
+<form id="finishForm" class="card">
+<code id="review"></code>
+<p>This dashboard can spend funds. Installation pins this node and may generate a receiving address. Safe Mode still permits reviewed transactions.</p>
+<label><input type="checkbox" name="settings"> Let Zeus add a managed settings include to CLN</label>
+<label><input type="checkbox" name="verified" required> I checked the node identity, saved my recovery material separately and understand the risks.</label>
+<button>Install dashboard</button></form></section>
+<section id="recover" hidden>
+<h1>Recover a backup</h1>
+<form class="card" id="recoverForm"><p>Use a trusted offline machine. This verifies your kit and extracts both files into a new private folder. It never replaces an active node or starts a duplicate wallet.</p>
+<label>Full path to .age backup<input name="archive" required></label>
+<label>Folder containing zeus-recovery.key<input name="keys" required></label>
+<label>Private destination folder<input name="output" required></label>
+<label><input name="confirm" type="checkbox" required> I understand that the extracted files contain unencrypted wallet secrets.</label>
+<button>Verify and extract</button><p id="recovered"></p></form></section>
+<section id="updates" hidden>
+<h1>Updates</h1><div class="card"><h2>Zeus Control</h2><p id="versions"></p>
+<p id="trust"></p>
+<label><input id="automatic" type="checkbox"> Check GitHub daily without installing</label>
+<button data-action="latest" class="minor">Check GitHub</button> <button id="apply" hidden></button>
+<p>Before updating, stop both rebalance schedules and resolve pending work. Only the dashboard restarts. Node software and the system installer are managed separately.</p></div>
+</section>
+<p id="notice" role="status" hidden></p>
+</main></body></html>

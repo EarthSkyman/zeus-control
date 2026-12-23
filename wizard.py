@@ -1,0 +1,230 @@
+"""Loopback setup console. Separate from dashboard and node RPC."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import control
+import provision
+import updater
+import vault
+from native import need
+from provision import NODE, ROOT, SOCKET, private, probe, service
+from web import Server, UI
+
+ASSETS = {
+    "/": ("wizard.html", "text/html"),
+    "/wizard.js": ("wizard.js", "application/javascript"),
+    "/wizard.css": ("wizard.css", "text/css"),
+}
+LOCK = threading.Lock()
+
+
+class Console(UI):
+    def do_GET(self):
+        if self.headers.get("Host") != self.server.host or self.path not in ASSETS:
+            return self.send(code=404)
+        name, mime = ASSETS[self.path]
+        self.send((control.BASE / "static" / name).read_bytes(), mime)
+
+
+def status():
+    configured = control.HOME / "config.json"
+    cfg = json.loads(configured.read_text()) if configured.is_file() else {}
+    latest = ROOT / "latest.json"
+    result = dict(
+        installed=updater.installed(),
+        version=control.VERSION,
+        managed=NODE.is_dir(),
+        choices=provision.detect(),
+        socket=cfg.get("socket"),
+        pin=cfg.get("node"),
+        free=shutil.disk_usage(ROOT).free // 2**30,
+        home=str(Path.home()),
+        trusted=updater.trusted(),
+        latest=json.loads(latest.read_text()) if latest.exists() else {},
+        automatic=(
+            Path.home() / ".config/systemd/user/timers.target.wants/zeus-updates.timer"
+        ).is_symlink(),
+        running=updater.running(),
+    )
+    if NODE.is_dir():
+        try:
+            chain = json.loads(
+                provision.run(
+                    NODE / "bin/bitcoin-cli",
+                    "-datadir=" + str(NODE / "chain"),
+                    "getblockchaininfo",
+                    timeout=4,
+                )
+            )
+            result.update(blocks=chain["blocks"], headers=chain["headers"])
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            result["starting"] = True
+    if vault.POLICY.exists():
+        try:
+            result["backup"] = vault.check()
+            result["backup"]["watching"] = (
+                subprocess.run(
+                    ["systemctl", "--user", "is-active", "--quiet", "zeus-backup.timer"],
+                    stderr=subprocess.DEVNULL,
+                ).returncode
+                == 0
+            )
+        except (ValueError, OSError, KeyError):
+            result["backup"] = dict(error=True)
+    return result
+
+
+def perform(req):
+    action = req["action"]
+    if action == "status":
+        return status()
+    if action == "probe":
+        return probe(Path(req["socket"]).resolve(strict=True))
+    if action == "create":
+        need(not (control.HOME / "config.json").exists(), "Zeus is already bound to a node.")
+        provision.create(req)
+    elif action == "start":
+        provision.start()
+    elif action == "recover":
+        need(req.get("confirm") is True, "Confirm isolated recovery.")
+        return vault.recover(req["archive"], req["keys"], req["output"])
+    elif action in ("install", "configure"):
+        path = Path(req["socket"]).resolve(strict=True)
+        info = probe(path)
+        need(info["node"] == req["node"], "Node changed. Check the socket again.")
+        if NODE.exists():
+            need(path == SOCKET, "Choose the managed CLN socket.")
+        if action == "configure":
+            binding = control.HOME / "config.json"
+            if binding.exists():
+                need(
+                    json.loads(binding.read_text())["node"] == info["node"],
+                    "Backup must match the installed dashboard.",
+                )
+            vault.configure(path, req["node"], req["target"], req["keys"])
+            service("enable", "--now", "zeus-backup.timer")
+        else:
+            need(info["synced"], "Wait for chain sync and check again.")
+            if path == SOCKET:
+                check = vault.check(refresh=True)
+                need(
+                    check["node"] == info["node"] and req.get("verified") is True,
+                    "Verify your recovery kit first.",
+                )
+                service("enable", "--now", "zeus-backup.timer")
+            updater.invoke(
+                control.BASE,
+                "install",
+                "--socket",
+                str(path),
+                "--node",
+                info["node"],
+                "--manage-options" if req.get("settings") else "--read-only",
+            )
+            service("enable", "--now", updater.DASH)
+            updater.health()
+    elif action == "backup":
+        vault.check(refresh=True, force=True)
+        service("enable", "--now", "zeus-backup.timer")
+    elif action == "dashboard":
+        service("enable", "--now", updater.DASH)
+        updater.health()
+    elif action == "latest":
+        updater.latest()
+    elif action == "automatic":
+        service("enable" if req["enabled"] is True else "disable", "--now", "zeus-updates.timer")
+    elif action == "update":
+        need(req["confirm"] is True, "Confirm the dashboard restart.")
+        updater.apply(req["version"])
+    else:
+        raise ValueError("Unsupported operation.")
+    return status()
+
+
+def invoke(raw):
+    if not LOCK.acquire(False):
+        return b'{"error":"Another setup step is running."}'
+    try:
+        try:
+            req = json.loads(raw)
+            need(isinstance(req, dict), "Invalid request.")
+            return json.dumps(perform(req)).encode()
+        except ValueError as exc:
+            return json.dumps({"error": str(exc)[:180]}).encode()
+        except (OSError, subprocess.SubprocessError, KeyError, TypeError, AttributeError):
+            return b'{"error":"Step failed. Check the paths, user services and connection, then refresh status."}'
+    finally:
+        LOCK.release()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "command", nargs="?", choices=["setup", "backup", "check-updates"], default="setup"
+    )
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--port", type=int, default=8791)
+    args = parser.parse_args()
+    need(os.getuid() != 0, "Run as the node operator, never as root.")
+    os.umask(0o077)
+    private(ROOT)
+    if args.command == "backup":
+        try:
+            state = vault.check(refresh=True)
+            state.update(checked=int(time.time()))
+            provision.save(ROOT / "backup-health.json", json.dumps(state).encode())
+        except Exception:
+            provision.save(ROOT / "backup-health.json", b"{}")
+            raise
+        return
+    if args.command == "check-updates":
+        updater.latest()
+        return
+    with (ROOT / "setup.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            url = (ROOT / "session").read_text()
+            if args.no_browser:
+                print(url)
+            else:
+                webbrowser.open(url)
+            return
+        with Server(("127.0.0.1", args.port), Console) as server:
+            server.host = f"127.0.0.1:{server.server_port}"
+            server.token = secrets.token_urlsafe(32).encode()
+            server.invoke = invoke
+            url = "http://" + server.host + "/#" + server.token.decode()
+            provision.save(ROOT / "session", url.encode())
+            if args.no_browser:
+                print(url, flush=True)
+            else:
+                webbrowser.open(url)
+            server.timeout = 2
+            end = time.monotonic() + 1800
+            try:
+                while time.monotonic() < end:
+                    server.handle_request()
+            finally:
+                (ROOT / "session").unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except (ValueError, OSError) as exc:
+        sys.exit(str(exc))

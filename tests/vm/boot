@@ -1,0 +1,29 @@
+#!/bin/bash
+set -eu
+cp -a /usr/lib/x86_64-linux-gnu/libkmod.so* /guest/usr/lib/x86_64-linux-gnu/
+cp /tmp/beta.deb /guest/opt/
+mkdir /guest/opt/old
+tar xf /tmp/old.tar -C /guest/opt/old
+cp /tmp/upgrade.py /guest/opt/upgrade.py
+chmod 644 /guest/opt/upgrade.py
+chmod -R a+rX /guest/opt/old
+cp /tmp/testboot /guest/testboot
+chmod 755 /guest/testboot
+mkdir -p /guest/etc/systemd/system/multi-user.target.wants
+cat >/guest/etc/systemd/system/testboot.service <<'EOF'
+[Unit]
+After=user@1000.service
+Wants=user@1000.service
+[Service]
+Type=oneshot
+ExecStart=/testboot
+StandardOutput=tty
+TTYPath=/dev/ttyS0
+StandardError=inherit
+EOF
+ln -s ../testboot.service /guest/etc/systemd/system/multi-user.target.wants/
+truncate -s 26G /disk
+mkfs.ext4 -q -F -d /guest /disk
+for i in 1 2; do
+ timeout 290 qemu-system-x86_64 -machine accel=tcg -cpu max -smp 2 -m 1536 -nographic -no-reboot -nic none -drive file=/disk,format=raw,if=virtio -kernel /vmlinuz -initrd /initrd.img -append 'root=/dev/vda rw quiet console=ttyS0 random.trust_cpu=on zeus_disposable_vm=1'
+done

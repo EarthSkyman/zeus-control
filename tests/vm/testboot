@@ -1,0 +1,72 @@
+#!/bin/bash
+set -euo pipefail
+grep -qw zeus_disposable_vm=1 /proc/cmdline && test -f /testboot || exit 78
+trap 'echo "TEST END $?"; systemctl poweroff --no-block' EXIT
+echo TEST-BEGIN
+cat /etc/debian_version
+export XDG_RUNTIME_DIR=/run/user/1000
+asuser(){ runuser -u tester -- env HOME=/home/tester XDG_RUNTIME_DIR=/run/user/1000 "$@"; }
+cd /home/tester
+if ! test -f /first; then
+ dpkg -i /opt/beta.deb
+ touch /first
+ asuser mkdir -m700 -p .cache/zeus-control
+ asuser cp /cache/cln.tar.xz .cache/zeus-control/clightning-v26.06.10-blake2b.4-Ubuntu-24.04-amd64.tar.xz
+ asuser cp /cache/knots.tar.gz .cache/zeus-control/bitcoin-29.5.1.knots20260508-x86_64-linux-gnu.tar.gz
+ asuser python3 -IBS - <<'PY'
+import os,sys
+sys.path.insert(0,"/usr/lib/zeus-control")
+import provision as p
+os.umask(0o077)
+p.private(p.ROOT)
+def lab():
+    chain=p.NODE/"chain/bitcoin.conf"
+    chain.write_text("regtest=1\nserver=1\nlisten=0\ndisablewallet=1\n[regtest]\nrpcport=18441\nrpcbind=127.0.0.1\nrpcallowip=127.0.0.1\n")
+    conf=p.NODE/"lightning/config"
+    conf.write_text(conf.read_text().replace("network=bitcoin","network=regtest").replace("/lightning/bitcoin/","/lightning/regtest/"))
+p.start=lab
+replica=p.Path.home()/"mirror"
+p.private(replica)
+p.create(dict(alias="Test Node",tor=True,confirm=True,mirror=str(replica)))
+PY
+ asuser python3 -IBS -c 'import sys;sys.path.insert(0,"/usr/lib/zeus-control");import provision;provision.start()'
+else
+ echo SECOND-BOOT
+fi
+cd .local/share/zeus-system/node
+for i in {1..55}; do
+ if asuser bin/lightning-cli --network=regtest --lightning-dir="$PWD/lightning" getinfo >/tmp/result 2>/dev/null; then
+  grep -E '"alias"|"network"|"id"|"address"|"type"' /tmp/result | head -10
+  asuser systemctl --user is-active zeus-knots zeus-tor zeus-cln
+  test -s /home/tester/mirror/lightningd.sqlite3
+  asuser python3 -IBS - <<'PY'
+import os,sys,json
+sys.path.insert(0,"/usr/lib/zeus-control")
+import provision as p, vault
+os.umask(0o077)
+node=json.load(open("/tmp/result"))["id"]
+src=p.NODE/"lightning/regtest"
+dest=p.ROOT/"copies"
+keys=p.ROOT/"keys"
+out=p.ROOT/"restore"
+for d in [dest,keys,out]: p.private(d)
+if not vault.POLICY.exists():
+    # The lab is disconnected. Only the network attestation is substituted.
+    vault.bridge.check_node=lambda info,pin: p.need(info["id"]==pin and info["network"]=="regtest","wrong lab")
+    vault.configure(src/"lightning-rpc",node,dest,keys)
+plan=vault.check(refresh=True)
+assert plan["node"]==node
+folder=p.Path(vault.recover(dest/plan["filename"],keys,out)["directory"])
+assert all((folder/f).read_bytes()==(src/f).read_bytes() for f in vault.FILES)
+print("Recovery drill OK")
+PY
+  asuser systemctl --user enable --now zeus-backup.timer
+  asuser systemctl --user start zeus-backup.service
+  if ! test -f /upgraded; then asuser python3 -IBS /opt/upgrade.py; touch /upgraded; fi
+  echo PASS
+  exit 0
+ fi
+ sleep 1
+done
+journalctl -b _UID=1000 -o cat --no-pager|tail -28
+exit 1

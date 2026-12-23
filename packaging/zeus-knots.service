@@ -1,0 +1,14 @@
+[Unit]
+Description=Zeus private XBT Knots backend
+ConditionPathExists=%h/.local/share/zeus-system/node/chain/bitcoin.conf
+
+[Service]
+UMask=0077
+NoNewPrivileges=yes
+ExecStart=%h/.local/share/zeus-system/node/bin/bitcoind -datadir=%h/.local/share/zeus-system/node/chain -printtoconsole
+TimeoutStopSec=30min
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

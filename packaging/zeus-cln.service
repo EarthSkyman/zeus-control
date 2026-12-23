@@ -1,0 +1,16 @@
+[Unit]
+Description=Zeus XBT Core Lightning
+Requires=zeus-knots.service
+After=zeus-knots.service zeus-tor.service
+
+[Service]
+UMask=0077
+NoNewPrivileges=yes
+ExecStart=%h/.local/share/zeus-system/node/bin/lightningd --lightning-dir=%h/.local/share/zeus-system/node/lightning
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=180
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

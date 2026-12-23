@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Zeus encrypted recovery kit
+
+[Service]
+UMask=0077
+NoNewPrivileges=yes
+Type=oneshot
+ExecStart=/usr/bin/zeus-setup backup

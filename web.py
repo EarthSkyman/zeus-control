@@ -108,6 +108,19 @@ def invoke(home, cfg, raw):
         answer = manager.handle(request)
         if request.get("action") == "view":
             answer["recovery_configured"] = bool(manager.verify_timeout)
+            if Path("/usr/bin/zeus-setup").is_file():
+                root=home.parent/"zeus-system"
+                answer["system"]={"backup":"No recent backup check","update":None}
+                try:
+                    record=json.loads((root/"backup-health.json").read_text())
+                    if record.get("node")==cfg["node"] and 0<=time.time()-record["checked"]<180:
+                        answer["system"]["backup"]="Recovery kit verified on disk"
+                except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                    pass
+                try:
+                    answer["system"]["update"]=json.loads((root/"latest.json").read_text()).get("version")
+                except (OSError,ValueError,TypeError,AttributeError):
+                    pass
             answer["can_restart"] = bool(cfg.get("service"))
             answer["manage_options"] = bool(cfg.get("manage_options"))
     except ValueError as exc:

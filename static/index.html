@@ -28,7 +28,12 @@
 <div class="heading"><div><h1 id="title">Treasury</h1><p id="subtitle">Loading native wallet and channels…</p></div>
 <div class="refresh"><small id="updated"></small><button id="refresh" title="Refresh now" aria-label="Refresh now">↻</button></div></div>
 <div id="alert" role="status" hidden></div>
-<section id="settings" hidden><div class="panel prefs">
+<section id="settings" hidden>
+<div class="panel prefs" hidden id="systemPanel">
+<h2>System</h2><p id="systemHealth"></p>
+<p>Open Zeus Control from the Debian application menu to manage backups and updates on this machine.</p>
+<a href="zeus-control://setup">Open local setup ↗</a></div>
+<div class="panel prefs">
 <div class="toolbar"><input id="filter" type="search" placeholder="Search settings" aria-label="Search settings"><select id="group" aria-label="Filter settings"><option>All settings</option><option>Editable</option><option>Live</option><option>Startup</option><option>Advanced</option><option>Bundled plugins</option><option>Pending</option><option>Read only</option><option>Safe Mode locked</option><option>Plugin unavailable</option><option>Developer</option><option>Maintenance</option><option>Protected</option></select><button id="restart">Restart CLN</button></div>
 <p id="settingsHint"></p><div id="bundleList"></div><div id="options"></div></div></section>
 <section id="networkMap" hidden>
