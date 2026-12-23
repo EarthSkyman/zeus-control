@@ -18,7 +18,9 @@ Manage channels individually or in batches, change routing fees, rebalance, spli
 
 ## Dashboard previews
 
-Select an image to view it at full size. All previews use simulated data.
+**[Watch the Zeus Control video on YouTube](https://www.youtube.com/watch?v=gqhg84qDA0A)**
+
+Select a screenshot to view it at full size. All screenshots use simulated data.
 
 | Light mode | Dark mode |
 | --- | --- |
