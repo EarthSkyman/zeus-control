@@ -28,13 +28,18 @@ class Handler(socketserver.StreamRequestHandler):
         self.server.calls.append(method)
         header = bytearray(164)
         header[68:72] = int(time.time()).to_bytes(4, "little")
+        if method=="newaddr":
+            assert req["params"]=={"addresstype":"bech32"}
+            self.server.addresses=[dict(bech32="bc1q"+"a"*38)]
         results = {
+            "plugin":dict(plugins=[dict(name="/usr/libexec/c-lightning/plugins/funder",active=True)]),
+            "newaddr":dict(bech32="bc1q"+"a"*38),
             "getinfo": self.server.info,
             "getrawblockbyheight": dict(blockhash=self.server.checkpoint, block=header.hex()),
             "getchaininfo": dict(chain="main", ibd=self.server.ibd, headercount=980000, blockcount=980000),
-            "listaddresses": dict(addresses=[dict(bech32="bc1q" + "a" * 38)]),
+            "listaddresses": dict(addresses=self.server.addresses),
             "help": dict(help=[]),
-            "listconfigs": dict(configs={}),
+            "listconfigs": dict(configs=self.server.configs),
             "feerates": dict(perkw={"opening": 253}),
         }
         for k in "transactions channels peers nodes chainmoves forwards invoices".split():
@@ -59,6 +64,8 @@ class Install(unittest.TestCase):
         sock.parent.mkdir(parents=True)
         s = self.server = socketserver.UnixStreamServer(str(sock), Handler)
         s.calls, s.checkpoint, s.ibd = [], bridge.CHECKPOINT, False
+        s.addresses=[dict(bech32="bc1q"+"a"*38)]
+        s.configs={}
         s.info = dict(
             id=PIN,
             alias="Fixture",
@@ -89,6 +96,68 @@ class Install(unittest.TestCase):
             self.proc.send_signal(signal.SIGINT)
             self.proc.wait(timeout=5)
         self.proc.stdout.close()
+
+    def test_automatic_management(self):
+        target=Path(self.env["HOME"])/".lightning/bitcoin/config"
+        self.server.configs={"lightning-dir":dict(value_str=str(target.parent.parent))}
+        self.server.addresses=[]
+        self.cli("check")
+        self.assertFalse(target.exists())
+        self.assertNotIn("newaddr",self.server.calls)
+        self.server.ibd=True
+        self.cli(ok=False)
+        self.assertNotIn("newaddr",self.server.calls)
+        self.server.ibd=False
+        self.cli()
+        self.assertEqual(self.server.calls.count("newaddr"),1)
+        cfg=json.loads((self.base/"config.json").read_text())
+        self.assertTrue(cfg["manage_options"])
+        self.assertEqual(target.read_text(),f"include {self.base}/options.conf\n")
+        self.assertNotIn("disable-plugin=", (self.base/"options.conf").read_text())
+        manager=bridge.site(cfg,self.base)
+        view=manager.handle(dict(action="view"))
+        self.assertEqual(len(view["bundled"]),12)
+        funder=view["bundled"][0]
+        self.assertTrue(funder["active"] and funder["enabled"])
+        args=dict(action="plugin",name="funder",enabled=True,fields=funder["values"]|
+                  {"funder-policy":"match","funder-policy-mod":30,"funder-lease-requests-only":False})
+        with self.assertRaises(ValueError):
+            manager.handle(args)
+        safety=dict(action="safety",enabled=False)
+        manager.handle(dict(safety,id=manager.handle(safety)["id"]))
+        manager.handle(dict(args,id=manager.handle(args)["id"],confirm="ENABLE"))
+        text=(self.base/"options.conf").read_text()
+        self.assertIn("funder-policy-mod=30",text)
+        self.assertNotIn("disable-plugin=",text)
+        self.assertEqual((self.base/"options.conf").stat().st_mode & 0o777,0o600)
+        self.cli("update")
+        self.assertEqual(target.read_text().count("include "),1)
+        self.assertEqual((self.base/"options.conf").read_text(),text)
+
+    def test_existing_config_and_external_disable(self):
+        conf=Path(self.env["HOME"])/"custom"
+        original=b"alias=Node\ndisable-plugin=offers"
+        conf.write_bytes(original)
+        self.server.configs={"conf":dict(value_str=str(conf)),
+            "alias":dict(value_str="Node",source=str(conf)+":1"),
+            "disable-plugin":dict(values_str=["offers"],sources=[str(conf)+":2"])}
+        self.cli()
+        self.assertTrue(conf.read_bytes().startswith(original+b"\n"))
+        self.assertEqual((self.base/"config.before-zeus").read_bytes(),original)
+        m=bridge.site(json.loads((self.base/"config.json").read_text()),self.base)
+        self.assertTrue(next(x for x in m.settings.plugins() if x["name"]=="offers")["conflict"])
+        self.assertEqual(next(x for x in m.settings.view() if x["key"]=="alias")["mode"],"Read only")
+
+    def test_symlink_and_explicit_read_only(self):
+        conf=Path(self.env["HOME"])/"custom"
+        victim=conf.with_name("other")
+        victim.write_text("unchanged")
+        conf.symlink_to(victim)
+        self.server.configs={"conf":dict(value_str=str(conf))}
+        self.cli("--manage-options",ok=False)
+        self.cli("--read-only")
+        self.assertFalse(json.loads((self.base/"config.json").read_text())["manage_options"])
+        self.assertEqual(victim.read_text(),"unchanged")
 
     def test_check(self):
         self.cli("check", "--node", PIN)
@@ -121,6 +190,26 @@ class Install(unittest.TestCase):
         with self.assertRaises(bridge.Syncing):
             manager.rpc("fundchannel")
         self.assertFalse(set(self.server.calls) & bridge.WRITES)
+
+    def test_rollback_rejects_live_work(self):
+        import sqlite3
+        self.cli()
+        self.cli("update")
+        current=(self.base/"current").resolve()
+        with sqlite3.connect(self.base/"control.sqlite") as db:
+            db.execute("CREATE TABLE jobs (body TEXT)")
+            for body in [dict(status="pending"), dict(status="settled",queue=dict(ids=["x"]))]:
+                db.execute("DELETE FROM jobs")
+                db.execute("INSERT INTO jobs VALUES (?)", (json.dumps(body),))
+                db.commit()
+                self.cli("rollback",ok=False)
+                self.assertEqual((self.base/"current").resolve(),current)
+            db.execute("DELETE FROM jobs")
+            db.execute("CREATE TABLE economic_settings (enabled INTEGER)")
+            db.execute("INSERT INTO economic_settings VALUES (2)")
+            db.commit()
+            self.cli("rollback",ok=False)
+        self.assertEqual((self.base/"current").resolve(),current)
 
     def test_http_and_lifecycle(self):
         self.start()

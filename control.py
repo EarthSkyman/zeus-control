@@ -9,36 +9,46 @@ import re
 import secrets
 import shutil
 import stat
+import sqlite3
 import sys
 import tempfile
 
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
-from bridge import enroll, site
+from bridge import enroll, site, discover
+import integration
 from native import need
 from web import setup
 
-VERSION = "0.1.0-beta"
+VERSION = "0.2.0-beta"
 HOME = Path.home() / ".local/share/zeus-control"
-FILES = """bridge.py control.py earnings.py graph.py manager.py native.py options.json
+FILES = """recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py native.py options.json
 settings.py web.py static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md""".split()
 
 
 def inspect(args):
     path = (args.socket or Path.home() / ".lightning/bitcoin/lightning-rpc").resolve(strict=True)
-    cfg = enroll(path, args.node, args.address)
+    need(not (args.read_only and args.manage_options), "Conflicting settings modes.")
     need(
         not args.service
-        or (args.manage_options and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service", args.service)),
-        "Invalid service or missing --manage-options.",
+        or (not args.read_only and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service", args.service)),
+        "Invalid service or incompatible settings mode.",
     )
-    cfg.update(service=args.service, manage_options=args.manage_options)
-    verify(cfg)
+    cfg = enroll(path, args.node, args.address, create=args.command=="install")
+    cfg.update(service=args.service, manage_options=False)
+    if not args.read_only:
+        dest = discover(cfg)
+        if dest:
+            cfg["include_config"] = str(dest)
+        else:
+            need(not args.manage_options and not args.service, "No writable native CLN configuration found.")
+            print("External CLN configuration. Settings will be read-only.")
+    verify(cfg, checking=args.command=="check")
     return cfg
 
 
-def verify(cfg):
-    manager = site(cfg, HOME)
+def verify(cfg, *, checking=False):
+    manager = site(cfg, HOME, checking=checking)
     snap = manager.snapshot()
     need(manager.sync(snap.info), "Check chain and CLN synchronization.")
     print("Verified XBT CLN node", snap.owner, flush=True)
@@ -71,13 +81,18 @@ def release(link):
 
 def install(cfg):
     for name in FILES:
-        need((BASE / name).is_file() and not (BASE / name).is_symlink(), "Missing or invalid package file.")
+        need((BASE / name).is_file() and (not (BASE/name).is_symlink() or (BASE/name).resolve() == BASE.parent/name), "Missing or invalid package file.")
     dest = Path(tempfile.mkdtemp(prefix="release-", dir=HOME))
     (dest / "static").mkdir()
     for name in FILES:
         shutil.copyfile(BASE / name, dest / name)
     if not (HOME / "config.json").exists():
-        atomic("options.conf", "")
+        dest_config = cfg.get("include_config")
+        atomic("options.conf", integration.initial() if dest_config else "")
+        if dest_config:
+            integration.attach(Path(dest_config), HOME/"options.conf")
+            cfg["manage_options"] = True
+            print("Integrated CLN settings into",dest_config)
         atomic("enabled", "")
         atomic("config.json", json.dumps(cfg))
     atomic(dest / ".managed", "Zeus Control\n")
@@ -100,6 +115,28 @@ exec python3 -IBS current/control.py "$@"
     print("Private browser token file", HOME / "token")
 
 
+def check_rollback():
+    """Earlier releases cannot recognize all queued or scheduled work."""
+    journal = HOME / "control.sqlite"
+    if not journal.exists():
+        return
+    db = sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "jobs" in tables:
+            need(not db.execute("""SELECT 1 FROM jobs WHERE json_extract(body,'$.queue') IS NOT NULL
+                 OR json_extract(body,'$.status')='pending' LIMIT 1""").fetchone(),
+                 "Cancel unsent groups and resolve pending operations before rollback.")
+        if "rebalance_profiles" in tables:
+            need(not db.execute("SELECT 1 FROM rebalance_profiles WHERE json_extract(profile,'$.enabled')").fetchone(),
+                 "Turn off Simple rebalance before rollback.")
+        if "economic_settings" in tables:
+            need(not db.execute("SELECT 1 FROM economic_settings WHERE enabled").fetchone(),
+                 "Turn off Advanced rebalance before rollback.")
+    finally:
+        db.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -114,6 +151,7 @@ def main():
     parser.add_argument(
         "--manage-options", action="store_true", help="enable dedicated options.conf include"
     )
+    parser.add_argument("--read-only", action="store_true", help="leave CLN settings unmanaged")
     parser.add_argument("--service", help="optional systemd system service for restart")
     parser.add_argument("--port", type=int, default=8790)
     parser.add_argument("--version", action="version", version=VERSION)
@@ -147,7 +185,7 @@ def main():
             return
         cfg = json.loads(config.read_text())
         need(
-            not any((args.socket, args.node, args.address, args.manage_options, args.service)),
+            not any((args.socket, args.node, args.address, args.manage_options, args.read_only, args.service)),
             "Existing node configuration is pinned. Omit setup flags.",
         )
         if args.command == "uninstall":
@@ -165,6 +203,7 @@ def main():
             (HOME / "zeus-control").unlink(missing_ok=True)
             print("Program removed. Private state retained in", HOME)
         elif args.command == "rollback":
+            check_rollback()
             old, new = release("current"), release("previous")
             switch("current", new)
             switch("previous", old)
@@ -188,5 +227,5 @@ if __name__ == "__main__":
         pass
     except BlockingIOError:
         sys.exit("Another instance is active. Stop Zeus Control before maintenance.")
-    except (OSError, ValueError, KeyError, TypeError) as err:
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as err:
         sys.exit("Zeus Control stopped. " + str(err)[:200])

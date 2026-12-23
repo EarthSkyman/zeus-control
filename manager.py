@@ -1,6 +1,9 @@
 """Reviewed commands. Bounded circular retries only after definitive native evidence."""
 
+from copy import copy
+from datetime import datetime
 import fcntl
+import subprocess
 import json
 import re
 import secrets
@@ -9,7 +12,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from graph import allocation, direction, distribute, quote
+import economics
+from graph import Routing, allocation, auto_balance, direction, distribute, quote
 from native import Snapshot, funding, need, number, point, rejection, txfee
 
 
@@ -45,7 +49,8 @@ def memory(rows, owner, minutes, now):
         for j in rows
         if j.get("node") == owner
         for a in j.get("attempts", [])
-        if a.get("result") == "failed" and 0 <= now - a["at"] < minutes * 60 and now < a["expires"]
+        if a.get("result") in ("failed", "settled") and a.get("at") is not None
+        and 0 <= now - a["at"] < minutes * 60 and now < a.get("expires", 0)
     ]
 
 
@@ -90,11 +95,14 @@ def subset(s, ids, fees, safe):
 
 
 def splice_block(s, c):
+    if c.get("peer") in getattr(s, "locking_peers", ()):
+        return "Peer belongs to an opening awaiting lock-in."
     if reason := eligibility(s, c["id"], False, True):
         return reason
     if c.get("state") != "CHANNELD_NORMAL" or not c.get("confirmed") or c.get("closure"):
         return "Wait for a confirmed, normal channel."
-    if c.get("htlcs") != 0 or any(x.get("inflight") for x in s.channels.values()):
+    if c.get("htlcs") != 0 or any(x.get("inflight") and k not in getattr(s, "locking", ())
+                                  for k, x in s.channels.items()):
         return "Wait for HTLCs and funding changes to clear."
     if not c.get("splice_supported") or not any(s.caps.get(k) for k in ("splicein", "spliceout")):
         return "Splicing unavailable on this connection."
@@ -105,12 +113,514 @@ def splice_block(s, c):
     return None
 
 
+GROUP_SIZE = 12
+SERIES_TTL = 24 * 3600
+TICK = object()  # Internal timer only. JSON requests cannot construct this token.
+
+
+def splice_holds(rows, owner):
+    """Derive peer-wide holds from verified journal outcomes, including cancelled series."""
+    now = time.time()
+    holds, exposures = {}, {}
+    def hold(peer, until, reason):
+        if until > now and until > holds.get(peer, {}).get("until", 0):
+            holds[peer] = dict(until=until, reason=reason)
+    for job in rows:
+        if job.get("node") != owner or job.get("status") != "failed":
+            continue
+        if job.get("phase") != "aborted" or not job.get("recovered_at"):
+            continue
+        start = job["started"]
+        until = start + 86400
+        rejected = job.get("abort_peers", {})
+        for peer, code in rejected.items():
+            if code == "incompatible":
+                hold(peer, start + 7*86400, "Input type refused")
+            else:
+                hold(peer, until, {"cooldown":"Too many aborts", "rpc":"Individual splice rejected"}.get(code, "Peer refused splice"))
+        if until <= now:
+            continue
+        peers = {leg["peer"] for leg in job.get("plan", {}).get("replacements", [])}
+        for peer in peers:
+            if not rejected:
+                hold(peer, until, "Unidentified batch refusal")
+            exposures.setdefault(peer, []).append(until)
+    for peer, ends in exposures.items():
+        if len(ends) >= 2:
+            hold(peer, sorted(ends)[-2], "Two aborted batches in 24 hours")
+    return holds
+
+
+def batch_history(rows, owner):
+    """Last decisive multi-channel result per peer, plus recent reliability signals."""
+    observations, failures, limits = {}, {}, {}
+    cutoff = time.time() - 7 * SERIES_TTL
+    for job in rows:
+        if job.get("node") != owner or job.get("kind") != "splice":
+            continue
+        legs = job.get("plan", {}).get("replacements", [])
+        if len(legs) < 2:
+            continue
+        verified = job.get("status") == "settled" and job.get("phase") == "verified"
+        if not verified and not (job.get("status") == "failed" and job.get("recovered_at")
+                                 and job.get("phase") in ("aborted", "expired")):
+            continue
+        at = job["started"]
+        for peer in {leg["peer"] for leg in legs}:
+            code = job.get("abort_peers", {}).get(peer)
+            if verified or code == "incompatible":
+                # Prefer refusal on tied timestamps. A later successful batch clears it.
+                observations[peer] = max(observations.get(peer, (0, False)), (at, not verified))
+            if not verified and at >= cutoff:
+                if code:
+                    failures[peer] = failures.get(peer, 0) + 1
+                if code == "timeout" or job["phase"] == "expired":
+                    # An unattributed timeout constrains size without blaming any peer.
+                    limits[peer] = min(limits.get(peer, GROUP_SIZE), max(2, len(legs)//2))
+    return {peer: ("incompatible" if refused else "proven")
+            for peer, (_, refused) in observations.items()}, failures, limits
+
+
+def mitigation_groups(s, ids, rows, policy, partial, omitted):
+    minimum = policy["minimum"]
+    history, failures, limits = batch_history(rows, s.owner)
+    pools = {"proven": [], "unknown": []}
+    for key in ids:
+        status = history.get(s.channels[key]["peer"], "unknown")
+        if status == "incompatible" or (status == "unknown" and policy["proven_only"]):
+            omitted.append(dict(id=key, reason="Prior batch input refusal." if status == "incompatible"
+                                else "No verified batch success."))
+        else:
+            pools[status].append(key)
+    groups, labels = [], []
+    for label, pool in pools.items():
+        if not pool:
+            continue
+        pool.sort(key=lambda key: failures.get(s.channels[key]["peer"], 0))
+        cap = max(minimum, min(limits.get(s.channels[k]["peer"], GROUP_SIZE) for k in pool))
+        count = (len(pool) + cap - 1) // cap
+        if count * minimum > len(pool):
+            count -= 1
+            omitted.extend(dict(id=k, reason="Below minimum group size.") for k in pool[count*cap:])
+            pool = pool[:count*cap]
+        if count:
+            size, extra = divmod(len(pool), count)
+            for i in range(count):
+                n = size + (i < extra)
+                groups.append(pool[:n])
+                labels.append(label)
+                pool = pool[n:]
+    need(groups, f"No compatible group meets the {minimum}-channel minimum.")
+    need(partial or (not omitted and len(groups) == 1),
+         "Allow partial splicing or select one compatible group within the size limits.")
+    return groups, labels
+
+
+def hold_reason(hold):
+    if hold:
+        return hold["reason"] + time.strftime(" until %Y-%m-%d %H:%M UTC", time.gmtime(hold["until"]))
+
+
+def group_legs(p):
+    if "replacements" in p:
+        return p["replacements"]
+    return [{k:p[k] for k in ("peer","scid","output","capacity")}]
+
+
+def group_estimate(p):
+    # Single-channel commands choose their own fee. Use a planning estimate only.
+    return p["estimate"] if "estimate" in p else ((1100*p["rate"]+999)//1000)*1000
+
+
+def group_plan(s, ids, direction, sat, rows):
+    if len(ids) == 1:
+        return splice_plan(s, dict(kind="splice", id=ids[0], direction=direction, sat=sat), rows)
+    return batch_plan(s, dict(kind="splice", ids=ids, direction=direction, sat=sat), rows)
+
+
+def retry_groups(j):
+    """Only invoked after full no-spend proof. Never merge separate approvals."""
+    q, p = j["queue"], j["plan"]
+    rejected = j.get("abort_peers", {})
+    if not rejected:
+        return 0
+    q["blocked"].update(rejected)
+    eligible = [(key, leg) for key, leg in zip(p["ids"], p["replacements"], strict=True)
+                if leg["peer"] not in q["blocked"] and q["tries"][key] < 2]
+    if len(eligible) < q.get("minimum", 1 if q["fallback"] else 2):
+        return 0
+    if "minimum" in q and "timeout" in rejected.values():
+        # Keep a single smaller retry under the same transaction approval.
+        limit = max(q["minimum"], len(p["ids"]) // 2)
+        if len(eligible) > limit:
+            j["details"].extend(key + " · skipped after negotiation timeout"
+                                for key, _ in eligible[limit:])
+            eligible = eligible[:limit]
+    q["sizes"].append(len(eligible))
+    q["ids"].extend(key for key, _ in eligible)
+    q["legs"].extend(leg for _, leg in eligible)
+    j["groups"] += 1
+    return len(eligible)
+
+
+def partial_reason(s, c, direction, sat):
+    reason = splice_block(s, c)
+    if not reason and c.get("lease"):
+        return "Active channel lease."
+    if not reason and direction == "out" and sat * 1000 >= (c.get("spend") or 0):
+        return "Insufficient spendable balance."
+    return reason
+
+
+def retained_group(s, ids, legs, terms, omitted, holds):
+    # Iterate only the approved pairs. Never fill gaps from another group.
+    keep = []
+    for key, leg in zip(ids, legs, strict=True):
+        c = s.channels.get(key)
+        if c is None:
+            reason = "Channel unavailable."
+        else:
+            need(all(c.get(k) == leg[k] for k in ("peer", "scid", "output", "capacity")),
+                 "Channel funding changed. Request a new review.")
+            reason = partial_reason(s, c, terms["direction"], terms["sat"])
+            code = terms.get("blocked", {}).get(c["peer"])
+            reason = reason or hold_reason(holds.get(c["peer"]))
+            if code:
+                reason = "Earlier peer refusal in this run."
+        if reason:
+            omitted.append(dict(id=key, reason=reason))
+        else:
+            keep.append((key, leg))
+    if "minimum" in terms and len(keep) < terms["minimum"]:
+        omitted.extend(dict(id=k, reason="Below approved batch minimum.") for k, _ in keep)
+        return []
+    if len(keep) == 1 and not terms.get("fallback"):
+        omitted.append(dict(id=keep[0][0], reason="Only one channel remains. Review separately."))
+        return []
+    return keep
+
+
+def narrow_review(s, p, rows):
+    omitted = list(p["omitted"])
+    if "replacements" not in p:
+        single = splice_plan(s, dict(kind="splice", id=p["ids"][0], direction=p["direction"], sat=p["sat"]), rows)
+        need(not s.channels[p["ids"][0]].get("lease") and dict(single, partial=True, omitted=omitted) == p,
+             "Terms changed. Request a new review.")
+        return p
+    ids, legs, sizes = [], [], []
+    holds = splice_holds(rows, s.owner)
+    offset = estimate = 0
+    for n in p.get("groups", [len(p["ids"])]):
+        part = slice(offset, offset+n)
+        offset += n
+        kept = retained_group(s, p["ids"][part], p["replacements"][part], p, omitted, holds)
+        sizes.append(len(kept))
+        if not kept:
+            continue
+        keys, original = map(list, zip(*kept))
+        fresh = group_plan(s, keys, p["direction"], p["sat"], rows)
+        need(fresh["rate"] == p["rate"] and fresh["wallet"] == p["wallet"]
+             and group_legs(fresh) == original, "Terms changed. Request a new review.")
+        ids.extend(keys)
+        legs.extend(original)
+        estimate += group_estimate(fresh)
+    need(ids, "No approved group meets the batch minimum. Nothing submitted."
+         if "minimum" in p else "No approved group has two eligible channels left. Nothing submitted.")
+    need(offset == len(p["ids"]) and estimate <= p["estimate"], "Terms changed. Request a new review.")
+    return dict(p, ids=ids, replacements=legs, omitted=omitted, estimate=estimate,
+                total_sat=len(ids)*p["sat"], **({"groups": sizes} if "groups" in p else {}))
+
+
+def batch_plan(s, args, rows):
+    partial = args.get("partial", False)
+    adaptive, fallback = args.get("adaptive", False), args.get("fallback", False)
+    need(type(adaptive) is bool and type(fallback) is bool and (not adaptive or partial)
+         and (not fallback or adaptive), "Invalid retry options.")
+    policy = args.get("mitigation")
+    if "mitigation" in args:
+        need(type(policy) is dict and set(policy) == {"minimum", "proven_only"}
+             and type(policy["proven_only"]) is bool and not fallback, "Invalid CLN mitigation settings.")
+        number(policy["minimum"], 2, GROUP_SIZE)
+    need(type(partial) is bool and set(args) - {"partial","adaptive","fallback","mitigation"} == {"kind", "ids", "direction", "sat"},
+         "Invalid splice selection.")
+    ids = args["ids"]
+    need(s.caps.get("batch_splice"), "This node lacks native batch splicing.")
+    need(isinstance(ids, list) and 2 <= len(ids) and
+         all(isinstance(k, str) and k in s.channels for k in ids) and len(ids) == len(set(ids)),
+         "Choose at least two distinct channels.")
+    direction, sat = args["direction"], number(args["sat"], 1, 2_100_000_000_000_000)
+    omitted = []
+    if partial:
+        need(direction in ("in", "out") and s.caps.get("splice" + direction), "Native splice unavailable.")
+        need(not any(j["status"] == "pending" for j in rows), "Wait for pending operations.")
+        eligible = []
+        holds = splice_holds(rows, s.owner)
+        for key in ids:
+            c = s.channels[key]
+            reason = partial_reason(s, c, direction, sat)
+            reason = reason or hold_reason(holds.get(c["peer"]))
+            if reason:
+                omitted.append(dict(id=key, reason=reason))
+            else:
+                eligible.append(key)
+        need(eligible, "No eligible channels. Check peer cooldowns." if policy else
+             "No eligible channels. Check peer cooldowns or review individual splices.")
+        if not policy and adaptive and len(eligible)==1 and not fallback:
+            raise ValueError("Only one eligible channel. Review individually or enable fallback.")
+        ids = eligible
+        if len(ids) == 1 and not adaptive and not policy:
+            single = splice_plan(s, dict(kind="splice", id=ids[0], direction=direction, sat=sat), rows)
+            return dict(single, partial=True, omitted=omitted)
+    if policy:
+        parts, labels = mitigation_groups(s, ids, rows, policy, partial, omitted)
+        ids = [k for part in parts for k in part]
+    if adaptive or (partial and (policy or len(ids) > GROUP_SIZE)):
+        if not policy:
+            count = (len(ids) + GROUP_SIZE - 1) // GROUP_SIZE
+            size, extra = divmod(len(ids), count)
+            starts = [i*size + min(i, extra) for i in range(count+1)]
+            parts = [ids[a:b] for a,b in zip(starts, starts[1:])]
+        groups = [group_plan(s, part, direction, sat, rows) for part in parts]
+        legs = [leg for g in groups for leg in group_legs(g)]
+        need(len({x["output"] for x in legs}) == len(ids), "Duplicate funding input.")
+        total = number(sat * len(ids), 1, 2_100_000_000_000_000)
+        estimate = sum(group_estimate(g) for g in groups)
+        if direction == "in":
+            need(sum(groups[0]["wallet"].values()) >= total * 1000 + estimate,
+                 "Insufficient confirmed funds for all groups and estimated fees.")
+        max_transactions = len(groups) if policy else (len(ids) if fallback else len(ids)//2)
+        return dict(kind="splice", partial=True, omitted=omitted, direction=direction, ids=ids,
+                    sat=sat, replacements=legs, total_sat=total, estimate=estimate, rate=s.rate,
+                    groups=[len(g["ids"]) for g in groups], wallet=groups[0]["wallet"],
+                    **(dict(minimum=policy["minimum"], cohorts=labels) if policy else {}),
+                    **(dict(adaptive=True, fallback=fallback, max_transactions=max_transactions)
+                       if adaptive else {}))
+    legs = []
+    for key in ids:
+        c = s.channels[key]
+        try:
+            leg = splice_plan(s, dict(kind="splice", id=key, direction=direction, sat=sat), rows)
+            need(not c.get("lease"), "Active channel lease.")
+        except ValueError as exc:
+            raise ValueError(f"{c.get('alias') or key[:12]} · {exc}") from None
+        legs.append({k: leg[k] for k in ("peer", "scid", "output", "capacity")})
+    need(len({x["output"] for x in legs}) == len(ids), "Duplicate funding input.")
+    rate = number(s.rate, 1)
+    total = number(sat * len(ids), 1, 2_100_000_000_000_000)
+    wallet = leg["wallet"]
+    # One 2-of-2 input and one replacement funding output per channel.
+    weight = 42 + (388 + 172) * len(ids) + 172
+    if direction == "in":
+        available = 0
+        for value in sorted(wallet.values(), reverse=True):
+            available += value
+            weight += 273
+            if available >= (total + (weight * rate + 999)//1000)*1000:
+                break
+    fee = (weight * rate + 999)//1000
+    if direction == "in":
+        need(sum(wallet.values()) >= (total + fee)*1000, "Insufficient confirmed wallet funds for batch.")
+    else:
+        need(total >= fee + 546, "Withdrawal too small after estimated fees.")
+    return dict(kind="splice", ids=ids, replacements=legs, sat=sat, direction=direction,
+                **(dict(partial=True, omitted=omitted) if partial else {}),
+                **(dict(minimum=policy["minimum"], cohorts=labels) if policy else {}),
+                total_sat=total, wallet=wallet, rate=rate, estimate=fee*1000)
+
+
+def readiness_timeout(lines, legs, started):
+    """Match one incomplete CLN readiness sequence and a local timeout on it."""
+    waiting = [leg["peer"] for leg in legs]
+    ready = set()
+    expired = False
+    for line in lines:
+        elapsed = datetime.fromisoformat(line.split(" ", 1)[0].replace("Z", "+00:00")).timestamp() - started
+        if elapsed < 0 or elapsed > 900:
+            return False
+        if "Finished processing confirmed stfu" in line:
+            if elapsed > 180:
+                return False
+            match = re.fullmatch(
+                r"\S+ INFO +([0-9a-f]{66})-chan#(\d+): Finished processing confirmed stfu, "
+                r"channel_id count: (\d+), results count: (\d+)", line)
+            if not match:
+                return False
+            peer, channel, left, count = match.groups()
+            if (expired or peer not in waiting or (peer, channel) in ready
+                    or int(left) != len(waiting) - 1 or int(count) != len(ready) + 1):
+                return False
+            waiting.remove(peer)
+            ready.add((peer, channel))
+        else:
+            match = re.fullmatch(
+                r"\S+ INFO +([0-9a-f]{66})-chan#(\d+): Peer transient failure in "
+                r"CHANNELD_NORMAL: channeld sent STFU mode timed out\.", line)
+            if match and match.groups() in ready and elapsed >= 600:
+                expired = True
+    return expired and bool(waiting)
+
+
+def native_refusal(j):
+    return j.get("phase") == "aborted" or (j.get("phase") == "uncertain" and
+            j.get("message", "").startswith("CLN dev-splice (-32602)"))
+
+
+def negotiation_aborted(lines, plan, started, findings=None):
+    """Match the whole ready set and terminal events, never an RPC error alone."""
+    ids = plan["ids"]
+    legs = plan["replacements"]
+    peers = [x["peer"] for x in legs]
+    abort_keys = set()
+    ready, remote, local, lost, noop = set(), set(), set(), set(), set()
+    for line in lines:
+        match = re.fullmatch(r"(\S+) INFO +([0-9a-f]{66})(-channeld)?-chan#(\d+): (.*)", line)
+        if not match:
+            return False
+        stamp, peer, child, num, event = match.groups()
+        elapsed = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() - started
+        if not 0 <= elapsed <= 360:
+            return False
+        key = peer, num
+        ack = re.fullmatch(r"Finished processing confirmed stfu, channel_id count: (\d+), results count: (\d+)", event)
+        if ack:
+            if (child or key in ready or peer not in peers or
+                    tuple(map(int, ack.groups())) != (len(peers)-1, len(ready)+1)):
+                return False
+            peers.remove(peer)
+            ready.add(key)
+            continue
+        # A ready peer can disconnect while others are still entering quiescence.
+        if key not in ready or not child or (peers and event != "Peer connection lost"):
+            return False
+        # The reason is peer-controlled text. Only CLN's event and channel
+        # identity are evidence. Never interpret or replay the reason.
+        abort = re.fullmatch(r"Peer initiated tx_abort for reason: ABORT channel ([0-9a-f]{64}): [^\r\n]*", event)
+        if abort:
+            cid = abort[1]
+            if key in local or key in noop:
+                return False
+            if cid not in ids or legs[ids.index(cid)]["peer"] != peer or cid in remote:
+                return False
+            if findings is not None:
+                # Store only bounded classifications, never remote text.
+                reason = event.split(": ", 2)[-1].lower()
+                code = ("cooldown" if reason.startswith("too_many_aborts") else
+                        "incompatible" if reason.startswith("input type refused:") else
+                        "timeout" if reason.startswith("timeout:") else "refused")
+                if peer not in findings or code == "cooldown":
+                    findings[peer] = code
+            remote.add(cid)
+            abort_keys.add(key)
+            local.add(key)
+        elif event == "We got TX_ABORT ack, now telling master about it":
+            local.add(key)
+        elif event == "Peer connection lost":
+            lost.add(key)
+        elif event == "Abort requested with no splice in progress":
+            if (key not in lost and key not in abort_keys) or key in noop:
+                return False
+            noop.add(key)
+        else:
+            return False
+    # A disconnect alone proves nothing. Require a later no-splice response
+    # for the same channel and explicit aborts from the rest of the group.
+    disconnect_abort = bool(local and noop) and lost == noop and local.isdisjoint(noop)
+    return (bool(remote) or disconnect_abort) and not peers and ready == local | (lost & noop)
+
+
+def original_batch_intact(j, s):
+    p = j["plan"]
+    wallet = j.get("recovery_wallet", p["wallet"] if p["direction"] == "in" else None)
+    if wallet is None:
+        return False
+    ids, legs = p["ids"], p["replacements"]
+    if len(ids) < 2 or len(set(ids)) != len(ids) or len(ids) != len(legs):
+        return False
+    for key, leg in zip(ids, legs):
+        c = s.channels.get(key)
+        if (not c or c["state"] != "CHANNELD_NORMAL" or not c["online"] or not c["confirmed"]
+                or c["inflight"] or c.get("closure") or any(c[k] != leg[k] for k in
+                ("peer", "scid", "output", "capacity"))):
+            return False
+    if any(v["reserved"] or v["status"] != "confirmed" for v in s.wallet.values()):
+        return False
+    if {k: v["amount_msat"] for k, v in s.wallet.items()} != wallet:
+        return False
+    original = {leg["output"] for leg in legs} | set(wallet)
+    return (len(original) == len(ids) + len(wallet) and
+            not any(point(i) in original for tx in s.txs.values() for i in tx["inputs"]))
+
+
+def batch_evidence(j, s, *, locking=False):
+    """Require one confirmed transaction with exactly the reviewed replacements."""
+    p = j["plan"]
+    ids, legs = p["ids"], group_legs(p)
+    if len(legs) != len(ids) or len(set(ids)) != len(ids):
+        return
+    txid = j.get("txid")
+    delta = p["sat"] * 1000 * (1 if p["direction"] == "in" else -1)
+    replacements = {}
+    for key, leg in zip(ids, legs):
+        c = s.channels.get(key)
+        if not c or c["peer"] != leg["peer"] or c.get("closure") or not c.get("confirmed"):
+            return
+        if locking and c["state"] == "CHANNELD_AWAITING_SPLICE":
+            candidate = getattr(s, "splice_candidates", {}).get(key, {})
+            index = candidate.get("funding_outnum")
+            if (not c.get("inflight") or c["output"] != leg["output"] or c["capacity"] != leg["capacity"]
+                    or candidate.get("funding_txid") != txid or type(index) is not int or index < 0
+                    or candidate.get("splice_amount") != p["sat"]
+                    or candidate.get("total_funding_msat") != leg["capacity"] + delta):
+                return
+            new = f"{txid}:{index}"
+        else:
+            if (c["state"] != "CHANNELD_NORMAL" or c.get("inflight")
+                    or c["capacity"] != leg["capacity"] + delta):
+                return
+            new = c.get("output")
+        if not new or new == leg["output"] or new in replacements:
+            return
+        txid = txid or new.split(":")[0]
+        if not new.startswith(txid + ":"):
+            return
+        replacements[new] = leg["capacity"] + delta
+    tx = s.txs.get(txid)
+    if not tx or not 0 < (tx.get("blockheight") or 0) <= s.info["blockheight"]:
+        return
+    old = {leg["output"] for leg in legs}
+    inputs = {point(x) for x in tx["inputs"]}
+    if len(old) != len(ids) or not old <= inputs or len(inputs) != len(tx["inputs"]):
+        return
+    wallet_inputs = inputs - old
+    if any(k not in p["wallet"] or s.coins.get(k, {}).get("amount_msat") != p["wallet"][k]
+           for k in wallet_inputs):
+        return
+    values = {txid + ":" + str(x["index"]): x["amount_msat"] for x in tx["outputs"]}
+    if len(values) != len(tx["outputs"]) or any(values.pop(k, None) != v for k, v in replacements.items()):
+        return
+    if any(s.coins.get(k, {}).get("amount_msat") != v for k, v in values.items()):
+        return
+    if (delta > 0 and not wallet_inputs) or (delta < 0 and (wallet_inputs or not sum(values.values()))):
+        return
+    fee = sum(p["wallet"][k] for k in wallet_inputs) - sum(values.values()) - delta * len(ids)
+    if fee < 0 or fee % 1000:
+        return
+    if locking:
+        # Funding proof only. Never return settlement fields before mutual lock-in.
+        return values
+    share, remainder = divmod(fee // 1000, len(ids))
+    costs = {k: (share + (i < remainder)) * 1000 for i, k in enumerate(sorted(ids))}
+    return dict(txid=txid, fee=fee, done=len(ids), phase="verified", splice_costs=costs)
+
+
 def splice_plan(s, args, rows):
+    if "ids" in args:
+        return batch_plan(s, args, rows)
     need(set(args) == {"kind", "id", "direction", "sat"}, "Only single-channel wallet splices are supported.")
     key = args["id"]
     need(key in s.channels, "Channel unavailable.")
     c = s.channels[key]
-    reason = splice_block(s, c)
+    reason = splice_block(s, c) or hold_reason(splice_holds(rows, s.owner).get(c["peer"]))
     need(not reason, reason)
     need(not any(j["status"] == "pending" for j in rows), "Wait for pending operations.")
     direction = args["direction"]
@@ -147,6 +657,8 @@ def splice_plan(s, args, rows):
 def splice_evidence(j, s):
     """Match the exact predecessor, replacement, principal and native wallet flows."""
     p = j["plan"]
+    if "replacements" in p:
+        return batch_evidence(j, s)
     key = p["ids"][0]
     c = s.channels.get(key)
     if (
@@ -241,6 +753,67 @@ def close_evidence(j, s):
     return dict(txid=h, mining_fee=fee, proceeds=proceeds, done=1, phase="verified")
 
 
+def opening_diagnostic(d):
+    """Recover previously unparsed units without rewriting the journal or renewing expiry."""
+    if "minimum_sat" in d or not d.get("reason"):
+        return d
+    parsed = rejection({"message": d["reason"]})
+    if "minimum_sat" not in parsed:
+        return d
+    return dict(d, minimum_sat=parsed["minimum_sat"], usable=parsed["usable"])
+
+
+def opening_minimums(rows, owner):
+    """Use only attributed native opening diagnostics. Read the full journal, newest first."""
+    now = time.time()
+    limits = {}
+    for job in rows:
+        if job.get("kind") != "open" or job.get("node") != owner or job.get("status") == "review":
+            continue
+        offered = job.get("offered", [])
+        for d in job.get("rejections", []):
+            peer = d.get("peer")
+            if not peer and len(offered) == 1 and job.get("method") == "fundchannel":
+                peer = offered[0]
+            at = d.get("at") or job.get("started") or job.get("created")
+            if not peer or peer not in offered or peer in limits or not at or not 0 <= now-at < 7*86400:
+                continue
+            d = opening_diagnostic(d)
+            value = d.get("minimum_sat")
+            if type(value) is not int or not 0 < value <= 2_100_000_000_000_000:
+                continue
+            limits[peer] = dict(minimum_sat=value, usable=d.get("usable") is True, expires=at+7*86400)
+    return limits
+
+
+def opening_plan(s, args, rows):
+    legs, partial = args["legs"], args.get("partial", False)
+    override = args.get("override_minimum", False)
+    need(type(override) is bool, "Invalid minimum override.")
+    need(type(legs) is list and legs, "Choose at least one peer.")
+    need(type(partial) is bool and (not partial or len(legs)>1), "Partial funding requires a batch.")
+    limits = opening_minimums(rows, s.owner)
+    below, eligible = [], []
+    for leg in legs:
+        need(type(leg) is dict and leg.keys() == {"peer", "sat"}, "Invalid destination.")
+        peer = leg["peer"]
+        limit = limits.get(peer)
+        if limit and number(leg["sat"], 1, 2_100_000_000_000_000) < limit["minimum_sat"]:
+            below.append(dict(peer=peer, **limit))
+            if not override:
+                continue
+        eligible.append(leg)
+    if not eligible:
+        raise ValueError(f'Below the remembered peer minimum ({below[0]["minimum_sat"]:,} sat). '
+                         'Increase the amount or tick Override minimum for this review.' if len(legs)==1 else
+                         'All selected peers exceed this amount. Increase it or tick Override minimum.')
+    p = funding(s, eligible, partial and len(eligible)>1)
+    if below:
+        p["below_minimum"] = below
+        p["override_minimum"] = override
+    return p
+
+
 def plan(s, args, rows=(), safe=True):
     action = args["kind"]
     if action == "close":
@@ -253,18 +826,29 @@ def plan(s, args, rows=(), safe=True):
         return dict(kind="close", ids=[c["id"]], peer=c["peer"], scid=c["scid"], output=c["output"],
                     owned=c["owned"], capacity=c["capacity"], address=c["close_address"], script=c["close_script"])
     if action == "splice":
+        if "override_hold" in args:
+            need(args["override_hold"] is True and "ids" not in args and args.get("id") in s.channels,
+                 "Only one manually reviewed splice can override a cooldown.")
+            peer = s.channels[args["id"]]["peer"]
+            hold = splice_holds(rows, s.owner).get(peer)
+            need(hold, "Cooldown changed. Review again.")
+            # Ignore failed entries only for this reviewed single. Preserve every pending guard.
+            single = splice_plan(s, {k:v for k,v in args.items() if k != "override_hold"},
+                                 [j for j in rows if j["status"] != "failed"])
+            return dict(single, override_hold=hold)
         return splice_plan(s, args, rows)
     if action == "open":
-        p = funding(s, args["legs"], args.get("partial", False))
+        p = opening_plan(s, args, rows)
         if len(p["legs"]) > 1:
             p.update(
                 connect_seconds=number(args.get("connect_seconds", 5), 1, 20),
                 window=number(args.get("window", 100), 10, 150),
             )
-        waiting = {c["peer"] for c in s.channels.values() if c.get("state") == "CHANNELD_AWAITING_LOCKIN"}
+        waiting = {c["peer"] for c in s.channels.values()
+                   if c.get("state") in ("CHANNELD_AWAITING_LOCKIN", "CHANNELD_AWAITING_SPLICE")}
         need(
             not any(x["peer"] in waiting for x in p["legs"]),
-            "A channel to this peer is still awaiting lock-in.",
+            "A channel to this peer is still awaiting lock-in or splice completion.",
         )
         return p
     if action == "fees":
@@ -277,15 +861,32 @@ def plan(s, args, rows=(), safe=True):
             kind="fees", ids=ids, omitted=omitted, base=number(args["base"]), ppm=number(args["ppm"]), fee=0
         )
     need(action in ("shift", "balance") and s.caps["rebalance"], "Native circular sends unavailable.")
+    automatic = args.get("auto_target", False)
+    need(type(automatic) is bool and (not automatic or action == "balance"), "Invalid target mode.")
+    balance = None
     auto = args.get("auto", False)
     need(type(auto) is bool, "Invalid fee mode.")
     margin = number(args.get("margin", 25), 0, 100) if auto else None
     limit = 2**32 - 1 if auto else number(args["maxfee"])
+    channel_limit = args.get("channel_limit", 5000)
+    max_ppm = args.get("max_ppm", 150)
+    if channel_limit is not None:
+        channel_limit = number(channel_limit)
+    if max_ppm is not None:
+        max_ppm = number(max_ppm)
+    verify_seconds = number(args.get("verify_seconds", 30), 1, 60)
     graph = s.owner, s.channels, s.edges
     rounds = number(args.get("rounds", 5), 1, 10)
     minutes = number(args.get("memory", 30), 0, 1440)
     minimum = number(args.get("minimum", 10000), 1, 2100000000000000) * 1000
-    failures = memory(rows, s.owner, minutes, time.time())
+    priority = args.get("priority", "reliable")
+    exclude_failed = args.get("exclude_failed", True)
+    auto_time = args.get("auto_time", False)
+    need(priority in ("reliable", "cheapest"), "Choose a routing priority.")
+    need(type(exclude_failed) is bool and type(auto_time) is bool, "Invalid routing options.")
+    routing = dict(priority=priority, exclude_failed=exclude_failed,
+                   retry_pct=number(args.get("retry_pct", 25), 1, 99))
+    failures = Routing(memory(rows, s.owner, minutes, time.time()), **routing)
     omitted = []
     selected = []
     if action == "shift":
@@ -297,7 +898,8 @@ def plan(s, args, rows=(), safe=True):
             "Insufficient endpoint liquidity for requested transfer.",
         )
         m = allocation(
-            graph, src, dst, s.channels[src]["spend"], amount, s.excluded, limit, minimum, failures, rounds
+            graph, src, dst, s.channels[src]["spend"], amount, s.excluded,
+            limit if channel_limit is None else min(limit, channel_limit), minimum, failures, rounds, max_ppm
         )
         moves, skipped, extra, gap = [m], [], 0, 0
     else:
@@ -310,23 +912,30 @@ def plan(s, args, rows=(), safe=True):
                 "Select at least two distinct channels.",
             )
         selected, omitted = subset(s, sorted(s.channels) if selected is None else selected, False, safe)
+        if automatic:
+            balance = auto_balance(s.channels, selected, number(args["low"]), number(args["high"]))
         moves, skipped, extra, gap = distribute(
             *graph,
             s.excluded,
             number(args["low"]),
             number(args["high"]),
-            number(args["target"]),
+            balance["target"] if automatic else number(args["target"]),
             limit,
             selected,
             minimum,
             failures,
             rounds,
+            channel_limit=channel_limit, max_ppm=max_ppm,
+            limits=balance["limits"] if automatic else None,
         )
     fee = sum(m["fee"] for m in moves)
     if auto:
         limit = number((fee * (100 + margin) + 99) // 100)
     return dict(
-        seconds=number(args.get("seconds", 300), 10, 900),
+        routing=routing,
+        auto_time=auto_time,
+        seconds=min(900, max(600, len(moves) * rounds * 3)) if auto_time else number(args.get("seconds", 600), 10, 900),
+        **({"auto_balance": balance} if automatic else {}),
         eligible=selected,
         omitted=omitted,
         auto=auto,
@@ -340,6 +949,9 @@ def plan(s, args, rows=(), safe=True):
         moves=moves,
         fee=fee,
         maxfee=limit,
+        channel_limit=channel_limit,
+        max_ppm=max_ppm,
+        verify_seconds=verify_seconds,
         skipped=skipped,
         surplus=extra,
         shortfall=gap,
@@ -406,15 +1018,277 @@ def receipt(s, p, txid, offered=None, accepted=None):
         fee=fee * 1000,
         change=sum(outs.values()),
         waiting=sum(c["state"] == "CHANNELD_AWAITING_LOCKIN" for c in funded),
+        remote_splices=sum(c["state"] == "CHANNELD_AWAITING_SPLICE" and bool(c.get("peer_only_splice"))
+                           for c in funded),
         activation=bool(
             confirmed
             and all(
-                c["state"] in ("CHANNELD_NORMAL", "CHANNELD_AWAITING_LOCKIN") and not c.get("inflight")
+                (c["state"] in ("CHANNELD_NORMAL", "CHANNELD_AWAITING_LOCKIN") and not c.get("inflight"))
+                or (c["state"] == "CHANNELD_AWAITING_SPLICE" and c.get("inflight")
+                    and c.get("confirmed") and c.get("peer_only_splice") and not c.get("closure"))
                 for c in funded
             )
         ),
         settled=bool(confirmed and all(c["state"] == "CHANNELD_NORMAL" for c in funded)),
     )
+
+
+# A private sentinel cannot be supplied by the JSON API.
+SCHEDULED = object()
+ADVANCED = object()
+
+
+def advanced_active(db, owner, revision):
+    cfg = economics.settings(db, owner)
+    return cfg["mode"] == "automatic" and cfg["revision"] == revision
+
+
+
+def rebalance_profile(db, owner, request=None):
+    db.execute("CREATE TABLE IF NOT EXISTS rebalance_profiles("
+               "node TEXT PRIMARY KEY, revision INTEGER NOT NULL, profile TEXT NOT NULL, checked INTEGER, result TEXT)")
+    row = db.execute("SELECT revision,profile,result,checked FROM rebalance_profiles WHERE node=?", (owner,)).fetchone()
+    revision, values = (row[0], json.loads(row[1])) if row else (0, None)
+    if values and "interval" not in values:
+        # Estimate-only profiles from the old UI carry no spending authority.
+        values.update(enabled=False, interval=15)
+    if values:
+        values.setdefault("sequential", True)
+    if request is not None:
+        need(request.get("node") == owner and number(request.get("revision")) == revision,
+             "Node or settings changed. Reload before saving.")
+        values = request.get("profile")
+        flags = {"enabled", "sequential", "autoTarget", "auto", "capChannel", "capRate", "excludeFailed", "autoTime"}
+        ranges = dict(interval=(1, 1440), low=(0, 98), high=(2, 100), target=(1, 99), max=(0, 2**32-1), margin=(0, 100),
+                      channelLimit=(0, 2**32-1), maxPpm=(0, 2**32-1), verifySeconds=(1, 60),
+                      retryPct=(1, 99), seconds=(10, 900), rounds=(1, 10),
+                      minimum=(1, 2100000000000000), memory=(0, 1440))
+        need(type(values) is dict and set(values) == flags | set(ranges) | {"priority"}
+             and all(type(values[k]) is bool for k in flags)
+             and values["priority"] in ("reliable", "cheapest"), "Invalid Auto Rebalance options.")
+        for key, bounds in ranges.items():
+            number(values[key], *bounds)
+        need(values["high"] - values["low"] >= 2 and
+             (values["autoTarget"] or values["low"] < values["target"] < values["high"]),
+             "Leave a target inside the thresholds.")
+        need(not values["enabled"] or request.get("authorize_payments") is True,
+             "Confirm recurring circular payments before enabling Simple rebalance.")
+        if values["enabled"]:
+            economics.schema(db)
+            need(economics.settings(db, owner)["mode"] != "automatic", "Switch Advanced to Off or Simulation first.")
+        revision += 1
+        checked = int(time.time())
+        with db:
+            db.execute("INSERT OR REPLACE INTO rebalance_profiles VALUES (?,?,?,?,NULL)",
+                       (owner, revision, json.dumps(values), checked))
+    response = dict(revision=revision, profile=values)
+    if values and values["enabled"]:
+        if request is None:
+            checked = row[3]
+            if row[2]:
+                response["last"] = json.loads(row[2])
+        interval = values["interval"] * 60
+        finished = response.get("last", {}).get("finished", checked)
+        if values["sequential"]:
+            response["next"] = finished + interval
+        else:
+            # Keep the original cadence, skipping slots missed during execution.
+            missed = max(0, (finished - checked) // interval)
+            response["next"] = checked + (missed + 1) * interval
+    return response
+
+
+LOG_WINDOW = 7 * 86400
+
+
+def restored_endpoints(channels, move, args):
+    """Apply just this payment to its quoted local balances, including sender fees."""
+    restored = []
+    for key, hop, delta in (("source", 0, -move["amount"] - move["fee"]),
+                            ("dest", -1, move["amount"])):
+        channel = channels[move[key]]
+        capacity, owned = channel["capacity"], channel["owned"]
+        low, high = args["low"] * capacity, args["high"] * capacity
+        if not low <= owned * 100 <= high and low <= (owned + delta) * 100 <= high:
+            restored.append(move["route"][hop]["channel"])
+    return restored
+
+
+def log_attempt(db, job):
+    """Update a single scheduled payment in the same commit as its job."""
+    if not job.get("schedule_revision") or not job.get("attempts"):
+        return
+    m = job["attempts"][-1]
+    result = m["result"]
+    if result == "prepared":
+        if job.get("method") != "sendpay" or job["phase"] not in ("dispatching", "submitted", "uncertain"):
+            return
+        result = "unresolved"
+    db.execute("""CREATE TABLE IF NOT EXISTS simple_attempts(
+        node TEXT, label TEXT, outcome TEXT, at REAL, detail TEXT, PRIMARY KEY(node,label))""")
+    db.execute("CREATE INDEX IF NOT EXISTS simple_by_time ON simple_attempts(node,outcome,at)")
+    now = time.time()
+    diag = m.get("diagnostic", {})
+    detail = dict(run=job["id"], cycle=m["cycle"], pair=m["pair"]+1, amount=m["amount"],
+                  fee=m["fee"] if result == "settled" else None,
+                  path=[h["channel"] for h in m["route"]], hops=economics.hop_details(m["route"]),
+                  reason=m.get("failure_reason"), channel=diag.get("erring_channel"),
+                  direction=diag.get("erring_direction"))
+    if result == "settled" and "restored" in m:
+        detail["restored"] = m["restored"]
+    db.execute("""INSERT INTO simple_attempts VALUES (?,?,?,?,?)
+                  ON CONFLICT(node,label) DO UPDATE SET outcome=excluded.outcome,detail=excluded.detail
+                  WHERE simple_attempts.outcome='unresolved' AND excluded.outcome!='unresolved'""",
+               (job["node"], m["label"], result, m.get("at", now), json.dumps(detail)))
+    db.execute("DELETE FROM simple_attempts WHERE at<? AND outcome!='unresolved'", (now-LOG_WINDOW,))
+
+
+def attempt_statistics(db, owner, request=None):
+    request = request or {}
+    period = request.get("period", "week")
+    need(period in ("week", "24h", "day"), "Unknown statistics period.")
+    now = time.time()
+    cutoff = now - (86400 if period == "24h" else LOG_WINDOW)
+    end = int(now) + 1
+    if period == "day":
+        # Browser supplies local midnight boundaries, including daylight saving transitions.
+        start = number(request.get("start"))
+        stop = number(request.get("end"))
+        need(0 < stop - start <= 26 * 3600, "Invalid calendar day.")
+        cutoff, end = max(cutoff, start), min(end, stop)
+    totals = dict(settled=0, failed=0, unresolved=0, moved=0, fees=0,
+                  channels=0, restored=0, untracked=0, planned=0, delivered=0)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='simple_attempts'").fetchone():
+        for outcome, count in db.execute("""
+            SELECT outcome, count(*) FROM simple_attempts
+            WHERE node=? AND at>=? AND at<? GROUP BY outcome
+        """, (owner, cutoff, end)):
+            totals[outcome] = count
+        channels, restored = set(), set()
+        for (detail,) in db.execute("""
+            SELECT detail FROM simple_attempts
+            WHERE node=? AND outcome='settled' AND at>=? AND at<?
+        """, (owner, cutoff, end)):
+            payment = json.loads(detail)
+            totals["moved"] += payment["amount"]
+            totals["fees"] += payment["fee"]
+            if "restored" in payment:
+                restored.update(payment["restored"])
+            else:
+                totals["untracked"] += 1
+            path = payment["path"]
+            if path:
+                channels.update((path[0], path[-1]))
+        totals["channels"] = len(channels)
+        totals["restored"] = len(restored)
+    # Count each finished plan once, including partial and zero-delivery runs.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='jobs'").fetchone():
+        totals["planned"], totals["delivered"] = db.execute("""
+            SELECT coalesce(sum(json_extract(body,'$.plan.total_sat')),0)*1000,
+                   coalesce(sum(json_extract(body,'$.moved')),0)
+            FROM jobs WHERE json_extract(body,'$.node')=?
+              AND json_extract(body,'$.schedule_revision') IS NOT NULL
+              AND json_extract(body,'$.started')>=? AND json_extract(body,'$.started')<?
+              AND json_extract(body,'$.status')!='pending'
+              AND json_extract(body,'$.plan.total_sat')>0
+        """, (owner, cutoff, end)).fetchone()
+    return totals
+
+
+def attempt_page(db, owner, request):
+    outcome = request.get("outcome")
+    need(outcome in ("settled", "failed", "unresolved"), "Unknown log.")
+    page = number(request.get("page", 1), 1)
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='simple_attempts'").fetchone():
+        return dict(total=0, page=1, rows=[])
+    args = (owner, outcome, 0 if outcome == "unresolved" else time.time()-LOG_WINDOW)
+    where = " FROM simple_attempts WHERE node=? AND outcome=? AND at>=?"
+    total = db.execute("SELECT count(*)" + where, args).fetchone()[0]
+    page = min(page, max(1, (total+29)//30))
+    found = db.execute("SELECT at,detail,label" + where + " ORDER BY at DESC,rowid DESC LIMIT 30 OFFSET ?",
+                       (*args, (page-1)*30))
+    return dict(total=total, page=page, rows=economics.map_attempts(db,owner,found))
+
+
+def monitor_rebalance(home, owner, factory):
+    """Claim one due run under the same exclusive lock as manual operations."""
+    path = home / "control.sqlite"
+    if not path.is_file():
+        return
+    with (home / "writer.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)
+        try:
+            pending = db.execute("""SELECT body FROM jobs WHERE json_extract(body,'$.node')=?
+                AND json_extract(body,'$.advanced_revision') IS NOT NULL
+                AND json_extract(body,'$.status')='pending' LIMIT 1""", (owner,)).fetchone()
+            if pending:
+                manager = factory()
+                manager.db = db
+                snapshot = manager.snapshot()
+                need(snapshot.owner == owner, "Node changed.")
+                manager.reconcile(json.loads(pending[0]), snapshot)
+                return
+            result = run_due(db, owner, factory)
+            if result is None:
+                return economics.tick(db, owner, factory, eligibility, ADVANCED)
+            return result
+        finally:
+            db.close()
+
+
+def run_due(db, owner, factory):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='rebalance_profiles'").fetchone():
+        return
+    saved = rebalance_profile(db, owner)
+    now = int(time.time())
+    pending = db.execute("""SELECT body FROM jobs WHERE json_extract(body,'$.status')='pending'
+        AND json_extract(body,'$.schedule_revision') IS NOT NULL AND json_extract(body,'$.node')=? LIMIT 1""",
+                         (owner,)).fetchone()
+    if pending:
+        manager = factory()
+        manager.db = db
+        snapshot = manager.snapshot()
+        need(snapshot.owner == owner, "Node changed.")
+        job = json.loads(pending[0])
+        manager.reconcile(job, snapshot)
+        return
+    if not saved.get("next") or now < saved["next"]:
+        return
+    context = economics.schedule_context(db, owner, factory, now)
+    if not context:
+        return
+    manager, _ = context
+    v, revision = saved["profile"], saved["revision"]
+    args = dict(kind="balance", low=v["low"], high=v["high"], target=v["target"],
+                auto_target=v["autoTarget"], auto=v["auto"], margin=v["margin"], maxfee=v["max"],
+                channel_limit=v["channelLimit"] if v["capChannel"] else None,
+                max_ppm=v["maxPpm"] if v["capRate"] else None, verify_seconds=v["verifySeconds"],
+                priority=v["priority"], exclude_failed=v["excludeFailed"], retry_pct=v["retryPct"],
+                auto_time=v["autoTime"], seconds=v["seconds"], rounds=v["rounds"],
+                minimum=v["minimum"], memory=v["memory"])
+    # Anchor fixed slots to the due time, independent of timer polling delay.
+    interval = v["interval"] * 60
+    anchor = now if v["sequential"] else now - (now - saved["next"]) % interval
+    result = {"at": now, "status": "started"}
+    def record():
+        with db:
+            return db.execute("UPDATE rebalance_profiles SET checked=?,result=? WHERE node=? AND revision=?",
+                              (anchor, json.dumps(result), owner, revision)).rowcount
+    if not record():
+        return
+    try:
+        job = manager.command(dict(action=SCHEDULED, node=owner, revision=revision, args=args))
+        result.update(status=job["status"], moved=job.get("moved", 0), fee=job.get("fee", 0))
+    except (ValueError, OSError, KeyError, TypeError):
+        result.update(status="skipped")
+    if result["status"] != "pending":
+        result["finished"] = int(time.time())
+    record()
+    return result
 
 
 class Manager:
@@ -425,22 +1299,57 @@ class Manager:
     settings = None
     sync = None
     guarded = None
+    verify_timeout = None
+    verify_change = None
+    abort_history = None
+
+    def load_abort_history(self, rows, owner):
+        if not self.abort_history:
+            return
+        for j in rows:
+            if (j.get("node") != owner or j.get("phase") != "aborted" or "abort_peers" in j
+                    or j.get("method") != "wallet_batch" or j.get("status") != "failed"
+                    or not j.get("recovered_at") or time.time()-j["started"] >= 7*SERIES_TTL):
+                continue
+            try:
+                found = self.abort_history(j)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
+            if found is not None:
+                j["abort_peers"] = found
+                self.save(j)
+
 
     def submit(self, j, method, *, verify_route=None, **params):
         # The site calls begin only after every local check succeeds.
         def begin():
             if (
-                method in ("fundchannel", "multifundchannel", "splicein", "spliceout", "close")
+                method in ("fundchannel", "multifundchannel", "splicein", "spliceout", "wallet_batch", "close")
                 and time.time() - j["created"] >= 180
             ):
                 raise NotSubmitted("Funding review expired")
+            if method == "sendpay" and self.prior and ("schedule_revision" in j or "advanced_revision" in j):
+                try:
+                    fresh = self.snapshot()
+                    need(not any(k.startswith("warning") for k in fresh.info) and self.sync and self.sync(fresh.info),
+                         "Waiting for synchronization.")
+                    self.check_prior(self.prior, fresh)
+                    need(verify_route and verify_route(fresh), "Route changed.")
+                except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
+                    raise NotSubmitted("Funding or route changed before payment") from exc
+            if "advanced_revision" in j and not advanced_active(self.db, j["node"], j["advanced_revision"]):
+                raise NotSubmitted("Advanced rebalance switched off or settings changed")
+            if "schedule_revision" in j:
+                active = rebalance_profile(self.db, j["node"])
+                if active["revision"] != j["schedule_revision"] or not active["profile"]["enabled"]:
+                    raise NotSubmitted("Simple rebalance switched off")
             if method in ("invoice", "sendpay") and time.monotonic() >= self.deadline:
                 raise NotSubmitted("Rebalancing time limit reached")
             j.update(phase="dispatching", method=method)
             if method in ("fundchannel", "multifundchannel"):
                 j["message"] = f"Negotiating funding with {len(j['offered'])} peers. Do not retry."
 
-            self.save(j)
+            self.save(j, dispatching=True)
 
         if self.guarded:
             while True:
@@ -448,7 +1357,7 @@ class Manager:
                     reply = self.guarded(method, params, begin)
                     break
                 except Syncing:
-                    if method in ("splicein", "spliceout", "close"):
+                    if method in ("splicein", "spliceout", "wallet_batch", "close"):
                         raise
                     if j["phase"] != "prepared":
                         raise ValueError("Uncertain dispatch")
@@ -475,7 +1384,7 @@ class Manager:
                         self.check_prior(self.prior, fresh)
                         if j["kind"] == "open":
                             need(
-                                plan(fresh, j["args"]) == j["plan"] and set(j["offered"]) <= fresh.connected,
+                                plan(fresh, j["args"], self.open_rows) == j["plan"] and set(j["offered"]) <= fresh.connected,
                                 "Funding terms changed during synchronization",
                             )
                         else:
@@ -502,11 +1411,31 @@ class Manager:
     def snapshot(self):
         return Snapshot(self.rpc, self.identity(), self.excluded)
 
-    def save(self, job):
+    def save(self, job, dispatching=False):
         with self.db:
+            if job.get("group") and job["kind"] == "splice":
+                if not self.db.in_transaction:
+                    self.db.execute("BEGIN IMMEDIATE")
+                stored = self.db.execute("SELECT json_extract(body,'$.cancelled') FROM jobs WHERE id=?",
+                                         (job["id"],)).fetchone()
+                if stored and stored[0]:
+                    job.pop("queue", None)
+                    job["cancelled"] = True
+                    if "Unsubmitted groups cancelled." not in job["details"]:
+                        job["details"].append("Unsubmitted groups cancelled.")
+                    if dispatching:
+                        raise NotSubmitted("Remaining groups cancelled")
             self.db.execute("UPDATE jobs SET body=? WHERE id=?", (json.dumps(job), job["id"]))
+            log_attempt(self.db, job)
+            if job.get("schedule_revision") and job["status"] != "pending":
+                result = dict(at=job["started"], finished=int(time.time()), status=job["status"], moved=job.get("moved", 0),
+                              fee=job.get("fee", 0))
+                self.db.execute("UPDATE rebalance_profiles SET result=? WHERE node=? AND revision=?",
+                                (json.dumps(result), job["node"], job["schedule_revision"]))
 
     def stop(self, j, status, msg):
+        if status != "settled" and j.pop("queue", None):
+            msg += " Remaining groups stopped."
         j.update(status=status, message=msg)
         self.save(j)
         return self.summary(j)
@@ -518,8 +1447,11 @@ class Manager:
             for k in (
                 "id",
                 "kind",
+                "schedule_revision",
                 "status",
                 "phase",
+                "group",
+                "groups",
                 "message",
                 "created",
                 "txid",
@@ -541,6 +1473,8 @@ class Manager:
 
         p = j.get("plan", {})
         if j["kind"] == "open" and p.get("legs"):
+            if "rejections" in result:
+                result["rejections"] = [opening_diagnostic(d) for d in result["rejections"]]
             offered = j.get("offered", [])
             result.update(partial_allowed=p.get("partial", False), offered_count=len(offered))
             # Older receipts retained the one-based CLN destination in the sanitized error only.
@@ -569,7 +1503,71 @@ class Manager:
                 )
         return result
 
+    def cancel_groups(self, series):
+        # The worker may hold writer.lock throughout a long native RPC. Serialize
+        # cancellation against group transfer and dispatch via SQLite instead.
+        need(isinstance(series, str) and re.fullmatch("[0-9a-f]{32}", series), "Invalid series.")
+        owner = self.identity()["id"]
+        db = sqlite3.connect(self.home / "control.sqlite")
+        try:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("""SELECT body FROM jobs WHERE
+                    (id=? OR json_extract(body,'$.series_id')=?) AND json_extract(body,'$.node')=?
+                    ORDER BY rowid DESC LIMIT 1""", (series, series, owner)).fetchone()
+                need(row, "Series unavailable. Refresh.")
+                job = json.loads(row[0])
+                need(job["kind"] == "splice" and job.get("group"), "Invalid series.")
+                if not job.get("cancelled"):
+                    need(job.get("queue") or job.get("phase") == "prepared", "No unsent groups remain.")
+                    job.pop("queue", None)
+                    job["cancelled"] = True
+                    job["details"].append("Unsubmitted groups cancelled.")
+                    db.execute("UPDATE jobs SET body=? WHERE id=?", (json.dumps(job), job["id"]))
+                return dict(message="Unsubmitted groups cancelled. Submitted splices still require verification.")
+        finally:
+            db.close()
+
     def handle(self, request):
+        if request.get("action") == "cancel_groups":
+            return self.cancel_groups(request.get("id"))
+        if request.get("action") in ("network_map","map_settings"):
+            return economics.network_map(self,request)
+        if request.get("action") == "rebalance_logs":
+            owner = self.identity()["id"]
+            db = sqlite3.connect((self.home / "control.sqlite").as_uri() + "?mode=ro", uri=True)
+            try:
+                db.execute("BEGIN")
+                if request.get("outcome") == "statistics":
+                    return attempt_statistics(db, owner, request)
+                return attempt_page(db, owner, request)
+            finally:
+                db.close()
+        if request.get("action") == "stop_advanced":
+            owner = self.identity()["id"]
+            need(request.get("node") == owner, "Node changed.")
+            db = sqlite3.connect(self.home / "control.sqlite")
+            try:
+                with db:
+                    economics.schema(db)
+                    db.execute("UPDATE economic_settings SET enabled=0,due=NULL,rev=rev+1 WHERE node=?", (owner,))
+                return economics.dashboard(db, owner, int(time.time()))
+            finally:
+                db.close()
+        if request.get("action") == "stop_rebalance":
+            # A stop must remain available while the worker holds writer.lock.
+            owner = self.identity()["id"]
+            need(request.get("node") == owner, "Node changed.")
+            db = sqlite3.connect(self.home / "control.sqlite")
+            try:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    saved = rebalance_profile(db, owner)
+                    need(saved["profile"] is not None, "No schedule saved.")
+                    return rebalance_profile(db, owner, dict(request, revision=saved["revision"],
+                                             profile=dict(saved["profile"], enabled=False)))
+            finally:
+                db.close()
         if request.get("action") == "progress":
             info = self.identity()
             db = sqlite3.connect((self.home / "control.sqlite").as_uri() + "?mode=ro", uri=True)
@@ -600,9 +1598,15 @@ class Manager:
 
         with (self.home / "writer.lock").open("a") as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lock, fcntl.LOCK_EX if request.get("action") is TICK else fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise ValueError("Another request is running. The next refresh will check progress.")
+                if request.get("action") != "view":
+                    raise ValueError("Another request is running. The next refresh will check progress.")
+                self.db = sqlite3.connect(self.home / "control.sqlite")
+                try:
+                    return self.command(request, observing=True)
+                finally:
+                    self.db.close()
             self.db = sqlite3.connect(self.home / "control.sqlite")
             try:
                 self.db.execute("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
@@ -675,14 +1679,184 @@ class Manager:
                     received=i.get("amount_received_msat"), paid=i.get("paid_at"),
                     bolt11=i["bolt11"] if status == "unpaid" else None)
 
-    def command(self, r):
+    def stop_queue(self, job, reason):
+        job.pop("queue", None)
+        job["details"].append(reason)
+        job["message"] += " " + reason
+        self.save(job)
+        return {"message": reason}
+
+    def series_snapshot(self, last, s, rows, early):
+        """Limit the lock-in exception to verified predecessors in this exact queue."""
+        q = last["queue"]
+        prior = set(q.get("predecessors", []))
+        if early:
+            prior.add(last["id"])
+        if not prior:
+            return s, rows
+        jobs = {j["id"]: j for j in rows if j["id"] in prior}
+        if jobs.keys() != prior:
+            return
+        locking = set()
+        for j in jobs.values():
+            if (j["node"] != s.owner or j["kind"] != "splice" or j["plan"]["direction"] != "in"
+                    or not j.get("txid") or set(j["plan"]["ids"]).intersection(q["ids"])):
+                return
+            if j["status"] == "settled":
+                if not splice_evidence(j, s):
+                    return
+                continue
+            if j["status"] != "pending" or j["phase"] != "submitted":
+                return
+            change = batch_evidence(j, s, locking=True)
+            if not change:
+                return
+            if j is last:
+                for key, amount in change.items():
+                    coin = s.wallet.get(key, {})
+                    if (coin.get("status") != "confirmed" or coin.get("reserved") is not False
+                            or coin.get("blockheight") != s.txs[j["txid"]]["blockheight"]
+                            or coin.get("amount_msat") != amount or key in s.excluded):
+                        return
+                if not self.verify_change or not self.verify_change(
+                        change, s.info["blockheight"], s.txs[j["txid"]]["blockheight"]):
+                    return
+            locking.update(j["plan"]["ids"])
+        if any(c.get("inflight") and key not in locking for key, c in s.channels.items()):
+            return
+        scoped = copy(s)
+        scoped.locking = locking
+        return scoped, [j for j in rows if j["id"] not in prior]
+
+    def advance(self, last, s, rows, safe):
+        q = last["queue"]
+        skipped = (last["status"] == "failed" and q.get("skip_verified") is True
+                   and last["phase"] in ("expired", "aborted") and last.get("recovered_at"))
+        early = (last["status"] == "pending" and last["phase"] == "submitted"
+                 and q["direction"] == "in" and bool(q["ids"]))
+        if last["status"] != "settled" and not skipped and not early:
+            return {}
+        try:
+            if skipped:
+                need(self.expired_batch(last, s), "Prior abort evidence changed.")
+                s = self.snapshot()
+                need(s.owner == last["node"] and original_batch_intact(last, s),
+                     "Original funding changed.")
+            elif not early:
+                need(last["phase"] == "verified" and splice_evidence(last, s),
+                     "Prior group confirmation changed.")
+            checked = self.series_snapshot(last, s, rows, early)
+            if not checked:
+                return {}
+            s, rows = checked
+            if early:
+                q.setdefault("predecessors", []).append(last["id"])
+                if q.get("adaptive"):
+                    q["completed"].extend(last["plan"]["ids"])
+                    q["transactions"] += 1
+            if q.get("opening_ids"):
+                need(q["direction"] == "in" and not q.get("fallback") and not safe,
+                     "Independent batch settings changed.")
+                previous = {j["id"]:j for j in rows if j["id"] in q["opening_ids"]}
+                need(set(previous) == set(q["opening_ids"]) and all(
+                    j["kind"] == "open" and j["node"] == s.owner and self.activation_verified(j,s)
+                    for j in previous.values()), "Earlier opening evidence changed.")
+                need(all(j["id"] in previous for j in rows if j["status"] == "pending"),
+                     "Another operation is pending.")
+                s, rows = self.independent_batch(s, rows, safe)
+            need(not any(j["status"] == "pending" for j in rows), "Another operation is pending.")
+            need(safe == q["safe"] and self.sync and self.sync(s.info), "Safety or chain status changed.")
+            omitted = []
+            holds = splice_holds(rows, s.owner)
+            offset = 0
+            for index, n in enumerate(q["sizes"]):
+                part = slice(offset, offset+n)
+                offset += n
+                kept = retained_group(s, q["ids"][part], q["legs"][part], q, omitted, holds)
+                if kept:
+                    break
+            else:
+                last["details"].extend(x["id"] + " · skipped · " + x["reason"] for x in omitted)
+                return self.stop_queue(last, "No remaining group is eligible. Nothing further submitted.")
+            ids, legs = map(list, zip(*kept))
+            p = group_plan(s, ids, q["direction"], q["sat"], rows)
+            need(group_legs(p) == legs, "Channel funding changed.")
+            need(p["rate"] <= q["rate"], "Mining fee rate increased.")
+            if q.get("adaptive"):
+                need(len(q["ids"]) == len(set(q["ids"])) and set(q["ids"]) <= set(q["approved_ids"])
+                     and not set(q["ids"]).intersection(q["completed"])
+                     and q["transactions"] < q["max_transactions"], "Approval exhausted.")
+                for key in ids:
+                    q["tries"][key] = q["tries"].get(key, 0) + 1
+                    need(q["tries"][key] <= 2, "Attempt limit reached.")
+            if p["direction"] == "in":
+                allowed = last["plan"]["wallet"]
+                need(all(allowed.get(k) == v or (not skipped and k.split(":")[0] == last["txid"])
+                         for k, v in p["wallet"].items()), "Unreviewed wallet input.")
+        except (ValueError, KeyError, TypeError) as exc:
+            return self.stop_queue(last, "Remaining groups stopped. " + str(exc)[:140])
+        now = int(time.time())
+        job = dict(id=secrets.token_hex(16), kind="splice", node=s.owner, created=now, started=now,
+                   status="pending", phase="prepared", message="Preparing next splice group.",
+                   done=0, count=len(ids), details=[x["id"] + " · skipped · " + x["reason"] for x in omitted],
+                   fee=0, plan=p, group=last["group"]+index+1,
+                   groups=last["groups"], series_id=last.get("series_id", last["id"]))
+        if offset < len(q["ids"]) or (q.get("adaptive") and len(ids)>1):
+            job["queue"] = dict(q, ids=q["ids"][offset:], legs=q["legs"][offset:], sizes=q["sizes"][index+1:])
+        self.identity()
+        # Transfer authorization exactly once, before the next RPC can begin.
+        if early:
+            last["message"] = "Funding confirmed. Waiting for channel lock-in."
+        del last["queue"]
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute("""UPDATE jobs SET body=? WHERE id=?
+                    AND json_extract(body,'$.queue') IS NOT NULL AND json_extract(body,'$.cancelled') IS NULL""",
+                    (json.dumps(last), last["id"])).rowcount:
+                return {}
+            self.db.execute("INSERT INTO jobs VALUES (?,?)", (job["id"], json.dumps(job)))
+        return self.dispatch(job, s, [], safe, rows)
+
+    def command(self, r, observing=False):
         action = r["action"]
+        if action == "economic_status":
+            owner = self.identity()["id"]
+            need(r.get("node") == owner, "Node changed.")
+            return economics.dashboard(self.db, owner, int(time.time()))
+        if action == "economic_lab":
+            return economics.scenarios(economics.validate(r.get("options")))
         s = self.snapshot()
-        rows = [json.loads(b) for (b,) in self.db.execute("SELECT body FROM jobs ORDER BY rowid DESC")]
+        if action == "market_statistics":
+            return economics.market_statistics(self.db, s, r, time.time())
+        if action in ("economic_save", "economic_simulate"):
+            if action == "economic_save" and r.get("mode") == "automatic":
+                need(not rebalance_profile(self.db, s.owner).get("next"), "Switch Simple rebalance off first.")
+            return economics.command(self.db, s, r, eligibility)
+        rows = []
+        visible = 0
+        for (body,) in self.db.execute("SELECT body FROM jobs ORDER BY rowid DESC"):
+            job = json.loads(body)
+            if job["status"] != "review":
+                visible += 1
+            if visible > 12 and (job.get("schedule_revision") or job.get("advanced_revision")) and job["status"] != "pending":
+                # Retain accounting and usable routing evidence without loading days of full plans.
+                job.pop("details", None)
+                job.pop("plan", None)
+                job["attempts"] = [a for a in job.get("attempts", []) if a.get("expires", 0) > time.time()]
+            rows.append(job)
+        if observing:
+            need(action == "view" and any(x.get("queue") or ((x.get("schedule_revision") or x.get("advanced_revision")) and x["status"] == "pending") for x in rows), "Another request is running. Refresh shortly.")
+        if action == "save_rebalance_profile":
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                return rebalance_profile(self.db, s.owner, r)
         if action == "estimate":
             need(r["args"]["kind"] in ("balance", "shift"), "Only rebalance estimates are supported.")
             p = plan(s, r["args"], rows)
-            return {k: p[k] for k in ("fee", "maxfee", "total_sat", "surplus", "shortfall", "requested_sat")}
+            result = {k: p[k] for k in ("fee", "maxfee", "total_sat", "surplus", "shortfall", "requested_sat", "seconds")}
+            if "auto_balance" in p:
+                result["target"] = p["auto_balance"]["target"]
+            return result
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS safety(node TEXT PRIMARY KEY, enabled INTEGER NOT NULL, token TEXT, created INTEGER)"
         )
@@ -690,19 +1864,30 @@ class Manager:
             "SELECT enabled,token,created FROM safety WHERE node=?", (s.owner,)
         ).fetchone()
         safe = not state or state[0] != 0
-        if action == "safety":
-            return self.change_safety(r, s.owner, safe, state)
         pending = []
         blockers = []
         for job in rows:
             if job["status"] != "pending":
                 continue
             need(job["node"] == s.owner, "Pending operation belongs to another node.")
-            activating = self.reconcile(job, s)
+            activating = False if observing else self.reconcile(job, s)
             if job["status"] == "pending":
                 pending.append(job)
                 if safe or not activating:
                     blockers.append(job)
+        queued = next((x for x in rows if x.get("queue")), None)
+        if queued and not observing:
+            q = queued["queue"]
+            need(queued["node"] == s.owner, "Splice queue belongs to another node.")
+            if (not q["approved"] <= time.time() < q["expires"]
+                    or q["boot"] != Path("/proc/sys/kernel/random/boot_id").read_text().strip()):
+                self.stop_queue(queued, "Remaining splice authorization expired.")
+                queued = None
+        if action is TICK:
+            return self.advance(queued, s, rows, safe) if queued else {}
+        if action == "safety":
+            need(not queued, "Cancel remaining groups first.")
+            return self.change_safety(r, s.owner, safe, state)
         if action == "view":
             for j in rows:
                 for k, v in j.get("splice_costs", {}).items():
@@ -715,13 +1900,39 @@ class Manager:
                 k: v for job in pending if job.get("txid") for k, v in job["plan"].get("inputs", {}).items()
             }
             data = s.public(self.address, locked)
+            data["opening_minimums"] = opening_minimums(rows, s.owner)
             data["history"] = [self.summary(x) for x in rows if x["status"] != "review"][:12]
             data["safe"] = safe
-            data["pending"] = bool(blockers)
+            schedule = rebalance_profile(self.db, s.owner)
+            if schedule.get("next") and any(x.get("schedule_revision") for x in pending):
+                schedule["running"] = True
+                if schedule["profile"]["sequential"]:
+                    schedule["next"] = None
+            data["rebalanceProfile"] = schedule
+            economics.schema(self.db)
+            data["advancedMode"] = economics.settings(self.db, s.owner)["mode"]
+            data["pending"] = bool(blockers or queued)
+            if queued:
+                data["series"] = dict(id=queued.get("series_id", queued["id"]), group=queued["group"], groups=queued["groups"],
+                                      remaining=len(queued["queue"]["ids"]))
             data["splicing"] = any(x["kind"] == "splice" for x in pending)
             data["hold"] = blockers[0]["message"] if blockers else None
-            data["activating"] = sum(job.get("waiting", 0) for job in pending)
+            if queued and not blockers:
+                data["hold"] = (("Failed group verified and skipped." if queued["status"] == "failed" else "Confirmed.")
+                                + " Waiting for the next approved splice group.")
+            data["remoteSplices"] = sum(job.get("remote_splices", 0) for job in pending)
+            data["activating"] = sum(job.get("waiting", 0) for job in pending) + data["remoteSplices"]
+            batch_scope = None
+            if pending and not data["pending"] and not safe and not data["remoteSplices"]:
+                batch_scope, _ = self.independent_batch(s, rows, safe)
+            holds = splice_holds(rows, s.owner)
+            history, _, _ = batch_history(rows, s.owner)
+            data["independentBatch"] = batch_scope is not None
             for c in data.get("channels", []):
+                c["splice_hold"] = holds.get(c.get("peer"))
+                c["batch_status"] = history.get(c.get("peer"), "unknown")
+                if batch_scope:
+                    c["batch_in_block"] = splice_block(batch_scope, c)
                 c["close_block"] = "Wait for pending operations." if pending else close_block(s, c)
                 c["splice_block"] = "Wait for pending funding." if pending else splice_block(s, c)
                 c["fee_eligible"] = not eligibility(s, c["id"], True, safe)
@@ -737,7 +1948,8 @@ class Manager:
                 except (KeyError, ValueError, OSError, TypeError):
                     data["invoices"] = None
             if self.settings:
-                data["settings"] = self.settings.view()
+                data["settings"] = self.settings.view(safe=safe)
+                data["bundled"] = self.settings.plugins()
                 from earnings import earnings
 
                 try:
@@ -745,23 +1957,77 @@ class Manager:
                 except (KeyError, ValueError, OSError, TypeError):
                     data["earnings"] = None
             return data
+        need(not queued, "Splice groups are queued.")
         need(not blockers, "An earlier operation is unresolved. Check its progress before another action.")
         if action == "receive":
             return self.receive_invoice(r, s.owner)
-        if self.settings and action in ("setting", "restart"):
+        if self.settings and action in ("setting", "restart", "plugin"):
             need(not pending, "Wait for funding activation before changing node settings.")
-            return self.settings.change(r, s, self.db)
+            return self.settings.change(r, s, self.db, safe=safe)
         if action == "connect":
             connect(s, self.rpc, r["peer"])
             return {"message": "Connection verified."}
+        if action is ADVANCED or action is SCHEDULED:
+            # Reconciliation above rejects unverified funding and Safe Mode ON.
+            need(not pending or (not safe and all(j["kind"] == "open" for j in pending)),
+                 "Pending operation blocks schedule.")
+            if pending:
+                s = economics.schedule_scope(s)
+        if action is ADVANCED:
+            chosen = r["selection"]
+            need(advanced_active(self.db, s.owner, chosen["revision"])
+                 and not rebalance_profile(self.db, s.owner).get("next"), "Advanced schedule blocked.")
+            need(not any(k.startswith("warning") for k in s.info) and self.sync and self.sync(s.info),
+                 "Waiting for synchronization.")
+            args = economics.review_args(self.db, s, chosen, eligibility)
+            p = plan(s, args, rows, safe)
+            need(len(p["moves"]) == 1 and p["moves"][0]["amount"] == chosen["amount"]
+                 and p["maxfee"] <= chosen["fee"], "Economic terms changed.")
+            self.prior, self.wait_left = pending, 20
+            self.deadline = time.monotonic() + p["seconds"]
+            now = int(time.time())
+            j = dict(id=secrets.token_hex(16), node=s.owner, kind="shift", status="pending",
+                     created=now, started=now, phase="prepared", message="Advanced rebalance running.",
+                     advanced_revision=chosen["revision"], economic=chosen, args=args, plan=p, count=1,
+                     done=0, fee=0, costs={}, details=[])
+            with self.db:
+                self.db.execute("INSERT INTO jobs VALUES (?,?)", (j["id"], json.dumps(j)))
+            return self.dispatch(j, s, pending, safe, rows)
+        if action is SCHEDULED:
+            need(s.owner == r["node"] and r["args"]["kind"] == "balance", "Schedule blocked.")
+            need(not any(k.startswith("warning") for k in s.info) and self.sync and self.sync(s.info),
+                 "Waiting for synchronization.")
+            p = plan(s, r["args"], rows, safe)
+            self.prior, self.wait_left = pending, 20
+            self.deadline = time.monotonic() + p["seconds"]
+            now = int(time.time())
+            j = dict(id=secrets.token_hex(16), node=s.owner, kind="balance", status="pending",
+                     created=now, started=now, phase="prepared", message="Simple rebalance running.",
+                     schedule_revision=r["revision"], args=r["args"], plan=p, count=len(p["moves"]), done=0, fee=0,
+                     costs={}, details=[x["id"] + " · skipped · " + x["reason"] for x in p["omitted"]])
+            with self.db:
+                self.db.execute("INSERT INTO jobs VALUES (?,?)", (j["id"], json.dumps(j)))
+            return self.dispatch(j, s, pending, safe, rows)
         need(action in ("review", "execute"), "Unsupported request.")
-        if action == "review" and r["args"]["kind"] != "fees":
+        if action == "review" and ("economic" in r or r["args"]["kind"] != "fees"):
             need(
                 not any(k.startswith("warning") for k in s.info) and (not self.sync or self.sync(s.info)),
                 "CLN or chain is synchronizing. No command submitted.",
             )
         if action == "review":
+            if "economic" in r:
+                need(type(r["economic"]) is dict and r["args"].get("kind") == "shift",
+                     "Invalid economic recommendation.")
+                r = dict(r, args=economics.review_args(self.db, s, r["economic"], eligibility))
+            if r["args"].get("kind") == "splice":
+                self.load_abort_history(rows, s.owner)
+            args = r["args"]
+            if pending and args.get("kind") == "splice" and args.get("direction") == "in" and "ids" in args:
+                need(not args.get("fallback"), "Individual fallback requires completed lock-in.")
+                s, rows = self.independent_batch(s, rows, safe)
             p = plan(s, r["args"], rows, safe)
+            if pending and p["kind"] == "splice":
+                need(len(p["ids"]) >= 2, "Select at least two eligible channels for an independent batch.")
             j = dict(
                 id=secrets.token_hex(16),
                 kind=p["kind"],
@@ -771,6 +2037,8 @@ class Manager:
                 plan=p,
                 node=s.owner,
             )
+            if "economic" in r:
+                j["economic"] = {k:r["economic"][k] for k in ("node","revision","source","dest","amount","fee")}
             with self.db:
                 self.db.execute(
                     "DELETE FROM jobs WHERE json_extract(body,'$.status')='review' AND json_extract(body,'$.created')<?",
@@ -785,13 +2053,33 @@ class Manager:
             "Review expired or already used. Check the latest result.",
         )
         p = j["plan"]
-        if p["kind"] == "close":
+        if pending and p["kind"] == "splice":
+            need(p["direction"] == "in" and len(p["ids"]) >= 2 and "replacements" in p
+                 and not p.get("fallback"), "Only independent batch splice-ins are available.")
+            s, rows = self.independent_batch(s, rows, safe)
+        if p.get("groups") and p.get("adaptive"):
+            need(set(r) == {"action","id","groups","skip_verified","fallback","extra_fees"}
+                 and r["groups"] == p["groups"] and r["skip_verified"] is True
+                 and r["fallback"] is p["fallback"] and r["extra_fees"] is True,
+                 "Approve the adaptive plan and additional mining fees.")
+        elif p.get("groups"):
+            need(set(r) - {"skip_verified"} == {"action", "id", "groups"}
+                 and type(r.get("skip_verified", False)) is bool and r["groups"] == p["groups"],
+                 "Reload and approve the complete group plan.")
+        elif p["kind"] == "close":
             need(set(r) == {"action", "id", "confirm"} and r["confirm"] == "CLOSE", "Type CLOSE to confirm.")
         else:
             need(set(r) == {"action", "id"}, "Only an exact review ID can be executed.")
-        need(p == plan(s, j["args"], rows, safe), "Terms changed. Request a new review.")
+        if p["kind"] == "splice" and p.get("partial"):
+            j["plan"] = p = narrow_review(s, p, rows)
+        else:
+            need(p == plan(s, j["args"], rows, safe), "Terms changed. Request a new review.")
+        if "economic" in j:
+            need(j["args"] == economics.review_args(self.db, s, j["economic"], eligibility),
+                 "Forecast changed. Simulate again.")
         j.update(started=int(time.time()))
         self.prior = pending
+        self.open_rows = rows if p["kind"] == "open" else ()
         self.wait_left = 20
         self.deadline = time.monotonic() + p.get("seconds", p.get("window", 100) + 25)
         if p["kind"] == "open":
@@ -866,6 +2154,27 @@ class Manager:
                 0 <= time.time() - j["created"] < 180,
                 "Review expired during connection. No funding submitted.",
             )
+        if p.get("groups"):
+            index = next(i for i, size in enumerate(p["groups"]) if size)
+            n = p["groups"][index]
+            j.update(group=index+1, groups=len(p["groups"]))
+            if n < len(p["ids"]) or (p.get("adaptive") and n > 1):
+                j["queue"] = dict(
+                    ids=p["ids"][n:], legs=p["replacements"][n:], sizes=p["groups"][index+1:],
+                    opening_ids=[job["id"] for job in pending],
+                    skip_verified=r.get("skip_verified", False),
+                    approved=j["started"], expires=j["started"]+SERIES_TTL, safe=safe,
+                    boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+                    sat=p["sat"], direction=p["direction"], rate=p["rate"])
+                if "minimum" in p:
+                    j["queue"]["minimum"] = p["minimum"]
+                if p.get("adaptive"):
+                    j["queue"].update(adaptive=True, fallback=p["fallback"], blocked={},
+                                      tries={k:1 for k in p["ids"][:n]}, completed=[],
+                                      approved_ids=p["ids"], max_transactions=p["max_transactions"],
+                                      transactions=0)
+            first = group_plan(s, p["ids"][:n], p["direction"], p["sat"], rows)
+            j["plan"] = p = dict(first, omitted=p["omitted"])
         self.identity()
         with self.db:
             self.db.execute(
@@ -883,6 +2192,10 @@ class Manager:
             costs={},
         )
         self.save(j)
+        return self.dispatch(j, s, pending, safe, rows)
+
+    def dispatch(self, j, s, pending, safe, rows):
+        p = j["plan"]
         try:
             if p["kind"] == "close":
                 j.pop("fee")
@@ -911,7 +2224,11 @@ class Manager:
                 str(exc).rstrip(".") + ". Current step was not submitted. Review again when ready.",
             )
         except (ValueError, OSError, KeyError, TimeoutError) as exc:
+            can_wait = (j.get("queue", {}).get("skip_verified") is True
+                        and j.get("phase") == "dispatching" and j.get("method") == "wallet_batch")
             j["phase"] = "uncertain"
+            if not can_wait and j.pop("queue", None):
+                j["details"].append("Remaining groups stopped after uncertain submission.")
             reason = str(exc) if isinstance(exc, ValueError) else "Connection or reply incomplete"
             j["message"] = reason.rstrip(".") + ". Checking native outcome. Do not retry."
             self.save(j)
@@ -919,29 +2236,40 @@ class Manager:
 
     def splice(self, j, s):
         p = j["plan"]
-        key = p["ids"][0]
-        j.update(
-            fee=None,
-            message="Negotiating splice. Do not retry.",
-            details=[f"{p['peer']} · {p['scid']} · splice {p['direction']} · {p['sat']} sat"],
-        )
-        try:
-            reply = self.submit(j, "splice" + p["direction"], channel=key, amount=str(p["sat"]))
-        except ValueError as exc:
-            # Only a definitive RPC rejection with unchanged native funding can release the job.
-            if getattr(exc, "code", None) in (-32601, -32602):
-                after = self.snapshot()
-                if (
-                    after.owner == s.owner
-                    and after.wallet == s.wallet
-                    and after.txs.keys() == s.txs.keys()
-                    and after.channels.keys() == s.channels.keys()
-                    and not splice_block(after, after.channels[key])
-                    and after.channels[key]["output"] == p["output"]
-                    and after.channels[key]["capacity"] == p["capacity"]
-                ):
-                    return self.stop(j, "failed", str(exc) + " · no native funding change detected.")
-            raise
+        if "replacements" in p:
+            # Keep the pre-dispatch wallet separate from permitted transaction inputs.
+            j["recovery_wallet"] = {k: v["amount_msat"] for k, v in s.wallet.items()}
+            j.update(fee=None, message="Negotiating batch splice. Do not retry.",
+                     details=[f"{leg['peer']} · {leg['scid']} · splice {p['direction']} · {p['sat']} sat"
+                              for leg in p["replacements"]] + j["details"])
+            reply = self.submit(j, "wallet_batch", ids=p["ids"], direction=p["direction"],
+                                sat=p["sat"], rate=p["rate"])
+        else:
+            key = p["ids"][0]
+            j.update(
+                fee=None,
+                message="Negotiating splice. Do not retry.",
+                details=[f"{p['peer']} · {p['scid']} · splice {p['direction']} · {p['sat']} sat"] + j["details"],
+            )
+            try:
+                reply = self.submit(j, "splice" + p["direction"], channel=key, amount=str(p["sat"]))
+            except ValueError as exc:
+                # Only a definitive RPC rejection with unchanged native funding can release the job.
+                if getattr(exc, "code", None) in (-32601, -32602):
+                    after = self.snapshot()
+                    if (
+                        after.owner == s.owner
+                        and after.wallet == s.wallet
+                        and after.txs.keys() == s.txs.keys()
+                        and after.channels.keys() == s.channels.keys()
+                        and not splice_block(after, after.channels[key])
+                        and after.channels[key]["output"] == p["output"]
+                        and after.channels[key]["capacity"] == p["capacity"]
+                    ):
+                        if exc.code == -32602:
+                            j.update(phase="aborted", recovered_at=int(time.time()), abort_peers={p["peer"]:"rpc"})
+                        return self.stop(j, "failed", str(exc) + " · no native funding change detected.")
+                raise
         txid = reply.get("txid") if isinstance(reply, dict) else None
         need(isinstance(txid, str) and re.fullmatch("[0-9a-f]{64}", txid), "Missing splice transaction ID")
         j.update(txid=txid, message="Splice submitted. Waiting for confirmed replacement funding.")
@@ -970,7 +2298,9 @@ class Manager:
             leg = getattr(exc, "leg", None)
             refused = legs[leg - 1]["id"] if type(leg) is int and 1 <= leg <= len(legs) else None
             if diagnostic := getattr(exc, "rejection", None):
-                j["rejections"] = [dict(peer=refused, **diagnostic)]
+                if leg is None and len(p["legs"]) == 1:
+                    refused = legs[0]["id"]
+                j["rejections"] = [dict(peer=refused, at=int(time.time()), **diagnostic)]
             # Only a native, pre-commit refusal with unchanged coins and channels can unlock.
             if getattr(exc, "stage", None) in ("connect", "fundchannel_start"):
                 after = self.snapshot()
@@ -1015,7 +2345,7 @@ class Manager:
                     stage = "negotiation"
                 error = f["error"] if isinstance(f.get("error"), dict) else {}
                 if diagnostic := rejection(error):
-                    j.setdefault("rejections", []).append(dict(peer=f["id"], **diagnostic))
+                    j.setdefault("rejections", []).append(dict(peer=f["id"], at=int(time.time()), **diagnostic))
                 code = error.get("code")
                 message = str(error.get("message", "")).lower()
                 reason = next(
@@ -1107,6 +2437,9 @@ class Manager:
         for cycle in range(p["rounds"]):
             before = len(j["attempts"])
             for i, approved in enumerate(p["moves"]):
+                if "schedule_revision" in j and rebalance_profile(self.db, j["node"])["revision"] != j["schedule_revision"]:
+                    j["details"].append("Simple rebalance switched off.")
+                    return self.finish(j)
                 left = approved["amount"] - j["delivered"][i]
                 if not left:
                     continue
@@ -1120,17 +2453,29 @@ class Manager:
                 self.check_prior([x for x in rows if x["status"] == "pending" and x["id"] != j["id"]], s)
 
                 def requote(s):
+                    if self.prior and ("schedule_revision" in j or "advanced_revision" in j):
+                        s = economics.schedule_scope(s)
                     a, b = s.channels.get(src), s.channels.get(dst)
                     need(a and b and a["usable"] and b["usable"], "Endpoint unavailable.")
+                    if "advanced_revision" in j:
+                        need(j["args"] == economics.review_args(self.db, s, j["economic"], eligibility),
+                             "Economic terms changed.")
                     room, space = a["spend"], b["receive"]
                     if p["kind"] == "balance":
-                        target = j["args"]["target"]
+                        balance = p.get("auto_balance")
+                        target = balance["target"] if balance else j["args"]["target"]
+                        if balance:
+                            # Share one approved allowance across every pair and retry.
+                            sent = sum(j["delivered"][n] for n, x in enumerate(p["moves"]) if x["source"] == src)
+                            received = sum(j["delivered"][n] for n, x in enumerate(p["moves"]) if x["dest"] == dst)
+                            room = min(room, balance["limits"][src] - sent - j["costs"].get(src, 0))
+                            space = min(space, balance["limits"][dst] - received)
                         room = min(room, a["owned"] - a["capacity"] * target // 100)
                         space = min(space, b["capacity"] * target // 100 - b["owned"])
-                    failed = [f for f in j["attempts"] if f.get("result") == "failed"]
-                    pair = [f for f in j["attempts"] if f["pair"] == i and f["result"] != "prepared"]
-                    if len(pair) >= 2 and all(f["result"] == "failed" for f in pair[-2:]):
-                        space = min(space, max(p["minimum"], pair[-1]["amount"] // 2))
+                    policy = Routing(recent + j["attempts"], **p["routing"])
+                    allowance = p["maxfee"] - j["fee"]
+                    if p["channel_limit"] is not None:
+                        allowance = min(allowance, p["channel_limit"] - j["costs"].get(src, 0))
                     m = quote(
                         (s.owner, s.channels, s.edges),
                         src,
@@ -1138,12 +2483,14 @@ class Manager:
                         room,
                         min(left, space),
                         s.excluded,
-                        p["maxfee"] - j["fee"],
+                        allowance,
                         p["minimum"],
-                        recent + failed,
+                        policy,
+                        p["max_ppm"],
                     )
                     need(
-                        m["amount"] <= left and j["fee"] + m["fee"] <= p["maxfee"],
+                        m["amount"] <= left and m["fee"] <= allowance
+                        and (p["max_ppm"] is None or m["fee"] * 1_000_000 <= m["amount"] * p["max_ppm"]),
                         "Approved limits exceeded.",
                     )
                     return m
@@ -1163,7 +2510,18 @@ class Manager:
                         j["details"].append(note)
                     continue
                 label = "control-" + j["id"] + "-" + str(len(j["attempts"]))
-                j["attempts"].append(dict(m, cycle=cycle + 1, pair=i, label=label, result="prepared"))
+                attempt = dict(m, cycle=cycle + 1, pair=i, label=label, result="prepared")
+                j["attempts"].append(attempt)
+
+                def verify_send(fresh):
+                    if requote(fresh) != m:
+                        return False
+                    if j.get("schedule_revision"):
+                        attempt["restored"] = restored_endpoints(fresh.channels, m, j["args"])
+                    return True
+
+                if j.get("schedule_revision"):
+                    attempt["restored"] = restored_endpoints(s.channels, m, j["args"])
                 j.update(current=i, label=label, phase="prepared", message="Checking circular payment")
                 self.save(j)
                 inv = self.submit(
@@ -1183,13 +2541,23 @@ class Manager:
                     self.submit(
                         j,
                         "sendpay",
-                        verify_route=lambda fresh: requote(fresh) == m,
+                        verify_route=verify_send,
                         route=m["route"],
                         payment_hash=j["hash"],
                         payment_secret=inv["payment_secret"],
                         bolt11=inv["bolt11"],
                     )
-                    self.rpc("waitsendpay", payment_hash=j["hash"], timeout=12)
+                    # Each read fits the bridge socket timeout. Never resubmit on a wait timeout.
+                    remaining = min(p["verify_seconds"], max(0, int(deadline - time.monotonic())))
+                    while remaining:
+                        interval = min(10, remaining)
+                        try:
+                            self.rpc("waitsendpay", payment_hash=j["hash"], timeout=interval)
+                            break
+                        except ValueError as exc:
+                            remaining = min(remaining - interval, max(0, int(deadline - time.monotonic())))
+                            if getattr(exc, "code", None) != 200 or not remaining:
+                                raise
                 except NotSubmitted:
                     raise
                 except ValueError as exc:
@@ -1239,7 +2607,8 @@ class Manager:
                 j["fee"] += m["fee"]
                 j["moved"] = j.get("moved", 0) + m["amount"]
                 if adaptive:
-                    m["result"] = "settled"
+                    now = time.time()
+                    m.update(result="settled", at=now, expires=now + j["plan"]["memory"] * 60)
                     j["delivered"][i] += m["amount"]
                     if j["delivered"][i] == j["plan"]["moves"][i]["amount"]:
                         j["done"] += 1
@@ -1261,6 +2630,7 @@ class Manager:
                     or j.get("failure")
                     or "native refusal"
                 )
+                m["failure_reason"] = str(reason)[:100]
                 j["details"].append(
                     path
                     + " · "
@@ -1318,12 +2688,46 @@ class Manager:
             return evidence
         return None
 
+    def independent_batch(self, s, rows, safe):
+        """Scope only batch splice-ins to unrelated peers after exact funding proof."""
+        pending = [j for j in rows if j["status"] == "pending"]
+        if not pending:
+            return s, rows
+        need(not safe, "Wait for pending operations.")
+        peers = set()
+        for job in pending:
+            need(job["kind"] == "open" and job["node"] == s.owner and not job.get("queue"),
+                 "Wait for pending operations.")
+            proof = self.opening_evidence(job, s)
+            need(proof and proof["activation"] and proof["waiting"] and not proof["remote_splices"],
+                 "Wait for verified channel funding.")
+            peers.update(proof["funded"])
+        scoped = copy(s)
+        scoped.locking_peers = peers
+        return scoped, [j for j in rows if j["status"] != "pending"]
+
     def check_prior(self, pending, s):
         if not all(j["node"] == s.owner and self.activation_verified(j, s) for j in pending):
             raise NotSubmitted("Earlier funding evidence changed")
 
     def activation_verified(self, j, s):
         return bool((self.opening_evidence(j, s) or {}).get("activation"))
+
+    def expired_batch(self, j, s):
+        p = j["plan"]
+        if (not self.verify_timeout or not self.sync or j.get("method") != "wallet_batch"
+                or j.get("phase") not in ("uncertain", "dispatching", "aborted", "expired") or j.get("txid")
+                or not p.get("replacements") or j.get("done") != 0
+                or not j.get("started") or time.time() - j["started"] < (60 if native_refusal(j) else 600)):
+            return False
+        try:
+            if not (original_batch_intact(j, s) and self.sync(s.info) and self.verify_timeout(j)):
+                return False
+            fresh = self.snapshot()
+            return (fresh.owner == s.owner == j["node"] and self.sync(fresh.info)
+                    and original_batch_intact(j, fresh))
+        except (ValueError, KeyError, TypeError, OSError, OverflowError, subprocess.SubprocessError):
+            return False
 
     def reconcile(self, j, s):
         if j.get("phase") == "prepared":
@@ -1341,9 +2745,43 @@ class Manager:
                 j["message"] = "Close outcome unverified. Waiting for native evidence. Do not retry."
             return
         if j["kind"] == "splice":
+            waiting = (j.get("queue", {}).get("skip_verified") is True
+                       and j.get("phase") == "uncertain" and j.get("method") == "wallet_batch")
+            if j.get("queue") and j.get("phase") != "submitted" and not waiting:
+                self.stop_queue(j, "Remaining groups stopped after interrupted submission.")
             if evidence := splice_evidence(j, s):
                 j.update(evidence)
-                self.stop(j, "settled", "Splice confirmed. Channel capacity and wallet flows verified.")
+                skips = len(j["plan"].get("omitted", []))
+                message = "Splice confirmed. Channel capacity and wallet flows verified."
+                if skips:
+                    message += f" Skipped {skips} at review."
+                queue = j.get("queue")
+                if queue and queue.get("adaptive"):
+                    queue["completed"].extend(j["plan"]["ids"])
+                    queue["transactions"] += 1
+                    if not queue["ids"]:
+                        del j["queue"]
+                self.stop(j, "settled", message)
+            elif self.expired_batch(j, s):
+                aborted = native_refusal(j)
+                j.update(phase="aborted" if aborted else "expired", fee=0, recovered_at=int(time.time()))
+                reason = ("Splice negotiation aborted." if aborted else
+                          "Batch timed out before funding.")
+                reason += " Original outputs verified unspent. No fee paid."
+                if waiting and j["queue"].get("adaptive"):
+                    count = retry_groups(j)
+                    reason += f" {count} channels queued for another attempt."
+                    j["details"].extend(peer + " · " + code for peer,code in j.get("abort_peers", {}).items())
+                    if not j["queue"]["ids"]:
+                        del j["queue"]
+                        waiting = False
+                else:
+                    reason += " No automatic retry."
+                if waiting:
+                    j.update(status="failed", message=reason + " Group skipped.")
+                    self.save(j)
+                else:
+                    self.stop(j, "failed", reason)
             elif j.get("phase") == "dispatching":
                 j["message"] = "Splice outcome unknown. Check native channel state. Do not retry."
             return
@@ -1373,7 +2811,7 @@ class Manager:
                         if (c["output"] or "").startswith(evidence["txid"] + ":")
                     )
                     j["message"] = (
-                        f"Funding confirmed. {j['waiting']} of {j['funded_count']} funded channels awaiting lock-in."
+                        f"Funding confirmed. Awaiting lock-in: {j['waiting']}. Peer splices: {j['remote_splices']}."
                         if activation
                         else "Funding or channel state unconfirmed. Waiting for native evidence."
                     )

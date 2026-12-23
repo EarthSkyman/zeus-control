@@ -1,32 +1,49 @@
-# Zeus Control
+# Zeus Control · Beta 2
 
-A self-hosted dashboard for operators running **XBT Core Lightning `v26.06.10-blake2b.4`** on Linux. Version **0.1.0-beta** supports this build on XBT mainnet only.
+A self-hosted dashboard for operators running **XBT Core Lightning `v26.06.10-blake2b.4`** on Linux. Version **0.2.0-beta** supports this build on XBT mainnet only.
 
 Manage channels individually or in batches, change routing fees, rebalance, splice and request cooperative closes. Treasury shows wallet outputs, liquidity and earnings, and creates Lightning invoices with local QR codes. The dashboard supports mobile layouts, dark mode and sat/XBT display units.
 
 **This beta controls real funds.** Review [security and recovery](SECURITY.md) before installation. Safe Mode starts enabled. It still permits reviewed transactions. Run one manager per node. Pause competing writers and resolve pending commands first.
 
-[Download v0.1.0-beta and checksums](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.1.0-beta) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
+[Download v0.2.0-beta](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.2.0-beta) · [Upgrade from Beta 1](#upgrade-from-beta-1) · [Operator guide](OPERATIONS.md) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
 
-## Dashboard preview
+## What's new
 
-Both screenshots use synthetic data.
+- Switch to **Zeus Advanced** to explore the network, trace recorded routes, and compare realized costs with advertised fees.
+- Turn on **Guide** for hover and keyboard help. It starts off.
+- Preview a rebalance strategy in simulation before authorizing any recurring payments. Both schedulers start off on a new installation.
+- Review multi-channel splices with **CLN mitigation** enabled by default. Each transaction has a configurable minimum and individual fallback stays disabled under mitigation.
+- Review peer opening minimums learned from explicit rejections. Zeus skips undersized attempts for seven days unless you override the minimum.
 
-![Channel balances and routing statistics](docs/channels.png)
-
-![Treasury in dark mode](docs/treasury.png)
+![Network Map with synthetic channel data](docs/network-map.png)
 
 ## Requirements
 
-- A synchronized node with its XBT backend, access to the block at height 961640 and the current block, and at least one CLN bech32 receiving address.
+- A synchronized node with its XBT backend and access to the block at height 961640 and the current block.
 - Linux with Python 3.10+ including SQLite. Use an unprivileged account that already has access to the native Unix RPC socket. Keep the installation on a private local filesystem.
 - A modern browser. All runtime assets ship locally. There are no pip, Node.js or container requirements.
 
 The installer leaves CLN, its wallet, system services and networking in your hands. Other CLN builds, other networks and LND are outside this beta.
 
+## Upgrade from Beta 1
+
+1. Finish pending operations. Stop the dashboard and back up the private installation directory, CLN configuration, and node recovery material separately.
+2. Download the **zeus-control-0.2.0-beta.tar.gz** release asset and **SHA256SUMS** into an empty directory. Verify the release source before running the installer.
+3. As the original operator, run
+
+```sh
+sha256sum -c SHA256SUMS &&
+tar -xzf zeus-control-0.2.0-beta.tar.gz &&
+cd zeus-control-0.2.0-beta &&
+./install.sh update
+```
+
+Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It does not restart CLN. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the Beta 2 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
+
 ## Quick start
 
-Verify the downloaded release against a trusted checksum, extract it, and enter the directory. For a standard socket at `~/.lightning/bitcoin/lightning-rpc`, run
+For a new installation, verify the downloaded release against a trusted checksum, extract it, and enter the directory. For a standard socket at `~/.lightning/bitcoin/lightning-rpc`, run
 
 ```sh
 ./install.sh
@@ -34,7 +51,7 @@ Verify the downloaded release against a trusted checksum, extract it, and enter 
 
 For a custom socket, use `./install.sh --socket /absolute/path/to/lightning-rpc` instead. For multiple nodes, add `--node PUBLIC_KEY` to check the intended node before installation. The same flags with `./install.sh check` perform a read-only preflight. Compare the printed public key with `lightning-cli getinfo`.
 
-Installation pins the node public key, socket path, RPC owner and a CLN-owned receiving address. The default reuses the first eligible bech32 address, which can link deposits. To use a fresh one, generate it yourself with `lightning-cli newaddr` and supply `--address ADDRESS` at install time. Verify the address before sending funds.
+Installation pins the node public key, socket path, RPC owner and a CLN-owned receiving address. The default reuses the first eligible bech32 address, which can link deposits. If none exists, installation requests and verifies a new bech32 receiving address. The check command never generates one. Verify the address before sending funds.
 
 Start Zeus Control in the foreground
 
@@ -46,11 +63,17 @@ Open **http://127.0.0.1:8790/**. Read the token from `~/.local/share/zeus-contro
 
 Check the node identity, synchronization, wallet and channels before making changes. Native capabilities determine which actions are available. See [operation details](OPERATIONS.md) for fee limits, routing, partial results and reconciliation.
 
-## Optional settings management
+**Configuration access** — a fresh install may create an address and add an include to a writable CLN configuration. Use `./install.sh check` for preflight only. The `--read-only` flag limits configuration editing. Authenticated operators can still spend funds.
 
-Settings are read-only by default. To enable writes, install with `--manage-options` only if CLN can read the operator's private files. Before changing settings, add an `include` line in CLN's configuration pointing to the absolute path of `~/.local/share/zeus-control/options.conf`. Resolve conflicting settings elsewhere. Verify the include at your next planned CLN restart. The installer cannot verify that CLN loaded the include. A saved value is the intended configuration, and the current value comes from CLN.
+## Automatic settings management
 
-Live edits use transient CLN settings and write that include. Startup edits apply on a later restart. Reset removes the override. Other configuration files can still override defaults. Keep restart under manual control or opt in at installation with `--manage-options --service lightningd.service` using your actual system unit. The unit's MainPID must match the socket process and existing permissions must allow a noninteractive restart. No privilege rules are installed.
+Run `./install.sh` as the local user who runs CLN. Zeus locates the active configuration via CLN and adds a single include to the explicit configuration or the network-specific config. It backs up an existing target to the private installation directory as `config.before-zeus`. The initial include leaves native plugin defaults unchanged. No plugin is enabled by installation. Use `--read-only` for read-only settings or `--manage-options` to require integration.
+
+Zeus leaves externally supplied options and plugin profiles under their current owner's control. Shared services, symlinked configuration files and inaccessible or unverified locations can require a dedicated adapter. The dashboard reports read-only settings when automatic integration is unavailable. Restart control is optional. Pass `--service lightningd.service` only for an existing system unit you can restart. Zeus checks its process ID and never installs privilege rules.
+
+Under **Node Settings → Bundled plugins**, turn Safe Mode off to edit a profile. Review the full profile before saving. For percentage funding, select **Automatic channel funding**, enable dual funding and choose **match**. Set the percentage, reserve, contribution limits and probability. Set **Only fund lease requests** to false for ordinary opens. Automatic contributions spend wallet funds without a separate approval for each channel. Dual funding disables unilateral opening in this version.
+
+Startup settings apply on the next CLN start. Re-enabling Safe Mode does not revert them. Back up the private include and protect it like the CLN configuration. Optional plugin secrets are stored there. A failed CLN startup can require restoring files on the host. Uninstall retains the include so CLN can still start. Remove its include line before deleting the private directory.
 
 ## Maintenance
 
@@ -67,6 +90,90 @@ Start the launcher again after maintenance. Reinstall with `./install.sh` to reu
 
 ## Development
 
-Run `python3 -B -m unittest discover -s tests` as a non-root user. The offline suite uses synthetic data and a temporary Unix socket. Optional integration tests require a disposable Linux systemd host with matching XBT bitcoind, bitcoin-cli and lightningd on PATH. The source must be readable by a temporary user outside protected home directories. Run `tests/lab.sh` with systemd privileges. Repeat with `receive`, `splice` and `close` separately. Each run creates a private network namespace, a temporary regtest chain and four fresh nodes.
+Run `python3 -B -m unittest discover -s tests` as a non-root user. The offline suite uses synthetic data and a temporary Unix socket. For browser tests, install Playwright and Chromium in a separate test environment and run each `tests/*browser.py` with Python.
+
+For XBT regtest, use a disposable Linux host with systemd, the supported XBT CLN build, and Knots. Place the checkout and binaries where a temporary system user can read them. Run `tests/lab.sh` through an account allowed to create transient system units. The lab uses a private network, temporary data and regtest funds. Run each additional scenario separately with one argument.
+
+| Argument | Scope |
+| --- | --- |
+| None | Channel opening, fee changes, rebalancing and cooperative close |
+| `fresh` | Bundled plugins and automatic funding |
+| `batch` | Multi-channel splice-in and splice-out |
+| `adaptive` | Simulated refusal followed by a smaller splice |
+| `pipeline` | Three groups with confirmed change verified by a test adapter |
+
+The lab exercises the manager directly. The production installer retains its XBT mainnet checks.
 
 MIT licensed. The bundled qrcode-generator 1.4.4 by Kazuhiko Arase retains its MIT notice in static/app.js.
+
+## Dashboard reference
+
+### Network Map
+
+Select **Zeus Control → Zeus Advanced**, then **Lightning → Network Map**. Live uses the last available observation. Historic shows saved observations for up to 180 days. Choose a layout, switch centering on or off, or select a node to inspect its channels. Execution logs can trace known hops. Missing channel mappings leave gaps. Disconnection reflects this node’s view of its peers.
+
+### Rebalancing
+
+**Advanced rebalance** under Automations → Auto Rebalance starts Off. Simulation runs periodic forecasts without spending. Automatic requires explicit confirmation, checks immediately on the next timer tick and can make one circular payment per interval for the highest projected net gain. Only one of Simple and Advanced can spend automatically. Switching Off stops new attempts while submitted payments continue to reconcile. Check Automatic payments for outcomes. Simulate now never pays. The Scenario lab uses fictional traffic. Observations are local for up to 180 days. Sparse traffic makes forecasts uncertain. The rolling daily and weekly budgets subtract all recorded Zeus rebalance fees. Per-payment and ppm limits also apply. The model requires positive projected net earnings even at 0% minimum return.
+
+With **Safe Mode off**, Simple and Advanced schedules can run during channel activation once Zeus verifies all pending openings against confirmed funding. They exclude peers awaiting lock-in or a splice, and skip offline, unconfirmed, protected or otherwise unusable channels. Zeus rechecks funding and the route before sending. Safe Mode on, uncertain funding, unresolved payments, queued splice groups and active reviews still block new runs during activation. An overdue schedule can resume on the next timer check without a dashboard refresh.
+
+In Advanced, open **Automations → Auto Rebalance → Simple rebalance**. The switch defaults to Off, including after upgrading from estimate-only settings. Confirming On saves the displayed parameters and authorizes recurring circular payments for all eligible channels while the server is running, even after closing the dashboard. The first run is due after the selected interval (1–1,440 minutes, default 15). Sequential (default) waits the full interval after completion or payment reconciliation. Fixed keeps the original schedule and skips missed slots. Next scheduled execution shows the saved schedule in browser local time. Saving active changes requires renewed confirmation and restarts the interval. Limits are per run. Auto fee recalculates the total each time. There is no daily budget. The worker checks about every 30 seconds, skips overlapping jobs and never backfills missed runs. Off prevents new attempts. A submitted payment can still settle. Check Recent operations for results. Manual preferences stay separate. Three expandable logs show scheduled payment attempts, newest first, 30 per page. Settled and failed attempts remain available for seven days. Unresolved payments stay visible until reconciled. Aggregate statistics cover the last seven days, last 24 hours or a browser-local calendar day within seven-day retention. The oldest day can be partial. The channel balance bar always stays live. Each retry or split part counts separately. Success rate is settled divided by settled plus failed. Real average ppm is total fees divided by delivered volume times one million, using settled payments only. The live balance bar uses saved inclusive thresholds and counts non-closed channels with known balances, including offline channels. Average payment uses settled parts. Unique channels include both local endpoints of settled routes. Channels restored to band counts unique local endpoints moved from outside to inside the inclusive run thresholds by a settled payment, using the pre-send balance and including outgoing fees. Older payments without this information are marked untracked. Planned liquidity moved divides delivered volume by total planned volume across finished scheduled runs started in the selected period, including partial runs. New and restored profiles use automatic balance targets, automatic fees with a 25% margin and automatic execution timing. Saved profiles retain their settings. The clock for route history is independent of these logs.
+
+Click **Zeus Control** to switch to **Zeus Advanced**. Click **Zeus Advanced** to return. The browser remembers the layout. Advanced groups Our channels and Available nodes under Lightning in the left sidebar. On smaller screens, open the menu at the top left. Switching layouts preserves selections and Safe Mode and starts no automation.
+
+Rebalances default to a cumulative 5 sat fee limit per outgoing channel across all pairs and rounds, plus 150 ppm per part including base fees. Disable either independently in **Advanced routing**. Auto fee adjusts only the total. Payment verification defaults to 30 seconds (1–60). Zeus waits on the same payment hash and continues only after CLN confirms settlement or failure against the invoice. An unresolved payment suspends execution.
+
+**Advanced routing** saves only routing preferences in this browser for all rebalance dialogs. Restore defaults clears those preferences. Approval, total fee limits, channel selections and target settings are separate. Manual time defaults to 600 seconds. Auto time is off by default and uses three seconds per proposed pair per round, bounded to 600–900 seconds. Review shows the final limit.
+
+**Most likely to succeed** ranks paths by hop count and recent outcomes, then fees. This heuristic can cost more than **Cheapest**. Both obey the approved fee limit. **Exclude failed channel directions** defaults on. Zeus tries other paths first. If necessary, it allows up to 25% (adjustable from 1 to 99%) of the failed amount at that hop, including downstream fees. A new failure lowers the limit again. A retry below the minimum part is skipped. Turning exclusion off keeps exact failed-path protection and disabled-direction exclusions. Route history defaults to 30 minutes. Setting it to zero ignores prior batches.
+
+**Auto target balance** is off by default for Rebalance all and Rebalance selected. It works independently of Auto fee limit. Zeus divides eligible local funds by eligible capacity, rounds to the nearest whole percent (ties up) and clamps the result strictly inside the thresholds. For each channel it budgets 95% of the smaller of the distance to target and the available sending or receiving liquidity. Sending fees count toward the budget. The review fixes the target and allowances. Changed terms require a new review. Unchecking restores the manual value. No transfers start until you choose Execute.
+
+### Peer splices during opening
+
+With Safe Mode off, unrelated operations may proceed after Zeus verifies the opening transaction even when a funded channel is awaiting a peer splice. CLN must report a transition from normal initiated by the peer and exactly one pending splice with zero local contribution. The affected channel stays unavailable and the opening stays pending until activation completes. Missing or conflicting evidence blocks independent actions again. Safe Mode on keeps the management lock.
+
+### Automations → Statistics
+
+The 24-hour, 7-, 30-, 90- and 180-day windows use retained CLN forwards and Zeus payment attempts. The source selector filters rebalances only. Advanced includes approved economic recommendations. Statistics includes older settled attempts using the run start or creation time if no individual timestamp exists. The remaining Advanced forecasts and spending rules are unchanged and can use fewer records. Simple logs are a second view of scheduled jobs and are never added to the journal totals.
+
+Revenue belongs to the outgoing short channel ID. The final hop identifies the replenished channel. Historical IDs remain separate. Only settled amounts and actual routing fees enter weighted rates. Median and nearest-rank P90 use individual payment parts. Confirmed failures count toward the success denominator, including retries. Net ppm compares unit rates on different volumes. It does not measure realized profit. A dash indicates missing evidence. The page uses existing local storage and requires no additional service.
+
+### Peer pricing and fee history
+
+The Statistics cards show aggregate figures until expanded. Live peer pricing uses active public CLN policies into and out of local channel peers, excluding both directions of all our channels. Incoming quartiles interpolate sorted rates. The capacity-weighted median uses the first rate reaching half the announced capacity. Our percentile counts lower competing rates plus half of equal rates. Portfolio summaries pool each eligible direction once within each direction set and report the median local policy and percentile. Effective rates use the median base-inclusive fee for 10k, 100k and 1M sat, restricted to published HTLC and channel capacity limits. These are advertised prices without assurance of liquidity.
+
+The server timer captures one observation per UTC hour per node and channel, even with both rebalance modes off. Indexed local history expires after 180 days. The selected period shows hourly observations for up to seven days, then the last available sample of each UTC day. Missing hours remain gaps. No prior market prices are inferred. This collection never sets fees or sends payments.
+
+## CLN mitigation
+
+In the full dashboard, choose **Our channels → Review batch → Splice in** or **Splice out**. CLN mitigation starts checked for each new multi-channel review. Every transaction must keep at least five channels by default (adjustable from 2 to 12), including after eligibility changes or retries. Review shows the estimated average mining fee per channel. Actual fees can vary.
+
+Discovery puts proven peers first and untested peers in separate groups. Maximum compatibility uses only peers with a verified multi-channel success. A verified batch input refusal excludes that peer until a later verified batch success in the same node’s journal. Zeus cannot detect peer upgrades reliably. To retest after an upgrade, uncheck mitigation for that review. Normal cooldowns still apply. Unchecking restores the original behavior, which can include a single-channel review.
+
+Use **Connect offline peers** to try selected disconnected peers before review. Connection attempts never initiate a splice. Review and execution check live channel eligibility. Enable partial splicing to skip ineligible channels or approve multiple groups. Within each peer category, recent attributed aborts lower priority. Over seven days, timeouts reduce the affected group size toward half of the failed batch size, subject to the selected minimum. A timed-out group can have at most one smaller retry after verified, attributed failure. Remaining channels are skipped. No extra transactions are added.
+
+## Batch splice-in during opening lock-in
+
+With Safe Mode off, a confirmed opening awaiting only peer lock-in permits a batch splice-in using confirmed, unreserved wallet funds. Select at least two eligible channels in Our channels, then choose Review batch → Splice in. Partial splicing defaults on during lock-in. Review the excluded channels before approving.
+
+Zeus checks funding again at submission. Peers in the pending opening and channels that fail normal eligibility checks are excluded. Unverified funding and pending peer splices still block the batch. Individual splices, individual fallback and splice-outs must wait.
+
+## Optional splice verification
+
+The server processes approved groups while it runs, even with the browser closed. Each group can create a separate transaction. Unsent groups expire after 24 hours or a host reboot. Cancel them in the dashboard before maintenance.
+
+By default, the next group waits for full confirmation and channel lock-in. To verify confirmed change earlier or recover verified aborts, start the launcher with a trusted absolute path to the local Knots CLI. This requires local read access to the matching backend. The CLI must already work for the operator on loopback.
+
+```sh
+ZEUS_BITCOIN_CLI=/usr/local/bin/bitcoin-cli ~/.local/share/zeus-control/zeus-control
+```
+
+Abort verification also needs readable systemd journal entries for the current CLN process with standard timestamped INFO output, CLN readiness checks and unspent inputs at the matching tip. Missing evidence leaves the operation pending. Investigate before retrying. Do not grant broad privileges or delete the journal to work around missing evidence.
+
+## Splice cooldowns
+
+Our channels shows the reason and local expiration for each recorded hold. Zeus applies a 24-hour hold after a verified refusal and seven days after an input type refusal. Two verified aborted batches involving the same peer within 24 hours also trigger a hold until the older abort leaves that window. A verified batch refusal with no identified peer pauses all its participants for 24 hours. These are local precautions. Remote counters are unknown.
+
+Holds apply to both directions and all channels with that peer. Partial review skips held peers. The individual Splice dialog offers a one-review override, unchecked by default. It leaves all funding and channel checks in place.

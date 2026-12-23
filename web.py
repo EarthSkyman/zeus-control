@@ -4,7 +4,11 @@ import http.server
 import json
 import secrets
 import sqlite3
+import economics
 import subprocess
+import threading
+import time
+from manager import monitor_rebalance, TICK
 from pathlib import Path
 
 from bridge import site
@@ -76,6 +80,19 @@ class UI(http.server.BaseHTTPRequestHandler):
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = False
 
+    next_check = 0
+    worker = None
+    monitor = None
+
+    def service_actions(self):
+        super().service_actions()
+        if not self.monitor or time.monotonic() < self.next_check:
+            return
+        self.next_check = time.monotonic() + 30
+        if not self.worker or not self.worker.is_alive():
+            self.worker = threading.Thread(target=self.monitor, daemon=True)
+            self.worker.start()
+
     def handle_error(self, request, client_address):
         # Do not log request data or RPC exceptions.
         pass
@@ -87,8 +104,10 @@ def invoke(home, cfg, raw):
         need(type(request) is dict, "Invalid request.")
         if request.get("action") == "review" and request["args"].get("kind") in ("balance", "shift"):
             need(request["args"].get("adaptive") is True, "Reload to review adaptive routing limits.")
-        answer = site(cfg, home).handle(request)
+        manager = site(cfg, home)
+        answer = manager.handle(request)
         if request.get("action") == "view":
+            answer["recovery_configured"] = bool(manager.verify_timeout)
             answer["can_restart"] = bool(cfg.get("service"))
             answer["manage_options"] = bool(cfg.get("manage_options"))
     except ValueError as exc:
@@ -107,4 +126,24 @@ def setup(home, cfg, port):
     server.host = "127.0.0.1:" + str(server.server_port)
     server.token = token
     server.invoke = lambda raw: invoke(home, cfg, raw)
+    def check():
+        try:
+            journal = home / "control.sqlite"
+            if journal.is_file():
+                db = sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)
+                try:
+                    queued = db.execute("SELECT 1 FROM jobs WHERE json_extract(body,'$.queue') IS NOT NULL LIMIT 1").fetchone()
+                finally:
+                    db.close()
+                if queued:
+                    site(cfg, home).handle(dict(action=TICK))
+        except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            pass
+        try:
+            economics.collect_fees(home, cfg["node"], lambda: site(cfg, home))
+            monitor_rebalance(home, cfg["node"], lambda: site(cfg, home))
+        except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            pass  # Retry next tick without logging private node data.
+
+    server.monitor = check
     return server

@@ -97,7 +97,7 @@ def hop(node, channel, q, delay):
     return dict(id=node, channel=channel, amount_msat=q, delay=delay, style="tlv")
 
 
-def circular(owner, channels, edges, source, dest, amount, excluded, avoid=frozenset()):
+def circular(owner, channels, edges, source, dest, amount, excluded, avoid=frozenset(), risk=None, caps=None, hints=None):
     a, b = channels[source], channels[dest]
     if a["peer"] == b["peer"] or not a["usable"] or not b["usable"]:
         raise ValueError("Select two online, normal channels with different peers.")
@@ -117,12 +117,12 @@ def circular(owner, channels, edges, source, dest, amount, excluded, avoid=froze
             and not ({owner} | excluded).intersection((e["source"], e["destination"], e["short_channel_id"]))
         ):
             reverse[e["destination"]].append(e)
-    # Label-setting backwards from the return peer. Retain the cheapest
+    # Label-setting backwards from the return peer. Retain the highest-ranked
     # feasible path discovered per node within the delay and hop bounds.
-    queue = [(charge(amount, p), 21 + p["delay"], b["peer"], (), [hop(owner, b["scid"], amount, 21)])]
+    queue = [(0, charge(amount, p), 21 + p["delay"], b["peer"], (), [hop(owner, b["scid"], amount, 21)])]
     seen = set()
     while queue:
-        q, delay, key, ids, route = heappop(queue)
+        rank, q, delay, key, ids, route = heappop(queue)
         if key in seen or delay > 2016 or len(route) >= 20:
             continue
         seen.add(key)
@@ -141,9 +141,16 @@ def circular(owner, channels, edges, source, dest, amount, excluded, avoid=froze
             edge = policy(e)
             if k not in seen and fits(q, edge):
                 scid = e["short_channel_id"]
+                leg = (scid, key)
+                if caps and leg in caps and q > caps[leg]:
+                    if hints is not None:
+                        # Deduct downstream fees and recheck the new quote before use.
+                        hints.add((amount - (q - caps[leg])) // 1000 * 1000)
+                    continue
                 heappush(
                     queue,
                     (
+                        rank + (risk.get(leg, 2) if risk is not None else 0),
                         charge(q, edge),
                         delay + edge["delay"],
                         k,
@@ -166,11 +173,50 @@ def fee_order(m):
     return Fraction(m["fee"], m["amount"]), -m["amount"], m["source"], m["dest"]
 
 
-def alternative(graph, src, dst, q, excluded, failures):
-    """For an unattributed failure avoid that path at that size, not every peer on it."""
-    bad = {route_key(f) for f in failures if f["amount"] <= q}
-    avoid = frozenset(tuple(f["edge"]) for f in failures if f.get("edge") and f["amount"] <= q)
-    stack = [avoid]
+class Routing:
+    """Evidence from confirmed outcomes only. Keys include the forwarding direction."""
+
+    def __init__(self, history, priority="reliable", exclude_failed=True, retry_pct=25):
+        self.reliable = priority == "reliable"
+        self.disabled = set()
+        self.caps = {}
+        self.paths = {}
+        self.risk = {}
+        for attempt in history:
+            if attempt.get("result") == "settled":
+                for leg in route_key(attempt)[1:-1]:
+                    self.risk.setdefault(leg, 1)
+                continue
+            if attempt.get("result", "failed") != "failed":
+                continue
+            path = route_key(attempt)
+            self.paths[path] = min(self.paths.get(path, attempt["amount"]), attempt["amount"])
+            if not attempt.get("edge"):
+                continue
+            leg = tuple(attempt["edge"])
+            diag = attempt.get("diagnostic", {})
+            if diag.get("failcodename") == "WIRE_CHANNEL_DISABLED" or diag.get("failcode") == 0x1014:
+                self.disabled.add(leg)
+                continue
+            self.risk[leg] = 8
+            if exclude_failed:
+                # The amount forwarded includes downstream fees. A smaller delivery
+                # can still require MORE at this hop than the previous failure.
+                forwarded = attempt["route"][path.index(leg)]["amount_msat"]
+                cap = forwarded * retry_pct // 100
+                self.caps[leg] = min(cap, self.caps.get(leg, cap))
+
+    def order(self, m):
+        if not self.reliable:
+            return fee_order(m)
+        return (sum(self.risk.get(k, 2) for k in route_key(m)[1:-1]), *fee_order(m))
+
+
+def alternative(graph, src, dst, q, excluded, policy, reduced, reliable, hints):
+    avoid = set(policy.disabled)
+    if not reduced:
+        avoid.update(policy.caps)
+    stack = [frozenset(avoid)]
     tried = set()
     candidates = []
     while stack and len(tried) < 16:
@@ -179,50 +225,64 @@ def alternative(graph, src, dst, q, excluded, failures):
             continue
         tried.add(banned)
         try:
-            m = circular(*graph, src, dst, q, excluded, banned)
+            m = circular(*graph, src, dst, q, excluded, banned,
+                         policy.risk if reliable else None, policy.caps, hints)
         except ValueError:
             if len(tried) == 1:
                 raise
             continue
         key = route_key(m)
-        if key not in bad:
+        if q < policy.paths.get(key, q + 1):
             candidates.append(m)
         else:
             stack.extend(banned | {edge} for edge in key[1:-1])
     if not candidates:
         raise ValueError("Recently failed path at this amount.")
-    return min(candidates, key=fee_order)
+    return min(candidates, key=policy.order if reliable else fee_order)
 
 
-def quote(graph, src, dst, room, need, excluded, budget, minimum, failures):
-    """Find a feasible part within current sending room, requested delivery and remaining budget."""
-    q = min(room, need) // 1000 * 1000
+def quote(graph, src, dst, room, need, excluded, budget, minimum, failures, max_ppm=None):
+    """Prefer a full clean route. Never relax the fee or failed-hop caps."""
+    policy = failures if isinstance(failures, Routing) else Routing(failures)
+    start = min(room, need) // 1000 * 1000
     reason = "Remaining amount below the minimum part."
-    while q >= minimum:
-        try:
-            move = alternative(graph, src, dst, q, excluded, failures)
-            if move["fee"] > budget:
-                reason = "Cumulative maximum fee would be exceeded."
-            elif q + move["fee"] > room:
-                reason = "Insufficient source after fees."
-                q = (room - move["fee"]) // 1000 * 1000
-                continue
-            else:
-                return move
-        except ValueError as exc:
-            reason = str(exc)
-        if q == minimum:
-            break
-        q = max(minimum, q // 2000 * 1000)
+    # Try clean routes before falling back to reduced previously failed legs.
+    for reduced in ([False, True] if policy.caps else [False]):
+        q = start
+        refinements = 0
+        while q >= minimum:
+            hints = set()
+            next_q = q // 2000 * 1000
+            for reliable in ([True, False] if policy.reliable else [False]):
+                try:
+                    move = alternative(graph, src, dst, q, excluded, policy, reduced, reliable, hints)
+                except ValueError as exc:
+                    reason = str(exc)
+                    continue
+                if move["fee"] > budget:
+                    reason = "Cumulative maximum fee would be exceeded."
+                elif max_ppm is not None and move["fee"] * 1_000_000 > q * max_ppm:
+                    reason = "Maximum fee rate would be exceeded."
+                elif q + move["fee"] > room:
+                    reason = "Insufficient source after fees."
+                    next_q = max(next_q, (room - move["fee"]) // 1000 * 1000)
+                else:
+                    return move
+            if q == minimum:
+                break
+            if hints and refinements < 4:
+                next_q = max(next_q, max(hints))
+                refinements += 1
+            q = max(minimum, next_q)
     raise ValueError(reason)
 
 
-def allocation(graph, src, dst, room, need, excluded, budget, minimum, failures, rounds):
+def allocation(graph, src, dst, room, need, excluded, budget, minimum, failures, rounds, max_ppm=None):
     """Estimate a pair budget using the same part quoting rules as execution."""
     parts = []
     for _ in range(rounds):
         try:
-            part = quote(graph, src, dst, room, need, excluded, budget, minimum, failures)
+            part = quote(graph, src, dst, room, need, excluded, budget, minimum, failures, max_ppm)
         except ValueError:
             if not parts:
                 raise
@@ -243,6 +303,25 @@ def allocation(graph, src, dst, room, need, excluded, budget, minimum, failures,
     )
 
 
+def auto_balance(channels, selected, low, high):
+    """Round the eligible local share half up and stay strictly inside the band."""
+    if not 0 <= low < high - 1 < 100:
+        raise ValueError("Leave at least one whole percentage point inside the thresholds.")
+    rows = [channels[k] for k in selected]
+    if not rows or any(not c["capacity"] or c["owned"] is None for c in rows):
+        raise ValueError("Auto target requires known channel balances and capacities.")
+    capacity = sum(c["capacity"] for c in rows)
+    share = (100 * sum(c["owned"] for c in rows) + capacity // 2) // capacity
+    target = max(low + 1, min(high - 1, share))
+    limits = {}
+    for key in selected:
+        c = channels[key]
+        delta = c["owned"] - c["capacity"] * target // 100
+        available = (c["spend"] if delta > 0 else c["receive"]) or 0
+        limits[key] = min(abs(delta), available) * 95 // 100
+    return dict(target=target, share=share, limits=limits)
+
+
 def distribute(
     owner,
     channels,
@@ -256,10 +335,19 @@ def distribute(
     minimum=1000,
     failures=(),
     rounds=1,
+    limits=None,
+    channel_limit=None,
+    max_ppm=None,
 ):
     """Only an out-of-band channel can trigger a move. Neither end crosses target."""
     if not 0 <= low < target < high <= 100:
         raise ValueError("Use lower threshold < target < upper threshold.")
+    policy = failures if isinstance(failures, Routing) else Routing(failures)
+    spent = {}
+
+    def allowance(src):
+        return limit if channel_limit is None else min(limit, channel_limit - spent.get(src, 0))
+
     sources, sinks, skipped, triggered = {}, {}, [], {}
     for key, c in sorted(channels.items()):
         if selected is not None and key not in selected:
@@ -273,6 +361,8 @@ def distribute(
         if outside:
             triggered[key] = delta
         room = min(abs(delta), (c["spend"] if delta > 0 else c["receive"]) or 0)
+        if limits is not None:
+            room = min(room, limits[key])
         if not c["usable"] or room < 1000:
             if outside:
                 skipped.append(c["scid"] + " · no usable liquidity")
@@ -287,24 +377,24 @@ def distribute(
                 continue
             try:
                 m = allocation(
-                    graph, src, dst, sources[src], sinks[dst], excluded, limit, minimum, failures, rounds
+                    graph, src, dst, sources[src], sinks[dst], excluded, allowance(src), minimum, policy, rounds, max_ppm
                 )
                 candidates.append(m)
             except ValueError as exc:
                 skipped.append(channels[src]["scid"] + " → " + channels[dst]["scid"] + " · " + str(exc))
-    # Rank by the fee per unit moved, then refresh quotes affected by earlier matches.
+    # Refresh quotes affected by earlier matches.
     while candidates:
-        m = min(candidates, key=fee_order)
+        m = min(candidates, key=policy.order)
         candidates.remove(m)
         src, dst = m["source"], m["dest"]
         if min(sources[src], sinks[dst]) < minimum:
             continue
         q = m["amount"]
-        if q + m["fee"] > sources[src] or q > sinks[dst] or m["fee"] > limit:
+        if q + m["fee"] > sources[src] or q > sinks[dst] or m["fee"] > allowance(src):
             try:
                 candidates.append(
                     allocation(
-                        graph, src, dst, sources[src], sinks[dst], excluded, limit, minimum, failures, rounds
+                        graph, src, dst, sources[src], sinks[dst], excluded, allowance(src), minimum, policy, rounds, max_ppm
                     )
                 )
             except ValueError as exc:
@@ -314,6 +404,7 @@ def distribute(
         sources[src] -= q + m["fee"]
         sinks[dst] -= q
         limit -= m["fee"]
+        spent[src] = spent.get(src, 0) + m["fee"]
         if src in triggered:
             triggered[src] -= q + m["fee"]
         if dst in triggered:

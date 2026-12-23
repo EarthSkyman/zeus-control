@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import bundled
 from earnings import earnings
 from manager import Manager
 from settings import Settings, render
@@ -65,10 +66,13 @@ def wait(test, n=260):
     raise RuntimeError("lab timeout " + str(test))
 
 
+nodes = 19 if sys.argv[1:] == ["large-batch"] else 7 if sys.argv[1:] == ["pipeline"] else 4
+
+
 def mine(n=6):
     btc("generatetoaddress", n, btc("getnewaddress"))
     h = btc("getblockcount")
-    wait(lambda: all(rpc(i, "getinfo")["blockheight"] == h for i in range(4)))
+    wait(lambda: all(rpc(i, "getinfo")["blockheight"] == h for i in range(nodes)))
 
 
 def run():
@@ -97,7 +101,8 @@ testactivationheight=blake2b@1
     assert btc("getdeploymentinfo")["blake2b"] == dict(height=1, active=True)
     assert len(btc("getblockheader", btc("getblockhash", 1), "false")) == 328
     btc("createwallet", "control")
-    for i in range(4):
+    fresh = sys.argv[1:] == ["fresh"]
+    for i in range(nodes):
         path = base / str(i)
         path.mkdir()
         options = {"autoconnect-seeker-peers": 150, "funding-confirms": 3}
@@ -116,7 +121,13 @@ testactivationheight=blake2b@1
                     "disable-mpp": True,
                 }
             )
-        (path / "options.conf").write_text(render(options))
+        block = ""
+        if fresh or sys.argv[1:] == ["plugins"]:
+            if i==0 and not fresh:
+                block=bundled.render({},json.dumps(dict(instance="",active=[],enabled=[],changed=[])))
+            if i==1:
+                options["experimental-dual-fund"]=True
+        (path / "options.conf").write_text(render(options)+block)
         (path / "config").write_text(f"""alias=Control-{i}
 include {path}/options.conf
 bind-addr=127.0.0.1:{29001 + i}
@@ -127,10 +138,13 @@ disable-plugin=commando
 disable-plugin=clnrest
 disable-plugin=cln-grpc
 disable-plugin=exposesecret
-disable-plugin=cln-currencyrate
+{"" if i == 0 and sys.argv[1:] == ["settings"] else "disable-plugin=cln-currencyrate"}
 disable-plugin=recklessrpc
 disable-plugin=cln-lsps-service
 """)
+        if fresh and i==0:
+            (path/"config").write_text((path/"config").read_text().split("disable-plugin=")[0].replace(
+                f"include {path}/options.conf", "autoconnect-seeker-peers=150"))
         procs.append(
             subprocess.Popen(
                 [cln, "--network=regtest", "--lightning-dir=" + str(path)],
@@ -138,9 +152,9 @@ disable-plugin=cln-lsps-service
                 stderr=subprocess.DEVNULL,
             )
         )
-    wait(lambda: all(rpc(i, "getinfo")["network"] == "regtest" for i in range(4)))
-    ids = [rpc(i, "getinfo")["id"] for i in range(4)]
-    assert all(int(rpc(i, "getinfo")["our_features"]["init"], 16) & (1 << 512) for i in range(4))
+    wait(lambda: all(rpc(i, "getinfo")["network"] == "regtest" for i in range(nodes)))
+    ids = [rpc(i, "getinfo")["id"] for i in range(nodes)]
+    assert all(int(rpc(i, "getinfo")["our_features"]["init"], 16) & (1 << 512) for i in range(nodes))
     assert (
         rpc(0, "listconfigs", config="autoconnect-seeker-peers")["configs"]["autoconnect-seeker-peers"][
             "value_int"
@@ -152,20 +166,124 @@ disable-plugin=cln-lsps-service
         rpc(0, "listconfigs", config="min-capacity-sat")["configs"]["min-capacity-sat"]["value_int"] == 12000
     )
     print("isolated XBT, startup include and live update verified")
+    if fresh or sys.argv[1:] == ["plugins"]:
+        from types import SimpleNamespace
+        scope=SimpleNamespace(owner=ids[0])
+        target=base/"0/options.conf"
+        admin=Settings(lambda m,**kw:rpc(0,m,**kw), lambda *a:None,target,
+                       Path(__file__).resolve().parents[1]/"options.json",
+                       active_plugins=lambda:{Path(p["name"]).name for p in
+                            rpc(0,"plugin",subcommand="list")["plugins"] if p["active"]},
+                       plugin_site=dict(instance="first",gid=os.getgid(),installed=set(bundled.PROFILES)))
+        if fresh:
+            import integration
+            daemon=(procs[1].pid,os.getuid())
+            sock=base/"0/regtest/lightning-rpc"
+            conf=rpc(0,"listconfigs")["configs"]
+            dest=integration.target(sock,daemon,"regtest",conf)
+            assert dest==sock.parent/"config" and not dest.exists(),dest
+            admin.path=base/"managed.conf"
+            admin.path.write_text(integration.initial())
+            integration.attach(dest,admin.path)
+            integration.attach(dest,admin.path)
+            assert dest.read_text().count("include ")==1
+            active,admin.plugin_site=integration.inventory(daemon,rpc(0,"plugin",subcommand="list")["plugins"],conf,admin.path)
+            assert "funder" in active
+            print("Fresh plugin discovery",len(admin.plugin_site["installed"]&bundled.PROFILES.keys()),admin.plugin_site["conflicts"])
+        with sqlite3.connect(":memory:") as db:
+            db.execute("create table jobs(body text)")
+            profile=next(x for x in admin.plugins() if x["name"]=="funder")
+            assert profile["active"] == fresh
+            fields=profile["values"]|{"funder-policy":"match","funder-policy-mod":30,
+                  "funder-lease-requests-only":False,"funder-per-channel-max":500000,"funder-reserve-tank":100000}
+            args=dict(action="plugin",name="funder",enabled=True,fields=fields)
+            token=admin.change(args,scope,db,safe=False)["id"]
+            admin.change(dict(args,id=token,confirm="ENABLE"),scope,db,safe=False)
+        rpc(0,"stop")
+        procs[1].wait(timeout=30)
+        procs[1]=subprocess.Popen([cln,"--network=regtest","--lightning-dir="+str(base/"0")],
+                                  stdout=subprocess.DEVNULL)
+        wait(lambda: rpc(0,"getinfo")["id"]==ids[0],80)
+        admin.plugin_site["instance"]="second"
+        assert "funder" in admin.active_plugins()
+        assert next(x for x in admin.plugins() if x["name"]=="funder")["values"]==fields
+        mine(110)
+        for i in [0,1]:
+            btc("sendtoaddress", rpc(i,"newaddr")["bech32"],"0.12")
+        mine()
+        rpc(1,"connect",id=ids[0],host="127.0.0.1",port=29001)
+        rpc(1,"fundchannel",id=ids[0],amount=1000000)
+        mine()
+        c=rpc(0,"listpeerchannels")["channels"][0]
+        print("regtest capacity msat",c["total_msat"])
+        assert c["total_msat"]==1300000000
+        print("PASS 30% matching")
+        return
+    if sys.argv[1:] == ["settings"]:
+        from settings import AGES
+        target = base / "0/options.conf"
+        admin = Settings(lambda method, **kw: rpc(0, method, **kw), lambda *a: None, target,
+                         Path(__file__).resolve().parents[1] / "options.json",
+                         active_plugins=lambda: {Path(p["name"]).name for p in
+                             rpc(0, "plugin", subcommand="list")["plugins"] if p["active"]},
+                         defaults={"alias":"Control-0","rgb":ids[0][:6]})
+        expected = {"log-prefix":"Control-TEST", "force-feerates":"1000/1100",
+                    "fetchinvoice-noconnect":True, "funder-fuzz-percent":7, "funder-fund-probability":35,
+                    "alias":"Mixed Case Ω", "rgb":"abc123", "min-emergency-msat":26000000,
+                    "htlc-minimum-msat":1000, "htlc-maximum-msat":12345678901234567,
+                    "max-dust-htlc-exposure-msat":40000000, "watchtime-blocks":145,
+                    "bitcoin-retry-timeout":65, "bitcoin-rpcclienttimeout":70,
+                    "commit-fee":110, "commit-feerate-offset":9, "commit-time":15,
+                    "invoices-onchain-fallback":True,"rescan":17, "log-level":"debug",
+                    "renepay-debug-mcf":True,"renepay-debug-payflow":True,
+                    "bwatch-poll-interval":35000, "xpay-user-layer":"Layer1,Layer2",
+                    "accept-htlc-tlv-type":"100002,100004","payment-fronting-node":ids[1],
+                    "experimental-shutdown-wrong-funding":True, "ignore-fee-limits":True,
+                    "allow-deprecated-apis":False, "experimental-bwatch":True}
+        with sqlite3.connect(":memory:") as db:
+            db.execute("create table jobs(body text)")
+            from types import SimpleNamespace
+            def change(k,v):
+                args=dict(action="setting",key=k,value=v)
+                scope=SimpleNamespace(owner=ids[0],channels={"test":dict(usable=True,peer=ids[1])})
+                token=admin.change(args,scope,db,safe=False)["id"]
+                admin.change(dict(args,id=token,confirm="ENABLE"),scope,db,safe=False)
+            change("bkpr-currency","usd")
+            change("bkpr-currency","")
+            for k in sorted(AGES):
+                change(k, 86400)
+                change(k, 0)
+            for k,v in expected.items():
+                print("saving", k)
+                change(k,v)
+        rpc(0,"stop")
+        procs[1].wait(timeout=30)
+        procs[1]=subprocess.Popen([cln,"--network=regtest","--lightning-dir="+str(base/"0")],
+                                  stdout=subprocess.DEVNULL)
+        wait(lambda: rpc(0,"getinfo")["id"] == ids[0], 80)
+        now={r["key"]:r["current"] for r in admin.view()}
+        assert rpc(0,"getinfo")["alias"]==expected["alias"]
+        diff={k:(v,now[k]) for k,v in expected.items() if str(now[k])!=str(v)}
+        assert not diff,diff
+        print("PASS isolated settings restart")
+        return
     mine(110)
-    for i in range(4):
+    for i in range(nodes):
         btc("sendtoaddress", rpc(i, "newaddr")["bech32"], "0.12")
     mine()
     for i, j in [(0, 1), (0, 2), (0, 3), (1, 3), (2, 3)]:
         rpc(i, "connect", id=ids[j], host="127.0.0.1", port=29001 + j)
 
+    for i in range(4, nodes):
+        rpc(0, "connect", id=ids[i], host="127.0.0.1", port=29001 + i)
+
     import bridge
 
-    sockpath = base / "0/regtest/lightning-rpc"
+    endpoint = base / "0/regtest/lightning-rpc"
 
     def primary(method, **args):
-        if method in ("close", "fundchannel", "multifundchannel", "splicein", "spliceout"):
-            return bridge.bounded_request(sockpath, (procs[1].pid, os.geteuid()), method, args)
+        if method in ("close", "fundchannel", "multifundchannel", "splicein", "spliceout", "wallet_batch"):
+            return bridge.bounded_request(endpoint, (procs[1].pid, os.geteuid()), method, args)
         return rpc(0, method, **args)
 
     from types import SimpleNamespace
@@ -177,9 +295,7 @@ disable-plugin=cln-lsps-service
         base / "0/options.conf",
         Path(__file__).resolve().parents[1] / "options.json",
     )
-    from contextlib import closing
-
-    with closing(sqlite3.connect(":memory:")) as db:
+    with sqlite3.connect(":memory:") as db:
         db.execute("create table jobs(body text)")
         for k, v in {
             "min-capacity-sat": 13000,
@@ -201,8 +317,21 @@ disable-plugin=cln-lsps-service
         assert info["network"] == "regtest" and info["id"] == ids[0]
         return info
 
+    def verify_change(change, height, block):
+        from decimal import Decimal
+        for key, amount in change.items():
+            output = btc("gettxout", *key.split(":"))
+            if (not output or output["bestblock"] != btc("getbestblockhash")
+                    or output["confirmations"] != height - block + 1
+                    or Decimal(str(output["value"])) * 100_000_000_000 != amount):
+                return False
+        return bool(change)
+
     def handle(action, **args):
-        return Manager(base, primary, identity, set(), None).handle(dict(action=action, **args))
+        controller = Manager(base, primary, identity, set(), None)
+        controller.verify_change = verify_change
+        controller.sync = lambda info: info["blockheight"] == btc("getblockcount")
+        return controller.handle(dict(action=action, **args))
 
     def execute(**args):
         q = handle("review", args=args)
@@ -228,13 +357,13 @@ disable-plugin=cln-lsps-service
 
     def normal():
         return all(
-            c["state"] == "CHANNELD_NORMAL" for i in range(4) for c in rpc(i, "listpeerchannels")["channels"]
+            c["state"] == "CHANNELD_NORMAL" for i in range(nodes) for c in rpc(i, "listpeerchannels")["channels"]
         )
 
     def opened(peers, partial=False):
         result = execute(
             kind="open",
-            partial=partial,
+            partial=partial, override_minimum=partial,
             connect_seconds=9,
             window=120,
             legs=[dict(peer=ids[i], sat=500000) for i in peers],
@@ -323,6 +452,139 @@ disable-plugin=cln-lsps-service
         print("PASS receive, repeated request, paid and hidden invoice")
         return
 
+    if sys.argv[1:] == ["pipeline"]:
+        from manager import TICK
+        from unittest.mock import patch
+        rpc(0, "multifundchannel", destinations=[dict(id=peer, amount=110000) for peer in ids[1:]])
+        mine(8)
+        wait(normal)
+        keys = [x["channel_id"] for x in rpc(0, "listpeerchannels")["channels"]]
+        with patch("manager.GROUP_SIZE", 2):
+            review = handle("review", args=dict(kind="splice", direction="in", ids=keys, sat=390000,
+                                                partial=True, adaptive=True))
+            assert review["plan"]["groups"] == [2, 2, 2]
+            result = handle("execute", id=review["id"], groups=[2,2,2], skip_verified=True,
+                            fallback=False, extra_fees=True)
+        for group in (2, 3):
+            previous = result["txid"]
+            wait(lambda: previous in btc("getrawmempool"))
+            assert not handle(TICK)
+            mine(1)
+            view = handle("view")
+            assert view["history"][0]["done"] == 0 and view["pending"]
+            result = handle(TICK)
+            assert result.get("txid") and result["count"] == 2, (result, handle("view")["history"][:3])
+            wait(lambda: result["txid"] in btc("getrawmempool"))
+            assert any(i["txid"] == previous for i in btc("getrawtransaction", result["txid"], 1)["vin"])
+            print("confirmed change spent in group", group)
+        mine(8)
+        wait(normal)
+        view = handle("view")
+        assert not view["pending"] and [j["done"] for j in view["history"][:3]] == [2,2,2]
+        assert all(c["capacity"] == 500000000 for c in view["channels"])
+        print("PASS three consecutive batch splices")
+        return
+
+    if sys.argv[1:] == ["adaptive"]:
+        from manager import TICK
+        from unittest.mock import patch
+        rpc(0, "multifundchannel", destinations=[dict(id=peer, amount=110000) for peer in ids[1:]])
+        mine(8)
+        wait(normal)
+        keys = [x["channel_id"] for x in rpc(0, "listpeerchannels")["channels"]]
+        review = handle("review", args=dict(kind="splice", direction="in", ids=keys, sat=390000,
+                                            partial=True, adaptive=True, fallback=True))
+        assert review["plan"]["groups"] == [3]
+        # Simulate one refusal before any write. Subsequent transactions use real regtest RPCs.
+        def refuse(method, **params):
+            if method == "wallet_batch":
+                raise ValueError("CLN dev-splice (-32602) refused")
+            return primary(method, **params)
+        controller = Manager(base, refuse, identity, set(), None)
+        controller.handle(dict(action="execute", id=review["id"], groups=[3], skip_verified=True,
+                               fallback=True, extra_fees=True))
+        assert not btc("getrawmempool")
+        def proof(self, job):
+            job["abort_peers"] = {job["plan"]["replacements"][0]["peer"]: "incompatible"}
+            return True
+        with patch.object(Manager, "verify_timeout", proof), patch("manager.time.time",return_value=time.time()+65):
+            result = handle(TICK)
+        assert result["count"] == 2 and result["txid"]
+        first = result["txid"]
+        wait(lambda: first in btc("getrawmempool"))
+        assert not handle(TICK)
+        mine(1)
+        view = handle("view")
+        assert view["history"][0]["done"] == 0 and view["pending"]
+        assert sum(c["state"] == "CHANNELD_AWAITING_SPLICE" for c in view["channels"]) == 2
+        assert not handle(TICK)
+        mine(8)
+        wait(normal)
+        view = handle("view")
+        assert view["history"][0]["done"] == 2 and not view["pending"]
+        assert sorted(c["capacity"] for c in view["channels"]) == [110000000,500000000,500000000]
+        print("PASS adaptive batch excludes refusing peer even with fallback")
+        return
+
+    if sys.argv[1:] in (["batch"], ["large-batch"]):
+        rpc(0, "multifundchannel", destinations=[dict(id=ids[i], amount=500000) for i in range(1, nodes)])
+        mine(8)
+        wait(normal)
+        keys = [x["channel_id"] for x in rpc(0,"listpeerchannels")["channels"]]
+        opening = sum(c["mining_sat"] for c in handle("view")["channels"])
+        for direction in ("in", "out"):
+            args = dict(kind="splice", direction=direction, ids=keys, sat=50000, partial=True)
+            if direction == "in":
+                stale = handle("review", args=dict(args, partial=False))
+                rpc(0, "disconnect", id=ids[1], force=True)
+                try:
+                    handle("execute", id=stale["id"])
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("Disconnected peer accepted")
+                assert not btc("getrawmempool")
+                rpc(0, "connect", id=ids[1], host="127.0.0.1", port=29002)
+                wait(lambda: all(c["peer_connected"] for c in rpc(0,"listpeerchannels")["channels"]))
+            rpc(0, "disconnect", id=ids[3], force=True)
+            print("reviewing", direction)
+            args["mitigation"] = dict(minimum=2, proven_only=direction=="out")
+            q = handle("review", args=args)
+            assert len(q["plan"]["omitted"]) == 1 and len(q["plan"]["ids"]) == nodes - 2
+            assert q["plan"]["omitted"][0]["reason"] == "offline"
+            from manager import TICK
+            groups = q["plan"].get("groups")
+            if groups:
+                assert groups == ([9, 8] if nodes == 19 else [2])
+            r = handle("execute", id=q["id"], **({"groups": groups} if groups else {}))
+            for n in groups or [2]:
+                print("batch result", r["status"], r.get("message"), r.get("count"))
+                assert r["status"] == "pending" and r["txid"]
+                wait(lambda: r["txid"] in btc("getrawmempool"))
+                assert not handle(TICK)
+                mine(8)
+                wait(normal)
+                v = handle("view")
+                assert v["history"][0]["done"] == n
+                fee = round(btc("getrawtransaction",r["txid"],2)["fee"]*1e11)
+                assert v["history"][0]["fee"] == fee
+                print("verified group",n,fee)
+                r = handle(TICK)
+            assert not r
+            rpc(0, "connect", id=ids[3], host="127.0.0.1", port=29004)
+            wait(normal)
+            v = handle("view")
+            assert not v["pending"]
+            assert all(x["capacity"] == (550000000 if direction=="in" and x["peer"] != ids[3] else 500000000) for x in v["channels"])
+            assert sum(x.get("splice_paid", 0) for x in v["channels"]) == sum(x["fee"] for x in v["history"])
+            e = earnings(primary, v["history"], ids[0], Manager(base, primary, identity, set(), None).snapshot())
+            print("opening and splice fees",opening,e["opening"], e["splice"], e["capital"])
+            assert e["capital"] == 500000000 * (nodes - 1) and e["opening"] == opening * 1000
+            assert e["splice"] == sum(x["fee"] for x in v["history"])
+            assert sum(c["mining_sat"] for c in v["channels"]) == opening
+        print("PASS multi-channel splice in/out and fee accounting")
+        return
+
     if sys.argv[1:] == ["splice"]:
         rpc(0, "fundchannel", id=ids[1], amount=500000)
         mine(8)
@@ -359,9 +621,13 @@ disable-plugin=cln-lsps-service
 
     rpc(3, "setconfig", config="min-capacity-sat", val="999999", transient=True)
     for peers in ([3], [3, 2]):
+        if len(peers) == 2:
+            preview = handle("review", args=dict(kind="open", partial=False,
+                             legs=[dict(peer=ids[i], sat=500000) for i in peers]))["plan"]
+            assert preview["total_sat"] == 500000 and preview["below_minimum"][0]["peer"] == ids[3]
         result = execute(
             kind="open",
-            partial=False,
+            partial=False, override_minimum=len(peers)>1,
             connect_seconds=9,
             window=120,
             legs=[dict(peer=ids[i], sat=500000) for i in peers],
@@ -405,11 +671,11 @@ disable-plugin=cln-lsps-service
     r = execute(**args)
     assert r["fee"] == estimate["fee"] <= estimate["maxfee"]
     assert r["status"] == "settled"
-    wait(lambda: all(not c.get("htlcs") for i in range(4) for c in rpc(i, "listpeerchannels")["channels"]))
+    wait(lambda: all(not c.get("htlcs") for i in range(nodes) for c in rpc(i, "listpeerchannels")["channels"]))
     r = execute(kind="balance", low=25, high=75, target=50, maxfee=100000)
     assert r["done"] >= 1
     # Drain a public middle edge out of sight of the managed node.
-    wait(lambda: all(not c.get("htlcs") for i in range(4) for c in rpc(i, "listpeerchannels")["channels"]))
+    wait(lambda: all(not c.get("htlcs") for i in range(nodes) for c in rpc(i, "listpeerchannels")["channels"]))
     (mid,) = rpc(1, "listpeerchannels", id=ids[3])["channels"]
     drain = mid["spendable_msat"] - 50000000
     inv = rpc(3, "invoice", amount_msat=drain, label="drain", description="isolated failure test", cltv=18)
@@ -431,7 +697,7 @@ disable-plugin=cln-lsps-service
         and not handle("view")["pending"]
     )
     assert any("Failed route" in x for x in r["details"])
-    wait(lambda: all(not c.get("htlcs") for i in range(4) for c in rpc(i, "listpeerchannels")["channels"]))
+    wait(lambda: all(not c.get("htlcs") for i in range(nodes) for c in rpc(i, "listpeerchannels")["channels"]))
     # Add a more expensive but liquid alternative via the fourth node.
     rpc(1, "connect", id=ids[2], host="127.0.0.1", port=29003)
     rpc(1, "fundchannel", id=ids[2], amount=500000)

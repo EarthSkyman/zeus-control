@@ -13,7 +13,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 from manager import Manager, NotSubmitted, Syncing
-from native import need, rejection
+from native import need, rejection, batch_script
 
 
 class NativeError(ValueError):
@@ -86,6 +86,7 @@ READS = {
     "feerates",
 }
 WRITES = {
+    "wallet_batch",
     "close",
     "splicein",
     "spliceout",
@@ -119,12 +120,19 @@ class Fault(ValueError):
 def bounded_request(path, scope, method, params, timeout=5):
     """Preserve safe diagnostics at the verified RPC boundary."""
     need(
-        method in READS | WRITES | {"getinfo"},
+        method in READS | WRITES | {"getinfo"}
+        or (method == "check" and params.get("command_to_check") == "stfu_channels"
+            and set(params) == {"command_to_check", "channel_ids"})
+        or (method=="plugin" and params=={"subcommand":"list"})
+        or (method=="newaddr" and params=={"addresstype":"bech32"}),
         "Unsupported method",
     )
+    if method == "wallet_batch":
+        params = {"script_or_json": batch_script(**params)}
+        method = "dev-splice"
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(
-            {"connect": timeout, "waitsendpay": 16, "splicein": 90, "spliceout": 90}.get(method, 38)
+            {"connect": timeout, "waitsendpay": 16, "splicein": 90, "spliceout": 90, "dev-splice": 180}.get(method, 38)
         )
         sock.connect(str(path))
         need(
@@ -207,7 +215,35 @@ def check_node(info, pin):
     )
 
 
-def enroll(path, pin=None, address=None):
+def synchronized(path,scope,info):
+    try:
+        chain = bounded_request(path, scope, "getchaininfo", {})
+        h = info["blockheight"]
+        return (
+            chain["chain"] == "main"
+            and chain["ibd"] is False
+            and h == chain["headercount"] == chain["blockcount"] > 961640
+            and not any(k.startswith("warning") for k in info)
+            and -7200 < time.time() - tip_time(path, scope, h, int(time.time() // 60)) < 10800
+        )
+    except (ValueError, KeyError, TypeError, OSError):
+        return False
+
+def discover(cfg):
+    import integration
+    path = Path(cfg["socket"])
+    scope = credentials(path)
+    need(scope[1]==cfg["uid"], "RPC owner changed.")
+    info = bounded_request(path,scope,"getinfo",{})
+    check_node(info,cfg["node"])
+    configs = bounded_request(path,scope,"listconfigs",{})["configs"]
+    try:
+        return integration.target(path,scope,info["network"],configs)
+    except OSError:
+        return None
+
+
+def enroll(path, pin=None, address=None, *, create=False):
     scope = credentials(path)
     info = bounded_request(path, scope, "getinfo", {})
     check_node(info, info["id"] if pin is None else pin)
@@ -217,16 +253,21 @@ def enroll(path, pin=None, address=None):
     ]
     if not address:
         address = next((x.get("bech32") for x in rows if x.get("bech32")), None)
+    if not address and create:
+        need(synchronized(path,scope,info), "Wait for CLN synchronization.")
+        address = bounded_request(path,scope,"newaddr",{"addresstype":"bech32"})["bech32"]
+        rows = bounded_request(path,scope,"listaddresses",{"address":address})["addresses"]
     need(
-        address
+        (not address and not create) or (address
         and re.fullmatch("bc1q[a-z0-9]{38,60}", address)
-        and any(x.get("bech32") == address for x in rows),
+        and any(x.get("bech32") == address for x in rows)),
         "Provide a CLN-owned bech32 address. Generate one with lightning-cli newaddr if needed.",
     )
-    return dict(socket=str(path), uid=scope[1], node=info["id"], address=address)
+    return dict(socket=str(path), uid=scope[1], node=info["id"], address=address,
+                defaults={"alias":info["alias"], "rgb":info.get("color",info["id"][:6])})
 
 
-def site(cfg, home):
+def site(cfg, home, *, checking=False):
     path = Path(cfg["socket"])
     scope = credentials(path)
     need(scope[1] == cfg["uid"], "RPC owner changed.")
@@ -237,18 +278,7 @@ def site(cfg, home):
         return info
 
     def sync(info):
-        try:
-            chain = bounded_request(path, scope, "getchaininfo", {})
-            h = info["blockheight"]
-            return (
-                chain["chain"] == "main"
-                and chain["ibd"] is False
-                and h == chain["headercount"] == chain["blockcount"] > 961640
-                and not any(k.startswith("warning") for k in info)
-                and -7200 < time.time() - tip_time(path, scope, h, int(time.time() // 60)) < 10800
-            )
-        except (ValueError, KeyError, TypeError, OSError):
-            return False
+        return synchronized(path,scope,info)
 
     def guard(method, params):
         need((home / "enabled").is_file(), "Management disabled.")
@@ -260,6 +290,7 @@ def site(cfg, home):
             "multifundchannel",
             "splicein",
             "spliceout",
+            "wallet_batch",
             "restart",
             "close",
         ):
@@ -314,7 +345,7 @@ def site(cfg, home):
     checkpoint(path, scope, path.stat().st_ino)
     address = cfg["address"]
     need(
-        any(x.get("bech32") == address for x in rpc("listaddresses", address=address)["addresses"]),
+        (checking and not address) or (address and any(x.get("bech32") == address for x in rpc("listaddresses", address=address)["addresses"])),
         "Receiving address no longer verified.",
     )
     from settings import Settings
@@ -322,6 +353,24 @@ def site(cfg, home):
     manager = Manager(home, rpc, identity, [], address)
     manager.sync = sync
     manager.guarded = guarded
+    import recovery
+    def idle(ids):
+        result = bounded_request(path, scope, "check", dict(command_to_check="stfu_channels", channel_ids=ids))
+        return result == {"command_to_check": "stfu_channels"}
+    recovery.configure(manager, scope, idle)
+    import integration
+    options = home/"options.conf" if cfg.get("manage_options") else None
+    plugin_site = active = defaults = None
+    if cfg.get("include_config") and options:
+        dest = Path(cfg["include_config"])
+        conf = rpc("listconfigs")["configs"]
+        current = identity()
+        need(integration.target(path,scope,current["network"],conf)==dest and
+             dest.read_text().splitlines().count("include "+str(options))==1,
+             "CLN configuration changed. Check the managed include.")
+        plugins = bounded_request(path,scope,"plugin",{"subcommand":"list"})["plugins"]
+        active,plugin_site = integration.inventory(scope,plugins,conf,options)
+        defaults = cfg.get("defaults",{"alias":current["alias"],"rgb":current.get("color",cfg["node"][:6])})
     manager.settings = Settings(
         rpc,
         guard,
@@ -329,5 +378,6 @@ def site(cfg, home):
         BASE / "options.json",
         cfg.get("service"),
         scope[0],
+        defaults=defaults, plugin_site=plugin_site, active_plugins=(lambda:active) if active is not None else None,
     )
     return manager

@@ -3,25 +3,131 @@
 <title>Zeus Control</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
 <body>
+<div id="guideBubble" role="tooltip" hidden></div>
 <dialog id="login"><form method="dialog" id="auth"><h2>Zeus Control</h2>
 <label class="field">Access token<input id="access" type="password" autocomplete="off" required maxlength="43" minlength="43"></label>
 <p id="authHint">Use the token file in your installation directory.</p>
 <button type="submit">Sign in</button></form></dialog>
 <header><div class="wrap top">
-<div class="brand"><svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#074c40"/><path d="M12 9h18l-9 10h7L12 33l6-11h-7l10-10H11z" fill="#98f1c2"/></svg> Zeus <span>Control</span></div>
-<nav aria-label="Main"><button data-tab="treasury" class="selected">Treasury</button><button data-tab="channels">Our channels</button><button data-tab="nodes">Available nodes</button><button data-tab="settings">Node Settings</button></nav>
+<button id="mode" class="brand" type="button" title="Switch to Zeus Advanced"><svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#074c40"/><path d="M12 9h18l-9 10h7L12 33l6-11h-7l10-10H11z" fill="#98f1c2"/></svg> Zeus <span id="modeName">Control</span><svg aria-hidden="true" width="15" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button>
+<button type="button" id="menuOpen" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="drawer"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+<div id="rail">
+
+<div class="railTitle">Navigation</div><nav aria-label="Main"><button data-tab="treasury" class="selected"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6H5a2 2 0 0 1 0-4h13v4M3 4v14a2 2 0 0 0 2 2h15v-5M21 10h-5a2.5 2.5 0 0 0 0 5h5z"/></svg>Treasury</button><details id="networkNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V5m-6 11 4-4m4 0 4 4M9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></svg>Lightning</summary><button data-tab="channels">Our channels</button><button data-tab="nodes">Available nodes</button><button data-tab="map">Network Map</button></details>
+<details id="automationNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5M13 8l-3 5h4l-3 4"/></svg>Automations</summary><button data-tab="automation">Auto Rebalance</button><button data-tab="statistics">Statistics</button></details>
+<button data-tab="settings"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M7 3h4v6H7zM13 15h4v6h-4z"/></svg>Node Settings</button></nav>
+<div class="railTitle preferences">Preferences</div>
 <div id="units" role="group" aria-label="Amount unit"><button data-unit="sat" aria-pressed="true">sat</button><button data-unit="XBT" aria-pressed="false">XBT</button></div>
 <button type="button" id="theme" role="switch" aria-label="Dark mode" aria-checked="false" title="Dark mode"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg><span>Dark mode</span></button>
+<button type="button" id="guide" role="switch" aria-checked="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .4-1 1-1 2m0 2v2"/></svg>Guide</button>
 <button id="safety" disabled>Safe Mode …</button>
 <div class="node"><i id="dot"></i><div><b id="name">Connecting</b><small id="network">Verifying CLN</small></div></div>
-</div></header>
+</div></div></header>
+<dialog id="drawer" aria-label="Navigation"><button type="button" id="menuClose" aria-label="Close navigation">×</button></dialog>
 <main class="wrap">
 <div class="heading"><div><h1 id="title">Treasury</h1><p id="subtitle">Loading native wallet and channels…</p></div>
 <div class="refresh"><small id="updated"></small><button id="refresh" title="Refresh now" aria-label="Refresh now">↻</button></div></div>
 <div id="alert" role="status" hidden></div>
 <section id="settings" hidden><div class="panel prefs">
-<div class="toolbar"><input id="filter" type="search" placeholder="Search settings" aria-label="Search settings"><select id="group" aria-label="Filter settings"><option>All settings</option><option>Live</option><option>Startup</option><option>Advanced</option><option>Pending</option><option>Read only</option><option>Build only</option></select><button id="restart">Restart CLN</button></div>
-<p id="settingsHint"></p><div id="options"></div></div></section>
+<div class="toolbar"><input id="filter" type="search" placeholder="Search settings" aria-label="Search settings"><select id="group" aria-label="Filter settings"><option>All settings</option><option>Editable</option><option>Live</option><option>Startup</option><option>Advanced</option><option>Bundled plugins</option><option>Pending</option><option>Read only</option><option>Safe Mode locked</option><option>Plugin unavailable</option><option>Developer</option><option>Maintenance</option><option>Protected</option></select><button id="restart">Restart CLN</button></div>
+<p id="settingsHint"></p><div id="bundleList"></div><div id="options"></div></div></section>
+<section id="networkMap" hidden>
+<div class="panel mapPanel">
+ <div class="mapToolbar">
+  <div class="mapTabs" role="group" aria-label="Map time"><button id="mapLive" aria-pressed="true">Live</button><button id="mapHistoric" aria-pressed="false">Historic</button></div>
+  <div id="mapLayoutLabel"><label for="mapLayoutMode">Layout</label><select id="mapLayoutMode">
+  <option value="capacity">Capacity</option><option value="centrality">Centrality</option><option value="connectivity">Connectivity</option><option value="profit">Profitability</option><option value="force">Force-directed</option>
+ </select></div>
+ <div id="mapCenterLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapCenter" checked>Center my node</label></div>
+ <div id="mapDates" hidden><select id="mapDay" aria-label="Snapshot day"></select><select id="mapTime" aria-label="Snapshot time"></select></div>
+  <form id="mapSearch"><input type="search" aria-label="Find node by name or key" list="mapNames" placeholder="Find alias or public key" autocomplete="off" required><datalist id="mapNames"></datalist><button>Find</button></form>
+  <button id="mapPrefs" aria-expanded="false" aria-controls="mapOptions">Map settings</button>
+ </div>
+ <form id="mapOptions" hidden>
+  <label>Refresh interval (minutes)<input id="mapMinutes" type="number" min="15" max="1440" required></label>
+  <label>Offline after (cycles)<input id="mapThreshold" type="number" min="1" max="168" required></label>
+  <button class="solid">Save settings</button>
+ </form>
+ <div id="mapNotice" role="status" hidden></div>
+ <div class="mapLayout">
+  <div id="mapStage">
+   <canvas id="mapCanvas" aria-label="Network graph. Search or use the peer list to select nodes. Arrow keys pan, plus and minus zoom." tabindex="0"></canvas>
+   <div class="mapZoom"><button id="mapPlus" aria-label="Zoom in">+</button><button id="mapMinus" aria-label="Zoom out">−</button><button id="mapFit">Fit</button><button id="mapHome">My node</button><button id="mapReset" title="Clear manually dragged positions for this layout">Reset layout</button></div>
+   <div id="mapLegend"></div>
+  </div>
+  <aside id="mapInfo" aria-label="Network details"></aside>
+ </div>
+ <div class="mapFoot"><span id="mapStamp"></span><span id="mapCriterion"></span><span>Drag to pan · Scroll to zoom · Select a node to explore</span></div>
+</div>
+</section>
+<section id="market" hidden>
+<section class="panel">
+<div class="kicker marketTools"><h3>Statistics filters</h3>
+<label>Period <select id="marketDays"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="180">Last 180 days</option></select></label>
+<label>Rebalances <select id="marketSource"><option value="all">All sources</option><option value="simple">Simple</option><option value="manual">Manual</option><option value="advanced">Advanced</option></select></label>
+</div>
+<small role="status" id="marketState"></small>
+</section>
+<div id="marketGroups"></div>
+</section>
+<section id="automation" hidden>
+<section class="panel" id="autoStats" aria-labelledby="autoStatsTitle">
+<div class="kicker"><h3 id="autoStatsTitle">Aggregate statistics</h3><label class="period">Period
+<select id="statsPeriod"><option value="week">Last 7 days</option><option value="24h">Last 24 hours</option><option value="day">Specific day</option></select>
+<input type="date" id="statsDay" hidden aria-label="Statistics date in local time"></label></div>
+<div class="forwardMetrics" id="autoMetrics"></div>
+<small id="autoPending"></small>
+<div id="balanceBand">
+<div class="kicker"><h3>Channel balance</h3><small id="bandScope"></small></div>
+<div id="bandBar" aria-hidden="true"></div>
+<div class="bandCounts"><span id="inBand"></span><span id="outBand"></span></div>
+</div>
+</section>
+<form id="autoForm" class="panel">
+<div class="autoHead">
+<h2><button type="button" id="simpleFold" aria-expanded="false" aria-controls="simpleBody">Simple rebalance</button></h2>
+<label class="autoSwitch"><input id="enabled" type="checkbox" role="switch" aria-label="Simple rebalance" disabled><span>Off</span></label></div>
+<div id="simpleBody" hidden>
+<div class="scheduleRow"><label class="field">Execution interval (minutes)<input id="interval" required type="number" value="15" min="1" max="1440" step="1"></label>
+<fieldset class="timing"><legend>Schedule</legend>
+<label><input type="radio" name="timing" id="sequential" checked>Sequential</label>
+<label><input type="radio" name="timing" id="fixed">Fixed</label>
+<small>Wait after each run finishes.</small><small>Keep fixed times and skip missed runs.</small></fieldset></div>
+<p class="scheduleNote">When on, Zeus attempts circular payments on all eligible channels, even with the dashboard closed. Fee limits apply per run. Switching off stops new attempts.</p>
+<div class="scheduleNext">Next scheduled execution <strong id="nextExecution" role="status">—</strong></div>
+<p id="lastCheck"></p><div id="autoFields"></div>
+<div class="autoActions"><small id="saveNote" role="status"></small><button type="submit" class="solid" id="saveProfile">Save settings</button></div>
+</div></form>
+<details class="panel" id="economic">
+<summary>Advanced rebalance <span id="ecoMode">Checking…</span></summary>
+<div class="ecoTools">
+<div class="ecoModes" role="group" aria-label="Advanced operating mode">
+<button type="button" data-mode="off">Off</button>
+<button type="button" data-mode="simulation">Simulation</button>
+<button type="button" data-mode="automatic">Automatic</button>
+</div><small id="ecoSchedule"></small></div>
+<p id="ecoDescription"></p>
+<div id="ecoNotice" role="status"></div>
+<div id="ecoReady" hidden>
+<div class="ecoTools"><small>Simulate now only produces a forecast.</small><button type="button" class="solid" id="ecoRun">Simulate now</button></div>
+<div id="ecoResults"></div>
+<form id="ecoForm">
+<details id="ecoOptions"><summary>Economic settings</summary>
+<div id="ecoInputs"></div>
+<div class="ecoTools"><button type="button" id="ecoReset">Restore defaults</button><small id="ecoDirty"></small><button class="solid" type="submit" id="ecoSave">Save settings</button></div>
+</details>
+</form>
+<details id="ecoLab"><summary>Scenario lab</summary>
+<p>Fictional 1M sat channels. The receiver starts with 100,000 sat spendable and earns 500 ppm. It forwards 5M sat over the lookback, or 500,000 sat in the single-forward case. The donor has 900,000 sat spendable. No previous fees or live routes are used.</p>
+<div class="ecoTools"><small>Uses the settings currently in the form, including unsaved edits.</small><button type="button" id="ecoTest">Test scenarios</button></div>
+<div id="ecoCases"></div></details>
+<details><summary>Automatic payments</summary><div id="ecoPayments"></div></details>
+<details><summary>Forecast history</summary><div id="ecoHistory"></div></details>
+</div></details>
+<details class="panel runLog" data-outcome="settled"><summary>Successful execution logs</summary><div></div></details>
+<details class="panel runLog" data-outcome="failed"><summary>Failed execution logs</summary><div></div></details>
+<details class="panel runLog" data-outcome="unresolved"><summary>Unresolved attempts logs</summary><div></div></details>
+</section>
 <section id="treasury"></section>
 <section id="tablePage" hidden>
 <section id="forwarding" class="panel" aria-label="Forwarding statistics" hidden></section>
@@ -30,6 +136,7 @@
 <label class="search"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg><input id="search" type="search" aria-label="Search alias or key" placeholder="Search alias or key"></label>
 <div class="tools"><button id="balance">Rebalance all</button><button id="subset">Rebalance selected</button><button id="policy">Edit fees</button>
 <label class="size"><input id="size" type="number" min="1" step="1" value="500000" required aria-label="Channel size in sat"> <span id="sizeUnit">sat / channel</span></label>
+<label class="choice" id="minimumOption" hidden><input type="checkbox" id="overrideMinimum" autocomplete="off"> Override minimum</label>
 <label class="choice" id="partialOption" hidden><input type="checkbox" id="partial" checked> Allow partial batch</label>
 <details id="connectionLimits" hidden><summary>Connection limits</summary>
 <label class="field">Per peer (1–20 seconds)<input id="connectSeconds" type="number" min="1" max="20" required value="5"></label>

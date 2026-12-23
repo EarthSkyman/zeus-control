@@ -22,7 +22,8 @@ _MINIMUM = re.compile(
     r"\b(?:min(?:imum)?[ _-]+(?:chan(?:nel)?[ _-]+)?(?:size|capacity|funding(?: amount)?|channel(?: amount)?)"
     r"|(?:channel size|funding amount|channel capacity|channel)\s+(?:must be at least|below minimum)"
     r"|(?:chan(?:nel)?|funding)[^.!?\n]{0,80}?\b(?:below (?:the )?minimum|minimum|required minimum))"
-    r"\s*(?:is|of|:|=)?\s*" + _SATS,
+    r"\s*(?:is|of|:|=)?\s*(?:" + _SATS +
+    r"|([0-9]{1,8})(?:\.([0-9]{1,8}))?\s*(?:BTC|XBT)\b(?!\s*/))",
     re.I,
 )
 
@@ -69,7 +70,12 @@ def rejection(error):
     elif "minimum_sat" not in result and not re.search(r"dust|feerate|htlc|reserve|fee rate", msg, re.I):
         match = _MINIMUM.search(msg)
         if match:
-            result.update(usable=False, minimum_sat=int(match[1].replace(",", "")))
+            # Parse only the stated threshold, with exact eight-place coin units.
+            if match[1] is not None:
+                minimum = int(match[1].replace(",", ""))
+            else:
+                minimum = int(match[2]) * 100_000_000 + int((match[3] or "").ljust(8, "0"))
+            result.update(usable=False, minimum_sat=minimum)
     if not 0 < result.get("minimum_sat", 1) <= 2100000000000000:
         result.pop("minimum_sat", None)
         result.pop("usable", None)
@@ -101,6 +107,7 @@ def capabilities(rpc):
     )
     return dict(
         close=has("close", "id unilateraltimeout"),
+        batch_splice=has("dev-splice", "script_or_json dryrun"),
         splicein=has("splicein", "channel amount"),
         spliceout=has("spliceout", "channel amount destination"),
         connect=has("connect", "id"),
@@ -140,7 +147,40 @@ def txfee(tx, coins):
     return diff // 1000
 
 
-def original_output(c, output, moves, txs, coins, height):
+def shared_splices(moves, txs, coins):
+    """Match every old and replacement output before tracing a shared wallet splice."""
+    groups = defaultdict(list)
+    for m in moves or []:
+        if m["primary_tag"] == "channel_close" and "splice" in m.get("extra_tags", []):
+            groups[m.get("spending_txid")].append(m)
+    result = {}
+    for h, closed in groups.items():
+        if not h or len(closed) < 2 or h not in txs:
+            continue
+        tx = txs[h]
+        old = {m["utxo"]: m for m in closed}
+        opened = [m for m in moves if m["primary_tag"] == "channel_open" and m["utxo"].startswith(h + ":")]
+        new = {m["account_id"]: m for m in opened}
+        inputs = {point(i) for i in tx["inputs"]}
+        values = {h + ":" + str(o["index"]): o["amount_msat"] for o in tx["outputs"]}
+        if (len(old) != len(closed) or len(inputs) != len(tx["inputs"]) or not old.keys() <= inputs
+                or len(values) != len(tx["outputs"]) or len(new) != len(closed) or len(opened) != len(new)
+                or set(new) != {m["account_id"] for m in closed}
+                or any(m["blockheight"] != tx["blockheight"] for m in closed + opened)
+                or any(values.pop(m["utxo"], None) != m["output_msat"] for m in opened)):
+            continue
+        extra = inputs - old.keys()
+        if any(k not in coins for k in extra) or any(
+                coins.get(k, {}).get("amount_msat") != v for k, v in values.items()):
+            continue
+        deltas = [new[m["account_id"]]["output_msat"] - m["output_msat"] for m in closed]
+        fee = sum(coins[k]["amount_msat"] for k in extra) - sum(values.values()) - sum(deltas)
+        if fee >= 0 and not fee % 1000 and all(d and (d > 0) == bool(extra) for d in deltas):
+            result[h] = {m["utxo"]: new[m["account_id"]]["utxo"] for m in closed}
+    return result
+
+
+def original_output(c, output, moves, txs, coins, height, shared=None):
     """Trace splice lineage only with matching CLN account and confirmed transaction evidence."""
     if not output or c.get("opener") != "local":
         return None
@@ -185,6 +225,10 @@ def original_output(c, output, moves, txs, coins, height):
             or inputs.count(prev["utxo"]) != 1
         ):
             return None
+        if shared and shared.get(h, {}).get(prev["utxo"]) == current:
+            local -= value - prev["output_msat"]
+            current, value = prev["utxo"], prev["output_msat"]
+            continue
         # For a local splice the channel principal changes by the wallet-funded
         # delta (or the amount removed plus fee). Never count the new outpoint
         # as another opening. Reject mixed or unrecognized inputs and outputs.
@@ -241,6 +285,18 @@ def closure_state(channel, output, moves, txs, coins, height):
     return "unresolved"
 
 
+def peer_only_splice(c):
+    """Require CLN's direction and local contribution for the current splice."""
+    changes, pending = c.get("state_changes"), c.get("inflight")
+    if (c.get("state") != "CHANNELD_AWAITING_SPLICE"
+            or not isinstance(changes, list) or not changes or not isinstance(changes[-1], dict)
+            or not isinstance(pending, list) or len(pending) != 1 or not isinstance(pending[0], dict)):
+        return False
+    last, delta = changes[-1], pending[0].get("splice_amount")
+    return (last.get("old_state") == "CHANNELD_NORMAL" and last.get("new_state") == c["state"]
+            and last.get("cause") == "remote" and type(delta) is int and delta == 0)
+
+
 class Snapshot:
     def __init__(self, rpc, info, excluded):
         self.info = info
@@ -263,6 +319,9 @@ class Snapshot:
         nodes = rpc("listnodes")["nodes"]
         self.peers = directory(nodes, self.edges, self.connected, {c["peer_id"] for c in rows}, self.owner)
         self.channels = {}
+        self.splice_candidates = {c["channel_id"]: c["inflight"][0] for c in rows
+                                  if c.get("channel_id") and c.get("state") == "CHANNELD_AWAITING_SPLICE"
+                                  and len(c.get("inflight") or []) == 1}
         self.openings = {}
         self.opening_costs = {}
         try:
@@ -270,6 +329,7 @@ class Snapshot:
         except (ValueError, KeyError, OSError):
             # Incomplete history cannot establish a replacement outpoint or lifetime earnings.
             self.moves = None
+        shared = shared_splices(self.moves, self.txs, self.coins)
         accounts = defaultdict(list)
         for move in self.moves or []:
             accounts[move.get("account_id")].append(move)
@@ -314,6 +374,7 @@ class Snapshot:
                 htlcs=len(c.get("htlcs", [])),
                 confirmed=0 < (self.txs.get(txid, {}).get("blockheight") or 0) <= info["blockheight"],
                 inflight=bool(c.get("inflight")),
+                peer_only_splice=peer_only_splice(c),
                 splice_supported=local_splice and supports_splice(links.get(peer, {}).get("features")),
                 usable=bool(not closure and active and scid and policy and not c.get("inflight")),
                 policy=policy,
@@ -332,7 +393,7 @@ class Snapshot:
             )
             if txid and c.get("opener") == "local":
                 original = original_output(
-                    c, output, accounts[cid], self.txs, self.coins, info["blockheight"]
+                    c, output, accounts[cid], self.txs, self.coins, info["blockheight"], shared
                 )
                 if original:
                     output, total = original
@@ -366,7 +427,8 @@ class Snapshot:
         by_scid = {c["scid"]: c for c in self.channels.values() if c["scid"]}
         self.forwards = Counter()
         self.routing = dict(revenue=0, volume=0)
-        for f in rpc("listforwards")["forwards"]:
+        self.forward_history = rpc("listforwards")["forwards"]
+        for f in self.forward_history:
             status = f["status"]
             self.forwards[status] += 1
             # Include historical short IDs, even after a splice or closure.
@@ -469,3 +531,16 @@ def funding(snapshot, legs, partial=False):
                 fee=estimated * 1000,
             )
     raise ValueError("Insufficient confirmed, unreserved wallet funds including mining fees.")
+
+def batch_script(ids, direction, sat, rate):
+    """Only deterministic wallet splices. No user-provided CLN script or destination."""
+    need(isinstance(ids, list) and 2 <= len(ids)
+         and all(isinstance(k, str) and re.fullmatch("[0-9a-f]{64}", k) for k in ids)
+         and len(set(ids)) == len(ids), "Invalid channel IDs.")
+    need(direction in ("in", "out"), "Invalid direction.")
+    number(rate, 1)
+    number(sat, 1, 2_100_000_000_000_000 // len(ids))
+    total = sat * len(ids)
+    if direction == "in":
+        return "; ".join([f"wallet -> {total}sat+fee@{rate}"] + [f"{sat}sat -> {k}" for k in ids])
+    return "; ".join([f"{k} -> {sat}sat" for k in ids] + [f"100%-fee@{rate} -> wallet"])
