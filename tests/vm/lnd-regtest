@@ -44,7 +44,7 @@ if test "${ZEUS_LAB_PEERS:-}" = 1; then
  done
 fi
 touch dashboard/enabled
-python3 -IBS - <<'PY'
+python3 -uIBS - <<'PY'
 import os,sys,json,time
 from pathlib import Path
 sys.path.insert(0,"/usr/lib/zeus-control")
@@ -59,8 +59,9 @@ try:client.identity()
 except ValueError:pass
 else:raise AssertionError("regtest accepted by production guard")
 original=lnd.Client.call
-# Substitute only chain identification and graph readiness in this offline lab.
+# Substitute chain identification, graph readiness and a deterministic fee in this offline lab.
 def lab(self,path,*a,**kw):
+    if path.startswith('/v2/wallet/estimatefee/'):return dict(sat_per_kw=1000)
     if path.startswith('/v2/chainkit/blockhash'):
         path='/v2/chainkit/blockhash?block_height=1'
     r=original(self,path,*a,**kw)
@@ -85,7 +86,15 @@ if os.environ.get("ZEUS_LAB_PEERS")=="1":
     x=manager.client
     s=manager.snapshot()
     assert len(s.connected)==2 and s.wallet
-    result=x.guarded("multifundchannel",dict(destinations=[dict(id=k,amount=500000) for k in s.connected],feerate="1000perkw"),lambda:None)
+    def execute(**args):
+        review=manager.handle(dict(action="review",args=args))
+        result=manager.handle(dict(action="execute",id=review["id"],**({"confirm":"CLOSE"} if args["kind"]=="close" else {})))
+        assert result.get("txid"),result.get("message")
+        return result
+    def settled():
+        job=manager.handle(dict(action="view"))["history"][0]
+        assert job["status"]=="settled",job.get("message")
+    result=execute(kind="open",legs=[dict(peer=k,sat=500000) for k in s.connected])
     assert len(result["txid"])==64
     pending=manager.snapshot()
     assert len(pending.channels)==2
@@ -99,6 +108,7 @@ if os.environ.get("ZEUS_LAB_PEERS")=="1":
         if sum(c["usable"] for c in s.channels.values())==2:break
     assert len(s.channels)==2 and all(c["usable"] for c in s.channels.values()), [(c["state"],c["policy"]) for c in s.channels.values()]
     assert len(manager.handle(dict(action="view"))["channels"])==2
+    settled()
     print("Funded channels OK")
     if os.environ.get("ZEUS_LAB_TRIANGLE")=="1":
         from graph import circular
@@ -119,6 +129,16 @@ if os.environ.get("ZEUS_LAB_PEERS")=="1":
         for t in range(50):
             s=manager.snapshot()
             keys={c["peer"]:k for k,c in s.channels.items()}
+            if t>=5 and not any(e["source"]==a and e["destination"]==b for e in s.edges):
+                remote=peer(1,"describegraph")
+                for e in remote["edges"]:
+                    if {e["node1_pub"],e["node2_pub"]}!={a,b}:continue
+                    p=e["node1_policy" if e["node1_pub"]==a else "node2_policy"]
+                    if not p:continue
+                    s.edges.append(dict(public=True,active=not p["disabled"],source=a,destination=b,short_channel_id=lnd.scid(e["channel_id"]),
+                     amount_msat=int(e["capacity"])*1000,base_fee_millisatoshi=int(p["fee_base_msat"]),fee_per_millionth=int(p["fee_rate_milli_msat"]),
+                     htlc_minimum_msat=int(p["min_htlc"]),htlc_maximum_msat=int(p["max_htlc_msat"]),delay=p["time_lock_delta"]))
+                    print("Used peer graph")
             try:q=circular(s.owner,s.channels,s.edges,keys[a],keys[b],10000000,set())
             except ValueError:
                 time.sleep(1)
@@ -134,19 +154,21 @@ if os.environ.get("ZEUS_LAB_PEERS")=="1":
         x.guarded("setchannel",dict(id=keys[a],feebase=1050,feeppm=23),lambda:None)
         assert manager.snapshot().channels[keys[a]]["ppm"]==23
         print("Fee policy OK")
-        q=x.estimate(keys[a],"in",50000,1000)
-        r=x.guarded("splicein",dict(channel=keys[a],amount="50000",rate=1000,quote=q),lambda:None)
+        r=execute(kind="splice",id=keys[a],direction="in",sat=50000)
         assert r["txid"]
         time.sleep(2)
-        mine()
+        btc("generatetoaddress","40",btc("getnewaddress"))
+        time.sleep(4)
         for t in range(30):
             if manager.snapshot().channels[keys[a]]["capacity"]==550000000:break
             time.sleep(1)
         else:raise AssertionError("Splice not confirmed")
+        settled()
         print("Single splice OK")
-        r=x.guarded("close",dict(id=keys[b]),lambda:None)
+        r=execute(kind="close",id=keys[b])
         mine()
-        assert r["txids"][0] in [c["closing_tx_hash"] for c in x.call("/v1/channels/closed")["channels"]]
+        settled()
+        assert r["txid"] in [c["closing_tx_hash"] for c in x.call("/v1/channels/closed")["channels"]]
         print("Cooperative close OK")
 vault.ROOT=home
 vault.POLICY=home/"backup.json"

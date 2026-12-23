@@ -71,8 +71,15 @@ def rate(policy):
     )
 
 
+FINAL_CLTV = 24  # Lightning Fork routing.MinCLTVDelta
+
+
 def route(hops, height, secret):
     first, last = hops[0], hops[-1]
+    # Preserve the three-block safety margin and every intermediate delta.
+    padding = max(0, FINAL_CLTV + 3 - last["delay"])
+    need(first["delay"] + padding <= 2016, "Route exceeds the timelock limit.")
+    height += padding
     result = []
     for i, hop in enumerate(hops):
         forward = hops[min(i + 1, len(hops) - 1)]
@@ -583,7 +590,7 @@ class Client:
                     memo=p["label"] + "\n" + p["description"],
                     value_msat=str(p["amount_msat"]),
                     expiry=str(p["expiry"]),
-                    cltv_expiry=str(p.get("cltv", 40)),
+                    cltv_expiry=str(max(FINAL_CLTV, p.get("cltv", 40))),
                 ),
             )
             return dict(

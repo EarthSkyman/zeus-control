@@ -132,7 +132,7 @@ class LightningFork(unittest.TestCase):
         self.assertEqual(sum(int(h["fee_msat"]) for h in r["hops"]), q["fee"])
         self.assertEqual(lnd.scid(r["hops"][-1]["chan_id"]), "980000x1x2")
         self.assertEqual(r["hops"][-1]["mpp_record"]["total_amt_msat"], "10000000")
-        self.assertEqual(r["hops"][-1]["expiry"], 990021)
+        self.assertEqual(r["hops"][-1]["expiry"], 990027)
         with self.assertRaises(lnd.NotSubmitted):
             self.x.guarded("sendpay", dict(route=[dict(id=B)]), self.fail)
         self.assertFalse(self.x.sent)
@@ -205,3 +205,49 @@ class LightningFork(unittest.TestCase):
         self.assertEqual(len(lnd.failures(self.home, A)), 1)
         self.assertEqual(lnd.failures(self.home, B), [])
         self.assertEqual(self.m.handle(dict(action="view"))["forwards"]["failed"], 1)
+
+
+class GuidedSetup(unittest.TestCase):
+    def test_local_knots(self):
+        from unittest.mock import patch
+        import backend, provision
+
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            (home / ".cookie").write_text("__cookie__:local-test")
+            args = dict(confirm=True, alias="Node A", datadir=d, port="8332", network="local")
+            info = dict(chain="main", initialblockdownload=False, pruned=False, blocks=961641)
+            publishers = [
+                dict(type="pubrawblock", address="tcp://127.0.0.1:28332"),
+                dict(type="pubrawtx", address="tcp://127.0.0.1:28333"),
+            ]
+
+            def replies(*items):
+                conn.return_value.getresponse.return_value.read.side_effect = [
+                    json.dumps({"result": r}).encode() for r in items
+                ]
+
+            with (
+                patch.object(Path, "home", return_value=home),
+                patch.object(Path, "is_file", return_value=True),
+                patch("http.client.HTTPConnection") as conn,
+                patch.object(provision, "service") as service,
+            ):
+                conn.return_value.getresponse.return_value.status = 200
+                replies(info, "wrong")
+                with self.assertRaises(ValueError):
+                    provision.create_lnd(args)
+                replies(info, backend.CHECKPOINT, publishers[:1])
+                with self.assertRaises(ValueError):
+                    provision.create_lnd(args)
+                service.assert_not_called()
+                self.assertFalse((home / ".lnd").exists())
+                replies(info, backend.CHECKPOINT, publishers)
+                provision.create_lnd(args)
+                conf = (home / ".lnd/lnd.conf").read_text()
+                self.assertNotIn("local-test", conf)
+                self.assertIn("restlisten=127.0.0.1:8080", conf)
+                self.assertIn("bitcoind.zmqpubrawblock=tcp://127.0.0.1:28332", conf)
+                service.assert_called_with("enable", "--now", "zeus-lnd.service")
+                with self.assertRaises(ValueError):
+                    provision.create_lnd(args)

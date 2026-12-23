@@ -9,3 +9,9 @@ This is single-operator beta software. It has not undergone an independent secur
 - The dashboard checks the XBT checkpoint and compares CLN height with the backend reported through CLN. It checks initial sync, warnings and tip freshness for funding and payments. These checks trust the local node and its plugins. Other applications can change balances independently. Avoid concurrent node management.
 - A disconnect or timeout can follow successful submission. Refresh and inspect recent operations and native CLN records before acting. Never repeat an uncertain transaction or clear a journal lock by deleting state. A blocked operation may need manual investigation.
 - Stop the dashboard before backing up its directory. Keep the current journal with its matching node. Never restore an old journal to bypass an unresolved operation. Zeus Control state cannot recover CLN funds or channels.
+
+## Lightning Fork
+
+Use a dedicated local user. Anyone with access to the admin macaroon can spend funds. Keep REST and gRPC on loopback. Zeus pins the TLS certificate and public key at enrollment. Investigate any identity or certificate change before reconnecting. Never send anyone the seed, seed passphrase, macaroon or private TLS key.
+
+Keep the original seed and optional passphrase offline, separately from the encrypted static channel backup and its decryption key. Check backup freshness after opens, splices and closes. Follow the fork's recovery instructions only after the original instance is permanently offline. A successful archive check verifies the saved file and cannot guarantee fund recovery.

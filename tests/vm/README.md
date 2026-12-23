@@ -1,10 +1,10 @@
-# Beta 4 isolated compatibility checks
+# Beta 5 isolated compatibility checks
 
 Use a disposable amd64 Linux builder with Docker, git, dpkg and the Beta 3 commit available. Do not copy real node files into the build context. The tests use no externally reachable RPC endpoints. Building a base image requires distribution package mirrors.
 
 ## Boot and reboot
 
-Place the two pinned upstream archives named in provision.py in the cache directory. From a Git checkout run each command separately.
+Set LND_BIN to the absolute path of the build-lnd.sh output directory. Place the two pinned upstream archives named in provision.py in the cache directory. From a Git checkout run each command separately.
 
 ```sh
 tests/vm/run.sh /path/to/cache debian:trixie-slim
@@ -36,3 +36,9 @@ tar cf - beta.deb old.tar signed.py zeus-control-0.3.0-beta.tar.gz* | docker run
 ```
 
 The replay uses the packaged verification key, a recorded response for the signed archive, a local dashboard process and synthetic CLN data. No production signing key is needed.
+
+## Three-node Lightning Fork test
+
+Run `tests/vm/triangle.sh /path/to/candidate.deb /path/to/knots/bin zeus-guest` for each guest image. The container has loopback only. It creates disposable regtest wallets, checks production rejection of the test chain and substitutes the chain identity, graph readiness flag and fee estimate for the test. The payment test can use a policy read from the intermediate peer if gossip has not arrived. No substitutions ship in the dashboard.
+
+Check for LND-PASS after the atomic opening, circular payment, policy change, splice, close and backup checks. The test only checks extraction of recovery material. Never start a second wallet with a live identity.
