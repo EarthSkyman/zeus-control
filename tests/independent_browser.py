@@ -39,6 +39,7 @@ def exercise(browser, root):
         data.safe=false;
         data.caps={batch_splice:true,splicein:true,spliceout:true};
         data.channels=['A','B','C'].map((peer,i)=>({peer,id:peer,alias:peer,
+            availability:i===2?null:{enabled:i,samples:4},
             state:i===2?'CHANNELD_AWAITING_LOCKIN':'CHANNELD_NORMAL',online:i!==2,
             capacity:100000,owned:10000,remote:90000,spend:9000,receive:80000,
             htlcs:0,volume:0,earned:0,base:0,ppm:1,splice_block:'Wait for pending funding.',
@@ -50,7 +51,15 @@ def exercise(browser, root):
     }""")
     find('#mode').click()
     find('[data-tab=channels]').click()
+    find('[data-sort=uptime]').click()
+    cells=find('.local td[data-label="Uptime %"]')
+    assert cells.all_inner_texts()==["25%","0%","—"]
+    assert '1 / 4' in cells.first.locator('span[title]').get_attribute("title")
+    find('[data-sort=uptime]').click()
+    assert cells.all_inner_texts()==["0%","25%","—"]
     page.set_viewport_size({"width":416,"height":860})
+    assert find('#sort').input_value()=="uptime"
+    assert page.evaluate("document.documentElement.scrollWidth<=416")
     find('#mobileAll input').check()
     find('#batch').click()
     find('#batchKind').select_option('in')

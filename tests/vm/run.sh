@@ -11,7 +11,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/clean"
 cp "$cache/clightning-v26.06.10-blake2b.4-Ubuntu-24.04-amd64.tar.xz" "$work/clean/cln.tar.xz"
 cp "$cache/bitcoin-29.5.1.knots20260508-x86_64-linux-gnu.tar.gz" "$work/clean/knots.tar.gz"
-docker build --build-arg OS="${2:-debian:trixie-slim}" -t zeus-beta6.1-lab -f tests/vm/Dockerfile "$work"
+docker build --build-arg OS="${2:-debian:trixie-slim}" -t zeus-beta6.2-lab -f tests/vm/Dockerfile "$work"
 if [[ -n ${BETA3_TAR:-} ]]; then
  cp "$BETA3_TAR" "$work/old.tar"
 else
@@ -19,7 +19,7 @@ else
 fi
 packaging/build.sh "$work/beta.deb"
 tar cf - -C tests/vm boot testboot upgrade.py lnd-regtest -C "$work" beta.deb old.tar |
- docker run --rm --network none -i zeus-beta6.1-lab bash -ec 'cd /tmp; tar xf -; bash boot' |
+ docker run --rm --network none -i zeus-beta6.2-lab bash -ec 'cd /tmp; tar xf -; bash boot' |
  tr -d '\r' | tee "$work/log"
 test "$(grep -c '^TEST END 0$' "$work/log")" = 2
 grep -q 'Upgrade OK' "$work/log"

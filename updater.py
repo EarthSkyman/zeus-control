@@ -1,6 +1,10 @@
 """Authenticated dashboard and setup updates. Never change node software or wallet data."""
 
 import http.client
+import errno
+import os
+import socket
+import struct
 import urllib.error
 import json
 from pathlib import Path
@@ -144,6 +148,28 @@ def listening():
     return instances.owns_listener(pid, instances.read().dashboard)
 
 
+def local_health(port):
+    """Match the serving loop, service PID, TCP listener, release and page."""
+    path = HOME / "update-health.sock"
+    expected = (HOME / "current").resolve().name.encode() + b"\n" + (HOME / "current/static/index.html").read_bytes()
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.settimeout(2)
+        listener.bind(str(path))
+        try:
+            listener.listen(1)
+            conn, _ = listener.accept()
+            with conn:
+                conn.settimeout(1)
+                pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                if uid != os.getuid() or str(pid) != service("show", "--property=MainPID", "--value", DASH):
+                    return False
+                with conn.makefile("rb") as stream:
+                    return (stream.read(len(expected)+1) == expected
+                            and instances.owns_listener(str(pid), port) and running())
+        finally:
+            path.unlink(missing_ok=True)
+
+
 def health():
     port = instances.read().dashboard
     for _ in range(25):
@@ -158,8 +184,13 @@ def health():
                 and listening()
             ):
                 return
-        except OSError:
-            pass
+        except OSError as exc:
+            if exc.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EPERM, errno.EACCES):
+                try:
+                    if local_health(port):
+                        return
+                except OSError:
+                    pass
         finally:
             conn.close()
         time.sleep(0.4)

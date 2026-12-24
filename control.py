@@ -20,7 +20,7 @@ import integration
 from native import need
 from web import setup
 
-VERSION = "0.6.1-beta"
+VERSION = "0.6.2-beta"
 UPDATE_FORMAT = 1
 HOME = Path.home() / ".local/share/zeus-control"
 FILES = """lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py native.py options.json

@@ -6,7 +6,7 @@ umask 077
 key=/usr/lib/zeus-control/release.pem
 if [ -e /etc/zeus-control/release.pem ]; then key=/etc/zeus-control/release.pem; fi
 cd "$(dirname "$0")"
-name=zeus-control-0.6.1-beta
+name=zeus-control-0.6.2-beta
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp "$name.tar.gz" "$tmp/archive"

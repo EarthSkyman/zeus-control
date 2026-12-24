@@ -251,13 +251,14 @@ function historyHtml(){
  ${operationDetails(x)}</details>`).join('')+'</div>';
 }
 const realPpm=(earned,volume)=>volume>0&&earned!=null?earned/volume*1e6:null;
-const ours={alias:'Channel',state:'State',online:'Link',capacity:'Capacity',owned:'Our side',remote:'Theirs',spend:'Spendable',receive:'Receivable',base:'Base',ppm:'PPM',realPpm:'Real ppm',attempts:'Attempts',settled:'Settled',volume:'Forwarded',earned:'Earned',cost:'Spent'};
-const others={alias:'Node',online:'Link',count:'Channels',capacity:'Total capacity',central:'Centrality %',outgoing:'Out ppm',incoming:'In ppm',base:'Out base',minimumSat:'Opening min.'};
+const ours={alias:'Channel',state:'State',online:'Link',uptime:'Uptime %',capacity:'Capacity',owned:'Our side',remote:'Theirs',spend:'Spendable',receive:'Receivable',base:'Base',ppm:'PPM',realPpm:'Real ppm',attempts:'Attempts',settled:'Settled',volume:'Forwarded',earned:'Earned',cost:'Spent'};
+const others={alias:'Node',online:'Link',uptime:'Est. uptime %',count:'Channels',capacity:'Total capacity',central:'Centrality %',outgoing:'Out ppm',incoming:'In ppm',base:'Out base',minimumSat:'Opening min.'};
 const head=keys=>keys.split(' ').map(k=>`<button data-sort="${k}">${(channels()?ours:others)[k]}${k===key?(descending?' ↓':' ↑'):''}</button>`).join('');
-const mobileKeys={'State / link':'state online',Capacity:'capacity','Our side / theirs':'owned remote','Spend / receive':'spend receive',
+const mobileKeys={'Uptime %':'uptime','State / link':'state online',Capacity:'capacity','Our side / theirs':'owned remote','Spend / receive':'spend receive',
  'Base / ppm':'base ppm','Real ppm':'realPpm','Settled / attempts':'settled attempts',Forwarded:'volume','Earned / spent':'earned cost',
- Link:'online',Channels:'count','Centrality %':'central','Out ppm':'outgoing','In ppm':'incoming','Out base':'base','Opening min.':'minimumSat'};
+ Link:'online','Est. uptime %':'uptime',Channels:'count','Centrality %':'central','Out ppm':'outgoing','In ppm':'incoming','Out base':'base','Opening min.':'minimumSat'};
 function columnGuide(key,label){
+ if(channels()&&key==='uptime')return guide(label,columnHelp.connectedCycles);
  return guide(label,!channels()&&key==='capacity'?valueHelp['Public capacity']:columnHelp[key]);
 }
 function td(title,body,cls=''){
@@ -279,10 +280,20 @@ function channelState(c,raw=false){
  }
  return `<span class="${normal?'':'channel-warning'}">${esc(label)}</span>`;
 }
+function uptime(c){
+ const a=c.availability;
+ return a?.samples?100*a.enabled/a.samples:null;
+}
+function uptimeCell(c){
+ const pct=uptime(c),a=c.availability;
+ if(pct==null)return '<span title="No observations yet">—</span>';
+ const label=pct>99.9&&pct<100?'&gt;99.9':pct>0&&pct<0.1?'&lt;0.1':num(Math.round(pct*10)/10);
+ return `<span title="${num(a.enabled)} / ${num(a.samples)} · ${esc(channels()?columnHelp.connectedCycles:columnHelp.uptime)}">${label}%</span>`;
+}
 function table(){
  const rows=channels()?data.channels:data.peers;
  const query=$('search').value.trim().toLowerCase();
- const value=x=>key==='minimumSat'?data.opening_minimums?.[x.peer]?.minimum_sat:key==='realPpm'?realPpm(x.earned,x.volume):key==='cost'?cost(x):key==='alias'?alias(x):x[key];
+ const value=x=>key==='uptime'?uptime(x):key==='minimumSat'?data.opening_minimums?.[x.peer]?.minimum_sat:key==='realPpm'?realPpm(x.earned,x.volume):key==='cost'?cost(x):key==='alias'?alias(x):x[key];
  const list=rows.filter(x=>[x.alias,x.peer,x.scid].join(' ').toLowerCase().includes(query)).sort((a,b)=>{
   const x=value(a),y=value(b);
   return x==null||y==null?Number(x==null)-Number(y==null):(descending?-1:1)*(typeof x==='string'?x.localeCompare(y):x-y);
@@ -293,9 +304,9 @@ function table(){
  $('page').textContent=(page+1)+' / '+pages;
  $('prev').disabled=page===0;$('next').disabled=page===pages-1;
  $('sort').value=key;$('order').textContent=descending?'↓':'↑';
- $('legend').textContent=(channels()?'Green = local · Blue = remote':'Public capacity · Directional fee medians')+
+ $('legend').textContent=(channels()?'Green = local · Blue = remote':'Est. uptime = enabled inbound observations / known samples over 30 UTC days · Public policies can be stale')+
   (xbt()?' · Amounts in XBT':' · Base in msat · Other amounts in sat');
- const columns=channels()?['alias','state online','capacity','owned remote','spend receive','base ppm','realPpm','settled attempts','volume','earned cost']:['alias','online','count','capacity','central','outgoing','incoming','base','minimumSat'];
+ const columns=channels()?['alias','state online','uptime','capacity','owned remote','spend receive','base ppm','realPpm','settled attempts','volume','earned cost']:['alias','online','uptime','count','capacity','central','outgoing','incoming','base','minimumSat'];
  const max=Math.max(1,...rows.map(x=>x.capacity||0));
  const out=list.slice(page*per,(page+1)*per).map(c=>{
   const id=idOf(c),open=expanded.has(id),protectedPeer=c.closure||[c.peer,id,c.scid,c.output].some(k=>data.excluded.includes(k));
@@ -311,12 +322,12 @@ function table(){
   const limit=data.opening_minimums?.[c.peer];
   const minimum=limit?split(principal(limit.minimum_sat),(limit.usable?'Usable · ':'')+'Until '+esc(new Date(limit.expires*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}))):'—';
   const row=channels()?
-    td('State / link',channelState(c)+status)+td('Capacity',sat(c.capacity)+(c.capacity&&c.owned!=null?bars(c.owned*100/c.capacity):''))+
+    td('State / link',channelState(c)+status)+td('Uptime %',uptimeCell(c))+td('Capacity',sat(c.capacity)+(c.capacity&&c.owned!=null?bars(c.owned*100/c.capacity):''))+
     td('Our side / theirs',c.closure?'—':split(sat(c.owned),sat(c.remote)))+td('Spend / receive',c.closure?'—':split(sat(c.spend),sat(c.receive)))+
     td('Base / ppm',split(baseFee(c.base),num(c.ppm)))+td('Real ppm',num(realPpm(c.earned,c.volume)))+
     td('Settled / attempts',num(c.settled)+' / '+num(c.attempts))+
     td('Forwarded',sat(c.volume))+td('Earned / spent',split(sat(c.earned),sat(cost(c)))):
-    td('Link',status)+td('Channels',num(c.count))+td('Capacity',`<span title="${amount(c.capacity)}">${compact(c.capacity)}</span><div class="gauge"><i style="width:${Math.sqrt(c.capacity/max)*100}%"></i></div>`)+
+    td('Link',status)+td('Est. uptime %',uptimeCell(c))+td('Channels',num(c.count))+td('Capacity',`<span title="${amount(c.capacity)}">${compact(c.capacity)}</span><div class="gauge"><i style="width:${Math.sqrt(c.capacity/max)*100}%"></i></div>`)+
     td('Centrality %',num(c.central)+'%')+td('Out ppm',num(c.outgoing))+td('In ppm',num(c.incoming))+td('Out base',baseFee(c.base))+td('Opening min.',minimum);
   const attrs=`data-row="${esc(id)}" ${protectedPeer?'data-protected':''}`;
   return `<tr ${attrs}>${name+row+controls}</tr>${open?`<tr class="more" ${attrs}><td colspan="${columns.length+1}">${detail(c)}</td></tr>`:''}`;
@@ -339,7 +350,7 @@ function detail(c){
   `<div><small>State${explain('State')}</small>${channelState(c,true)}</div>`+field('Funding',c.origin)+field('Visibility',c.private?'Private':'Public')+
   field('In-flight HTLCs',c.htlcs)+field('Maximum outgoing HTLC',amount(c.maxhtlc))+field('Local reserve',amount(c.reserve))+
   field('Mining share',c.mining_sat==null?'Unknown':principal(c.mining_sat))+field('Rebalance fees',amount(c.paid))+field('Recorded splice fees',amount(c.splice_paid||0))+field('Splice',data.independentBatch?(c.batch_in_block||(c.lease?'Active lease':'Batch splice-in only')):c.splice_block||(!data.sync?'Waiting for synchronization':'Available'))+field('Latest failure',c.last_failure||'None'):
-  field('Advertised addresses',c.addresses.join(' · ')||'None advertised')+field('Public capacity',amount(c.capacity))} </div>
+  field('Advertised addresses',c.addresses.join(' · ')||'None advertised')+field('Public capacity',amount(c.capacity))+field('Estimated uptime',columnHelp.uptime)} </div>
   ${channels()?'<div class="actions"><button data-do="fees">Edit fees</button><button data-do="shift">Rebalance</button></div>':''}`;
 }
 function modeButton(){
@@ -710,7 +721,9 @@ const columnHelp={
  'base ppm':'Our fixed fee and proportional rate for forwarding out through this channel.',
  realPpm:marketHints.real,'settled attempts':'Settled forwards compared with all recorded forwarding attempts.',
  volume:marketHints.forwarded,'earned cost':'Forwarding revenue compared with recorded mining share, rebalance fees and splice costs.',
- online:'Whether CLN has an active connection with this peer.',
+ online:'Whether your node has an active connection with this peer.',
+ connectedCycles:'Share of recorded map cycles when your node was connected to this peer over 30 UTC days. Parallel channels share one result. Every disconnected cycle counts.',
+ uptime:'Map observations with at least one enabled public channel toward this node, divided by observations with known inbound policies over 30 UTC days. Advertisements can be stale. This estimate cannot confirm reachability.',
  count:'Public channels seen for this node.',central:'Share of shortest paths through this node in the public graph. This does not measure actual traffic.',
  outgoing:'Median advertised proportional fee for forwarding out of this node.',
  incoming:'Median advertised proportional fee peers charge to forward into this node.',
@@ -925,7 +938,8 @@ function problemRows(){
  for(const c of data.channels){
   if(c.closure==='settled')continue;
   const h=c.pending_transfer;
-  if(h)issues.push({c,title:'Rebalance pending',note:'The self-invoice expired. CLN still holds the outgoing payment. Zeus excludes this peer and checks the outcome automatically. Do not resend the payment.'});
+  if(h&&c.closure)issues.push({c,title:'Rebalance awaiting on-chain settlement',note:'CLN is tracking this local force close. Zeus excludes the peer while the payment is pending. Other eligible channels remain available.'});
+  else if(h)issues.push({c,title:'Rebalance pending',note:'The self-invoice expired. CLN still holds the outgoing payment. Zeus excludes this peer and checks the outcome automatically. Do not resend the payment.'});
   else if(c.quarantined)issues.push({c,title:'Peer blocked',note:'A local protection rule excludes this peer. Review the local protection settings before resuming activity.'});
   else if(c.closure||c.inflight||c.state!=='CHANNELD_NORMAL')issues.push({c,title:c.closure?'Settlement pending':c.inflight?'Funding change in progress':'Channel unavailable',note:'Check the funding and channel state before requesting another operation.'});
   else if(!c.online)issues.push({c,title:'Peer disconnected',note:'The peer is disconnected. Check its availability or try reconnecting.',connect:true});
@@ -943,7 +957,7 @@ function showProblems(issues){
   return `<article class="panel problem"><div class="kicker"><h3>${esc(c?alias(c):title)}</h3><span class="channel-warning">${c?esc(title):'Node'}</span></div>
   ${c?`<small>${esc(c.scid||short(c.peer))} · ${channelState(c,true)} · ${c.online?'Connected':'Disconnected'}</small>`:''}
   <p>${esc(note)}</p>
-  ${h?line('Payment',amount(h.amount))+line('Submitted',esc(new Date(h.created*1000).toLocaleString()))+line('Outgoing HTLC',esc(h.state))+line('Expiry block',num(h.expiry)+' · '+(h.expiry>data.height?num(h.expiry-data.height)+' blocks remaining':'Awaiting resolution'))+'<p>Expiry can trigger an on-chain close. A reconnect may allow CLN to resolve the payment without closing.</p>':''}
+  ${h?line('Payment',amount(h.amount))+line('Submitted',esc(new Date(h.created*1000).toLocaleString()))+line('Outgoing HTLC',esc(h.state))+line('Expiry block',num(h.expiry)+' · '+(h.expiry>data.height?num(h.expiry-data.height)+' blocks remaining':'Awaiting resolution'))+(c.closure?'<p>Keep CLN and the chain backend online. Do not retry this payment.</p>':'<p>Expiry can trigger an on-chain close. A reconnect may allow CLN to resolve the payment without closing.</p>'):''}
   ${recoveryDetails(c)}
   <div class="problemActions"><button data-inspect="${i}">${c?'View channel':tab==='settings'?'Node settings':'Recent operations'}</button>
   ${c?.can_reconnect||(connect&&data.caps.connect&&!data.excluded.includes(c.peer))?`<button data-reconnect="${i}" ${block()?'disabled':''}>Reconnect</button>
@@ -1623,6 +1637,8 @@ const networkMap=(()=>{
    e.stopPropagation();panel.classList.remove('expandedMap');syncFull();
   }
  },true);
+ const lines=$('mapChannels');
+ hint($('mapChannelsLabel'),'Channels','Turn off to hide channel lines. Select a node to show only its channels. Click empty space to clear the selection.');
  hint($('mapHideLabel'),'Hide names','Hover over a node to see its name or tap it for details. Map preferences are saved automatically for this node in this browser.');
  const spacingInput=$('mapSpacing');
  let spread=1;
@@ -1642,16 +1658,21 @@ const networkMap=(()=>{
  let yaw=0,pitch=0;
  hint($('map3DLabel'),'3D map','Drag to rotate. Hold Shift while dragging to pan. Use Fit to recenter or Reset view to restore the initial angle. Saved 2D positions stay unchanged.');
  function viewControls(){
-  spacingInput.disabled=hideNames.disabled=three.disabled=!!trace;
+  spacingInput.disabled=lines.disabled=hideNames.disabled=three.disabled=!!trace;
   gestures.textContent=spatial()?'Drag to rotate · Middle-drag or Shift-drag to pan · Scroll to zoom · Select a node':flatHint;
   canvas.setAttribute('aria-label',spatial()?'3D network graph. Arrow keys rotate, Shift and arrows pan, plus and minus zoom. Search or use the peer list to select nodes.':flatLabel);
   $('mapReset').title=spatial()?'Restore initial rotation and zoom':'Clear manually dragged positions for this layout';
   $('mapReset').textContent=spatial()?'Reset view':'Reset layout';
  }
  function saveView(){
-  try{localStorage.setItem('zeus.layout.'+owner,JSON.stringify([layout.value,center.checked,three.checked,hideNames.checked,spread]))}
+  try{localStorage.setItem('zeus.layout.'+owner,JSON.stringify([layout.value,center.checked,three.checked,hideNames.checked,spread,lines.checked]))}
   catch{notice('Map preferences could not be saved in this browser.')}
  }
+ lines.onchange=()=>{
+  saveView();
+  if(!lines.checked&&selected)pick('');
+  else paint();
+ };
  hideNames.onchange=()=>{saveView();paint()};
  three.onchange=()=>{saveView();drag=null;hover='';viewControls();fit()};
  function orbit(x,y){
@@ -1860,11 +1881,12 @@ const networkMap=(()=>{
    ctx.globalAlpha=space?opacity*(.76+.12*(a.depth+b.depth)):opacity;ctx.strokeStyle=color;ctx.lineWidth=weight;
    ctx.beginPath();ctx.moveTo(a.px,a.py);ctx.lineTo(b.px,b.py);ctx.stroke();
   }
-  for(const e of edges){
+  if(lines.checked)for(const e of edges){
    if(focus&&(e.a===focus.id||e.b===focus.id))continue;
    stroke(nodes.get(e.a),nodes.get(e.b),e.direct?c.Link:c.Grey,.55+Math.min(3,Math.sqrt(e.cap/2e9)),trace?.055:focus?.075:e.direct?.57:.19);
   }
-  if(focus&&!trace)for(const e of focus.links)stroke(focus,nodes.get(e.a===focus.id?e.b:e.a),e.direct?c.Link:c.Grey,1.8,.87);
+  const linked=lines.checked?focus:nodes.get(selected);
+  if(linked&&!trace)for(const e of linked.links)stroke(linked,nodes.get(e.a===linked.id?e.b:e.a),e.direct?c.Link:c.Grey,1.8,.87);
   function circle(n,r,color,outline){
    if(space&&r===n.radius){
     const light=ctx.createRadialGradient(n.px-r*.34,n.py-r*.4,0,n.px,n.py,r);
@@ -2065,12 +2087,12 @@ const networkMap=(()=>{
    owner=data.node;recover=null;checked=0;request++;fetching=false;dirty=false;
    selected=hover='';snapshot=null;historic=false;trace=null;nodes.clear();edges=[];info.replaceChildren();
    search.value='';$('mapNames').replaceChildren();$('mapStamp').textContent='';tabs();
-   layout.value='capacity';center.checked=true;three.checked=false;hideNames.checked=true;spread=1;yaw=pitch=0;
+   layout.value='capacity';center.checked=true;three.checked=false;hideNames.checked=true;lines.checked=true;spread=1;yaw=pitch=0;
    try{
     const pref=JSON.parse(localStorage.getItem('zeus.layout.'+owner));
     if(Array.isArray(pref)&&[...layout.options].some(o=>o.value===pref[0])){
      layout.value=pref[0];center.checked=pref[1]!==false;
-     three.checked=pref[2]===true;hideNames.checked=pref[3]!==false;
+     three.checked=pref[2]===true;hideNames.checked=pref[3]!==false;lines.checked=pref[5]!==false;
      if(Number.isFinite(pref[4])&&pref[4]>=.5&&pref[4]<=10)spread=pref[4];
     }
    }catch{}

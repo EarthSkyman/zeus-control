@@ -4,7 +4,7 @@
 <title>Zeus Control (CLN + LND) · Setup</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="/wizard.css"><script defer src="/wizard.js"></script>
 </head><body>
-<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small id="sessionInfo">Beta 6.1 · CLN + LND</small></div></header>
+<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small id="sessionInfo">Beta 6.2 · CLN + LND</small></div></header>
 <main class="wrap">
 <nav><button data-page="home">Overview</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
 <section id="home">
@@ -126,7 +126,7 @@
 <div class="card" hidden id="reviewPanel" aria-live="polite">
 <h3 id="reviewTitle"></h3><p id="reviewNode"></p>
 <div id="findings"></div>
-<button id="pause" hidden>Pause both schedules</button>
+<button id="pause" hidden>Pause both schedules to install</button>
 <p id="riskText" hidden>CLN or LND can still settle or fail pending operations during the restart. Zeus keeps the journal and checks outcomes after restart. Never resend an unresolved payment. Verify recovery material first.</p>
 <label hidden id="riskLabel"><input type="checkbox" id="acceptRisk"> I understand the risks and want to proceed.</label>
 <button id="cancelReview" class="minor">Cancel</button> <button id="installUpdate">Install update</button>

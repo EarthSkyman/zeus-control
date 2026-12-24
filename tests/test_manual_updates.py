@@ -29,7 +29,7 @@ class ManualUpdates(TestCase):
         with patch.object(wizard, "status", return_value={}), patch.object(
             wizard.updater, "apply"
         ) as apply:
-            request = dict(action="update", version="0.6.1-beta")
+            request = dict(action="update", version="0.6.2-beta")
             for value in (None, False, 1, "true"):
                 self.assertIn("error", json.loads(wizard.invoke(json.dumps(dict(request,confirm=value)))))
             apply.assert_not_called()

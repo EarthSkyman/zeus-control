@@ -1,12 +1,16 @@
 # Operator guide (CLN + LND)
 
-Zeus Control Beta 6.1 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control Beta 6.2 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 ## Screens
 
 * **Treasury** shows the existing CLN-verified receiving address, confirmations, reserved and unconfirmed outputs, confirmed wallet balance, owned equity, and directional balances. Equity is the sum of unspent wallet outputs and local channel balances. In-flight values are provisional. A funding transaction can take time to appear consistently across native reads. Spendable and receivable totals cover usable online channels. Neither value promises end-to-end liquidity.
 * **Our channels** shows every native relationship including inbound, parallel and pending channels. Expand the name for identifiers, funding, HTLCs, costs, and actions. Fees are local base msat and proportional ppm. Attempts include all retained CLN forwards attributable to the outgoing short channel ID. Volume and earned fees count settled forwards once on that side. The header includes attempts with no matching active outgoing channel. Costs include verified local opening fees and Control rebalance fees assigned to the sending channel. Divide a known mining fee evenly among the transaction's local outputs, assigning remainder sats in outpoint order. Missing attribution stays unknown.
 * **Available nodes** includes advertised and connected nodes without a channel, excluding this node. Public capacity and counts use one observation per public short channel ID, including parallel channels. Compute directional medians over published policies, outgoing base in msat. Missing data stays blank or marked with a dash. Betweenness uses Brandes on an unweighted, undirected graph with one edge per adjacent pair. Sum shortest-path fractions through the node for ordered endpoint pairs excluding the node. Multiply by 100 / ((n − 1)(n − 2)), using all observed vertices, including self and isolates. Unreachable pairs contribute zero. For n below three return zero. Public capacity says nothing about directional availability.
+* **Uptime %** in Our channels is the percentage of recorded map cycles with a direct connection to the peer over today and the previous 29 UTC days. Parallel channels share the same peer history. Zeus imports retained observations in the background. Every disconnected cycle counts, regardless of the yellow map warning threshold. Hover over a percentage to see sample counts.
+* **Channels** on Network Map is on by default. Switch it off to hide all channel lines. Select a node, including your own, to show only its channels. Select Overview or click empty space to hide the lines again. The browser remembers the setting for this node. Route replay still shows the payment path.
+* **Est. uptime %** ranks nodes by the share of Network Map observations in which at least one public channel toward the node was enabled. Hovering over the percentage shows enabled observations and total observations with a known inbound policy. Each cycle counts once over today and the previous 29 UTC days. A dash means no usable observations. Older maps lacked policy status, so collection starts with the first new snapshot. Changing the map interval changes the sampling frequency.
+* **Link** shows the direct connection to your node. A disconnected peer can still have enabled public channels. Public policies can be stale and cannot guarantee reachability or liquidity. Compare sample counts before committing funds. Zeus makes no connection or payment probes for this estimate.
 
 ## Manual commands
 
@@ -55,6 +59,8 @@ When enabled, Node Settings combines the pinned XBT build help catalog with live
 ### CLN channel recovery
 
 In Advanced → Problems, auto reconnect is off by default. Opting in schedules up to three connection checks for one peer while the page is visible, with delays of 30 seconds, 2 minutes and 10 minutes. Navigation cancels future tries. CLN's own reconnect policy remains independent.
+
+During a local CLN force close, Zeus can keep manual actions and both rebalance schedules available on unrelated peers. It verifies the pending payment, expired invoice, outgoing HTLC and exact funding spend. Before confirmation this requires mempool evidence. After confirmation it requires the recorded commitment and matching chain records. Missing evidence blocks new work. The closing peer stays excluded. Never resend the payment.
 
 Prefer reconnecting and waiting for normal resolution. A force close permanently ends the channel. The separate recovery review requires Safe Mode off, a disconnected confirmed channel, verified wallet and commitment data, no lease or funding change, and either zero HTLCs or one isolated, verified outgoing payment. Confirm by typing FORCE CLOSE followed by a space and the short channel ID. The guarded CLN recovery call uses the full channel ID and a one-second unilateral timeout. It never sets a destination or retries a submission.
 

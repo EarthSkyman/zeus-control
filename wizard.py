@@ -292,8 +292,8 @@ def main():
     MIGRATION = args.migration
     if MIGRATION:
         need(args.command == "setup" and args.dashboard_port is None
-             and updater.installed() in ("0.5.0-beta", "0.6.0-beta"),
-             "Migration requires a Beta 5 or Beta 6 installation. Keep its dashboard port.")
+             and updater.installed() in ("0.5.0-beta", "0.6.0-beta", "0.6.1-beta"),
+             "Migration requires Beta 5, 6 or 6.1. Keep its dashboard port.")
     if args.command == "dashboard":
         launcher = str(control.HOME / "zeus-control")
         os.execv(launcher, [launcher, "serve", "--port", str(instances.read().dashboard)])

@@ -59,7 +59,7 @@ $('linger').onchange=()=>{
 };
 function draw(s){
   state=s;
-  if(s.expires)text('sessionInfo','Beta 6.1 · CLN + LND · Setup ends '+new Date(s.expires*1000).toLocaleTimeString());
+  if(s.expires)text('sessionInfo','Beta 6.2 · CLN + LND · Setup ends '+new Date(s.expires*1000).toLocaleTimeString());
   if(s.migration){
     document.querySelector('nav').hidden=true;
     $('automatic').parentElement.hidden=true;
@@ -203,17 +203,19 @@ function displayReview(r){
   const ready=!r.blocks.length&&!r.schedules.length;
   const risk=!!r.warnings.length;
   if(ready&&!risk)line('Ready to install. Only the dashboard will restart.');
+  if(r.schedules.length&&!r.blocks.length)line('To install this update, pause both rebalance schedules. You’ll confirm installation in the next step.');
   show('pause',r.schedules.length);
+  text('pause',r.blocks.length?'Pause both schedules':'Pause both schedules to install');
   show('riskLabel',ready&&risk);
   show('riskText',risk);
   show('installUpdate',ready);
-  text('installUpdate',risk?'Update anyway':'Install update');
+  text('installUpdate',risk?'Install anyway':'Install update');
   show('reviewPanel',true);
 }
 $('apply').onclick=()=>request('review',{version:$('apply').dataset.version});
 $('cancelReview').onclick=resetReview;
 $('pause').onclick=()=>{
-  if(review&&confirm('Pause both schedules? They will stay off until you enable them again.'))
+  if(review&&confirm('Pause both rebalance schedules and continue reviewing the update? You’ll confirm installation separately. Both schedules stay off until you enable them again.'))
     request('pause',{version:review.target,node:review.node,confirm:true});
 };
 $('acceptRisk').onchange=()=>{$('installUpdate').disabled=!$('acceptRisk').checked};

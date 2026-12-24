@@ -20,7 +20,7 @@ from test_lnd import Fixture, A
 
 os.umask(0o077)
 provision.private(provision.ROOT)
-assert control.VERSION in ("0.5.0-beta","0.6.0-beta") and updater.trusted()
+assert control.VERSION in ("0.5.0-beta","0.6.0-beta", "0.6.1-beta") and updater.trusted()
 new = sys.argv[2]
 home = control.HOME
 client = Fixture()

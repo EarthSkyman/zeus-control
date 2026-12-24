@@ -5,6 +5,7 @@ import http.server
 import json
 import secrets
 import sqlite3
+import socket
 import economics
 import subprocess
 import threading
@@ -94,6 +95,17 @@ class Server(http.server.ThreadingHTTPServer):
 
     def service_actions(self):
         super().service_actions()
+        # Some node accounts cannot initiate TCP connections even on loopback.
+        # Only the updater listens here. Never accept commands on this channel.
+        probe = getattr(self, "health_socket", None)
+        if probe and probe.exists():
+            try:
+                with socket.socket(socket.AF_UNIX) as sock:
+                    sock.settimeout(0.5)
+                    sock.connect(str(probe))
+                    sock.sendall(ROOT.name.encode() + b"\n" + (ROOT / "static/index.html").read_bytes())
+            except OSError:
+                pass
         if not self.monitor or time.monotonic() < self.next_check:
             return
         self.next_check = time.monotonic() + 30
@@ -170,5 +182,6 @@ def setup(home, cfg, port):
     if cfg.get("backend")=="lnd":
         import lnd
         lnd.watch(home,cfg,server)
+    server.health_socket = home / "update-health.sock"
     server.monitor = check
     return server

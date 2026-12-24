@@ -82,3 +82,84 @@ class Isolation(unittest.TestCase):
         self.assertEqual(len(f.calls),1)
         self.assertNotIn("X",[hop["id"] for hop in f.calls[0]["route"]])
         self.assertIsNone(worker.tick())
+
+    def onchain_run(self, mode="simple"):
+        worker = test_lockin_schedule.LockInSchedule()
+        f = worker.setup_run(mode)
+        self.addCleanup(worker.doCleanups)
+        s = worker.s
+        txid, funding = "d"*64, "b"*64
+        output = funding+":2"
+        s.channels.update(self.s.channels)
+        for k in ("x", "y", "sibling"):
+            s.channels[k].update(id=k, output="other:"+k, online=False, usable=False, alias=k)
+        s.channels["x"].update(state="ONCHAIN", closure="unresolved", output=output, commitment=txid)
+        self.link.update(state="ONCHAIN", funding_txid=funding, funding_outnum=2,
+                         lost_state=False, scratch_txid=txid)
+        s.txs[txid] = dict(blockheight=5, inputs=[dict(txid=funding,index=2)])
+        s.moves = [dict(account_id="x",primary_tag="channel_close",utxo=output,spending_txid=txid,blockheight=5)]
+        self.j.update(id="held", schedule_revision=1, created=1, message="timeout",
+                      watch=dict(ids=["x"],scid="x1",output=output,commitment=txid,delay=144))
+        with sqlite3.connect(worker.path) as db:
+            db.execute("DELETE FROM jobs WHERE id='opening'")
+            db.execute("INSERT INTO jobs VALUES ('held',?)",(json.dumps(self.j),))
+        old = f.m.rpc
+        self.sent = []
+        def rpc(method, **kw):
+            if kw.get("label")=="label" or kw.get("payment_hash")==self.j["hash"] or method=="listpeerchannels":
+                return self.m.rpc(method,**kw)
+            if method == "sendpay":
+                self.sent.append(kw)
+            if mode == "automatic":
+                if method == "invoice":
+                    return dict(payment_hash="test",payment_secret="test",bolt11="test")
+                if method == "listsendpays":
+                    return dict(payments=[dict(payment_hash="test",status="complete",destination="Z",
+                                               amount_msat=53333000,amount_sent_msat=53333020)])
+                if method == "listinvoices":
+                    return dict(invoices=[dict(payment_hash="test",status="paid",amount_received_msat=53333000)])
+                self.assertIn(method, ("sendpay","waitsendpay"))
+                return {}
+            return old(method,**kw)
+        f.m.rpc = rpc
+        return worker, f
+
+    def check_unrelated(self, worker):
+        self.assertEqual(len(self.sent),1)
+        self.assertNotEqual(self.sent[0]["payment_hash"],self.j["hash"])
+        self.assertNotIn("X",[hop["id"] for hop in self.sent[0]["route"]])
+        with sqlite3.connect(worker.path) as db:
+            self.assertEqual(json.loads(db.execute("SELECT body FROM jobs WHERE id='held'").fetchone()[0]),self.j)
+
+    def test_onchain_simple(self):
+        worker, _ = self.onchain_run()
+        self.assertEqual(worker.tick()["status"],"settled")
+        self.check_unrelated(worker)
+
+    def test_onchain_advanced(self):
+        worker, _ = self.onchain_run("automatic")
+        worker.tick()
+        self.check_unrelated(worker)
+
+    def test_onchain_manual(self):
+        worker, f = self.onchain_run()
+        f.args.pop("setup_only",None)
+        self.assertEqual(f.m.handle(dict(action="execute",id=f.review()))["status"],"settled")
+        self.check_unrelated(worker)
+        worker.s.caps["fees"] = True
+        f.args = dict(kind="fees",ids=["a"],base=1,ppm=10)
+        self.assertTrue(f.review())
+        f.args["ids"] = ["x"]
+        with self.assertRaises(ValueError):
+            f.review()
+
+    def test_onchain_reorg_after_invoice(self):
+        worker, f = self.onchain_run()
+        rpc = f.m.rpc
+        def reorg(method, **kw):
+            if method == "invoice":
+                worker.s.moves.clear()
+            return rpc(method,**kw)
+        f.m.rpc = reorg
+        self.assertEqual(worker.tick()["status"],"blocked")
+        self.assertFalse(self.sent)

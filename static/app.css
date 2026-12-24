@@ -80,12 +80,14 @@ th,td{text-align:right;padding:12px 7px;border-top:1px solid var(--line);overflo
 th{font-size:11px;background:#f5f8f7;color:var(--sub);font-weight:550}
 th button{display:block;margin-left:auto;font:inherit;text-align:right}
 th:first-child,td:first-child{width:16%;padding-left:18px;text-align:left}
-.public th:first-child{width:21%}
+.public th:first-child{width:17%}
 th:first-child button{margin-left:0}
 th:last-child,td:last-child{width:15%;padding-right:18px}
-.local th:nth-child(6){width:6%}
+.local th:first-child{width:13%}
+.local th:nth-child(3){width:6%}
 .local th:nth-child(7){width:6%}
-.local th:nth-child(8){width:7%}
+.local th:nth-child(8){width:6%}
+.local th:nth-child(9){width:7%}
 td b{font-weight:600}
 td small,.status{font-size:inherit}
 td .status{font-size:11px}
@@ -658,11 +660,11 @@ body:has(.expandedMap){overflow:hidden}
 }
 
 #mapSpacing{width:78px}
-#mapSpacingLabel,#mapLayoutLabel,:is(#mapCenterLabel,#map3DLabel,#mapHideLabel){display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600}
+#mapSpacingLabel,#mapLayoutLabel,:is(#mapCenterLabel,#map3DLabel,#mapHideLabel,#mapChannelsLabel){display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600}
 #mapLayoutLabel select{width:auto;max-width:160px}
-:is(#mapCenterLabel,#map3DLabel,#mapHideLabel) label{font-size:13px;white-space:nowrap;flex-direction:row;align-items:center}
-:is(#mapCenter,#map3D,#mapHide){padding:3px;border:0;border-radius:20px;box-sizing:border-box}
-:is(#mapCenter,#map3D,#mapHide):not(:checked){background:var(--sub)}
+:is(#mapCenterLabel,#map3DLabel,#mapHideLabel,#mapChannelsLabel) label{font-size:13px;white-space:nowrap;flex-direction:row;align-items:center}
+:is(#mapCenter,#map3D,#mapHide,#mapChannels){padding:3px;border:0;border-radius:20px;box-sizing:border-box}
+:is(#mapCenter,#map3D,#mapHide,#mapChannels):not(:checked){background:var(--sub)}
 #mapCriterion{flex:1 1 270px;text-align:center}
 @media(max-width:720px){#mapCriterion{order:3;text-align:left;flex-basis:100%}}
 

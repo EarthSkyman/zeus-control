@@ -121,6 +121,19 @@ class LightningFork(unittest.TestCase):
         self.assertEqual(v["channels"][0]["spend"], 198000000)
         graph = self.m.handle(dict(action="network_map", node=A))
         self.assertEqual(len(graph["nodes"]), 3)
+        channels = self.m.handle(dict(action="view"))["channels"]
+        self.assertEqual([c["availability"] for c in channels], [dict(enabled=1,samples=1)]*2)
+        self.assertEqual(self.x.sent, [])
+
+    def test_available_node_uptime(self):
+        peer = "02" + "d"*64
+        self.x.edges.append(dict(self.x.edges[-1], node2_pub=peer,
+            channel_id=lnd.numeric("980000x1x4"), node1_policy=dict(P,disabled=True)))
+        def candidate():
+            return next(p for p in self.m.handle(dict(action="view"))["peers"] if p["peer"]==peer)
+        self.assertNotIn("availability",candidate())
+        self.m.handle(dict(action="network_map",node=A))
+        self.assertEqual(candidate()["availability"],dict(enabled=0,samples=1))
         self.assertEqual(self.x.sent, [])
 
     def test_exact_route(self):

@@ -1,6 +1,6 @@
-# Zeus Control — Beta 6.1 (CLN + LND)
+# Zeus Control — Beta 6.2 (CLN + LND)
 
-[![Download Beta 6.1 (CLN + LND)](docs/download-beta6.1-cln-lnd.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.6.1-beta)
+Beta 6.2 keeps unrelated channels available during verified local CLN force closes with a pending rebalance. Setup explains when to pause schedules and how to confirm installation.
 
 **Zeus Control supports both XBT Core Lightning (CLN) and XBT Lightning Fork (LND).** One dashboard and one installer for Debian 13 and Ubuntu 24.04 LTS on amd64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. This experimental beta is for isolated testing. Keep your current installation until you choose to update. [Beta 5](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.5.0-beta) remains available.
 
@@ -12,15 +12,15 @@ Manage channels individually or in batches, change routing fees, rebalance, spli
 
 [Debian setup and recovery](SETUP.md) · [Source upgrade](#source-upgrade) · [Operator guide](OPERATIONS.md) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
 
-## Already running Beta 5 or Beta 6?
+## Already running Beta 5, 6 or 6.1?
 
-Both can upgrade directly to Beta 6.1. If your installed updater blocks a pending operation, use the [optional signed migration utility](SETUP.md#optional-migration-from-beta-5-or-6) to review it. Only verified cases support a warning override.
+These versions can upgrade directly to Beta 6.2. If your installed updater blocks a pending operation, use the [optional signed migration utility](SETUP.md#optional-migration-from-beta-5-through-61) to review it. Only verified cases support a warning override.
 
-Updates are optional. If you installed through the Debian package, verify your backups, turn off both rebalance schedules, cancel unsent groups and let pending work finish. Open **Zeus Control → Updates → Check GitHub**, choose **Install 0.6.1-beta** and confirm. Reload the dashboard and check the node identity before resuming automation. The same signed download includes the updated setup wizard for that account. [Desktop, SSH and rollback instructions](SETUP.md#updates-and-trust). Source installs use [source upgrade](#source-upgrade).
+Updates are optional. If you installed through the Debian package, verify your backups, turn off both rebalance schedules, cancel unsent groups and let pending work finish. Open **Zeus Control → Updates → Check GitHub**, choose **Install 0.6.2-beta** and confirm. Reload the dashboard and check the node identity before resuming automation. The same signed download includes the updated setup wizard for that account. [Desktop, SSH and rollback instructions](SETUP.md#updates-and-trust). Source installs use [source upgrade](#source-upgrade).
 
 ## Native installer (CLN + LND) · Debian 13 or Ubuntu 24.04 LTS on amd64
 
-Install the verified Debian package with your software center or run `sudo apt install ./zeus-control_0.6.1-beta6.1_amd64.deb`. Open **Zeus Control** as your regular user. Select the existing node or the setup option for your daemon. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2, 3 or 4 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
+Install the verified Debian package with your software center or run `sudo apt install ./zeus-control_0.6.2-beta6.2_amd64.deb`. Open **Zeus Control** as your regular user. Select the existing node or the setup option for your daemon. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2, 3 or 4 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
 
 This is a test build. Live mainnet provisioning and disaster recovery with real funds still require independent validation.
 
@@ -65,17 +65,17 @@ The dashboard-only installer leaves CLN, its wallet, system services and network
 ## Source upgrade
 
 1. Disable both rebalance schedules and finish pending operations. Stop the dashboard and back up the private installation directory, daemon configuration, and node recovery material separately.
-2. Download the **zeus-control-0.6.1-beta.tar.gz** release asset and its **.sig** into an empty directory. Use an independently verified public key at the path below. [Check its fingerprint](SETUP.md#updates-and-trust) before running the installer.
+2. Download the **zeus-control-0.6.2-beta.tar.gz** release asset and its **.sig** into an empty directory. Use an independently verified public key at the path below. [Check its fingerprint](SETUP.md#updates-and-trust) before running the installer.
 3. As the original operator, run
 
 ```sh
-openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in zeus-control-0.6.1-beta.tar.gz -sigfile zeus-control-0.6.1-beta.tar.gz.sig &&
-tar -xzf zeus-control-0.6.1-beta.tar.gz &&
-cd zeus-control-0.6.1-beta &&
+openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in zeus-control-0.6.2-beta.tar.gz -sigfile zeus-control-0.6.2-beta.tar.gz.sig &&
+tar -xzf zeus-control-0.6.2-beta.tar.gz &&
+cd zeus-control-0.6.2-beta &&
 ./install.sh update
 ```
 
-Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the Beta 6.1 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
+Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the Beta 6.2 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
 
 ## Dashboard-only quick start
 

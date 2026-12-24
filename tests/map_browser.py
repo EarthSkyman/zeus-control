@@ -41,9 +41,14 @@ def exercise(browser, root):
         if(this.canvas.id==='mapCanvas')window.labels.push(label);
         return text.call(this,label,...args);
       };
+      const line=CanvasRenderingContext2D.prototype.lineTo;
+      CanvasRenderingContext2D.prototype.lineTo=function(...args){
+        if(this.canvas.id==='mapCanvas')window.frameLines++;
+        return line.apply(this,args);
+      };
       const clear=CanvasRenderingContext2D.prototype.clearRect;
       CanvasRenderingContext2D.prototype.clearRect=function(...args){
-        if(this.canvas.id==='mapCanvas')window.frameNodes=[];
+        if(this.canvas.id==='mapCanvas'){window.frameNodes=[];window.frameLines=0;}
         return clear.apply(this,args);
       };
       const arc=CanvasRenderingContext2D.prototype.arc;
@@ -93,6 +98,25 @@ def exercise(browser, root):
         }""")
     three=f('#map3D')
     assert not three.is_checked()
+    lines=f('#mapChannels')
+    assert lines.is_checked()
+    def expect_lines(count):
+        page.wait_for_function(f'window.frameLines==={count}')
+    expect_lines(1534)
+    lines.uncheck()
+    expect_lines(0)
+    f('#mapHome').click()
+    expect_lines(96)
+    f('#mapSearch input').fill("Meridian")
+    f('#mapSearch button').click()
+    expect_lines(17)
+    three.check()
+    expect_lines(17)
+    f('#mapInfo [data-clear]').click()
+    expect_lines(0)
+    three.uncheck()
+    lines.check()
+    expect_lines(1534)
     hide=f('#mapHide')
     assert hide.is_checked()
     def labels():
@@ -248,6 +272,7 @@ def exercise(browser, root):
     pin.uncheck()
     layout.select_option('centrality')
     spacing.fill('3.5')
+    lines.uncheck()
     page.reload()
     page.evaluate(setup)
     page.evaluate("render()")
@@ -255,6 +280,8 @@ def exercise(browser, root):
     f('[data-tab=map]').click()
     f('#mapInfo h2').wait_for()
     assert spacing.input_value()=='3.5'
+    assert not lines.is_checked()
+    expect_lines(0)
     assert three.is_checked() and not hide.is_checked()
     assert not pin.is_checked() and layout.input_value()=='centrality'
     assert len(labels())>1

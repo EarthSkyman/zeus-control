@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import lnd
 import readiness
+import native
 import test_control
 import test_isolation
 import test_lnd
@@ -33,7 +34,7 @@ class Review(unittest.TestCase):
             self.db.execute("INSERT OR REPLACE INTO jobs VALUES ('one',?)", (json.dumps(self.j),))
 
     def review(self):
-        return readiness.review(self.home, dict(node="Z"), self.m, "0.6.1-beta", "release-first")
+        return readiness.review(self.home, dict(node="Z"), self.m, "0.6.2-beta", "release-first")
 
     def test_cln_warning_bound_to_exact_review(self):
         r = self.review()
@@ -50,6 +51,140 @@ class Review(unittest.TestCase):
         self.j.update(status="failed")
         self.save()
         readiness.require(self.review())
+
+    def test_cln_unconfirmed_close_review_only(self):
+        src = self.s.channels["x"]
+        funding, txid = "b"*64, "c"*64
+        output = funding + ":2"
+        src.update(state="AWAITING_UNILATERAL", output=output, closure="unresolved", commitment=txid)
+        self.s.txs = {txid: dict(inputs=[dict(txid=funding, index=2)], blockheight=0)}
+        link = self.m.rpc("listpeerchannels")["channels"][0]
+        link.update(state=src["state"], funding_txid=funding, funding_outnum=2,
+                    scratch_txid=txid, lost_state=False)
+        self.j["watch"] = dict(ids=["x"], scid="x1", output=output, commitment=txid)
+        self.save()
+        with patch.object(native, "mempool_spender", return_value=txid) as lookup:
+            report = self.review()
+            lookup.assert_called_once_with(output)
+            self.assertTrue(self.m.isolated(self.j,self.s))
+            self.assertIn(txid, report["warnings"][0])
+            with self.assertRaises(ValueError):
+                readiness.require(report)
+            readiness.require(self.review(), report["digest"])
+            for obj, change in [(link,dict(lost_state=True)),(link,dict(funding_outnum=0)),
+                                (link,dict(htlcs=[])), (src,dict(state="ONCHAIN")),
+                                (self.s.txs[txid],dict(inputs=[])),(self.j["watch"],dict(output=funding+":1")),
+                                (self.j,dict(phase="dispatching")), (self.j,dict(queue={}))]:
+                with patch.dict(obj,change):
+                    self.save()
+                    self.assertTrue(self.review()["blocks"],change)
+            self.save()
+            for spender in (None, "d"*64):
+                lookup.return_value = spender
+                self.assertFalse(self.m.isolated(self.j,self.s))
+                with self.assertRaises(ValueError):
+                    readiness.require(self.review(), report["digest"])
+            lookup.side_effect = OSError()
+            self.assertTrue(self.review()["blocks"])
+        self.assertEqual(json.loads(self.db.execute("SELECT body FROM jobs").fetchone()[0]), self.j)
+
+    def test_confirmed_cln_close_requires_recorded_local_spend(self):
+        funding, txid = "b"*64, "c"*64
+        output = funding + ":2"
+        self.s.channels["x"].update(state="ONCHAIN",output=output,closure="unresolved",commitment=txid)
+        self.s.txs = {txid:dict(inputs=[dict(txid=funding,index=2)],blockheight=800)}
+        self.s.info = dict(blockheight=801)
+        move = dict(primary_tag="channel_close",account_id="x",utxo=output,spending_txid=txid,blockheight=800)
+        self.s.moves = [move]
+        link = self.m.rpc("listpeerchannels")["channels"][0]
+        link.update(state="ONCHAIN",funding_txid=funding,funding_outnum=2,scratch_txid=txid,lost_state=False)
+        self.assertTrue(self.review()["blocks"])
+        self.j["watch"] = dict(ids=["x"], scid="x1", output=output, commitment=txid)
+        self.save()
+        with patch.object(native,"mempool_spender") as lookup:
+            report = self.review()
+            self.assertIn("Confirmed local force close at block 800",report["warnings"][0])
+            readiness.require(report,report["digest"])
+            with self.assertRaises(ValueError):
+                readiness.require(report)
+            self.assertTrue(self.m.isolated(self.j,self.s))
+            for change in (dict(blockheight=799),dict(extra_tags=["splice"]),dict(spending_txid="f"*64)):
+                with patch.dict(move,change):
+                    self.assertTrue(self.review()["blocks"])
+            lookup.assert_not_called()
+
+    def test_local_mempool_rpc(self):
+        funding, txid = "a"*64, "c"*64
+        with patch("provision.run") as run:
+            run.return_value = json.dumps([dict(txid=funding,vout=3,spendingtxid=txid)])
+            self.assertEqual(native.mempool_spender(funding+":3"), txid)
+            self.assertEqual(run.call_args.args[-2], "gettxspendingprevout")
+            self.assertEqual(json.loads(run.call_args.args[-1]),[dict(txid=funding,vout=3)])
+            with self.assertRaises(ValueError):
+                native.mempool_spender(funding+":2")
+            run.return_value = "[]"
+            with self.assertRaises(ValueError):
+                native.mempool_spender(funding+":3")
+
+    def test_chain_client_selection(self):
+        node = self.home/"node"
+        conf = self.home/"update-chain.conf"
+        funding, txid = "a"*64, "c"*64
+        reply = json.dumps([dict(txid=funding,vout=0,spendingtxid=txid)])
+        with patch("provision.NODE",node), patch("provision.run",return_value=reply) as run:
+            conf.touch()
+            conf.chmod(0o644)
+            with self.assertRaises(ValueError):
+                native.mempool_spender(funding+":0")
+            run.assert_not_called()
+            conf.chmod(0o600)
+            self.assertEqual(native.mempool_spender(funding+":0"),txid)
+            self.assertIn("-conf="+str(conf),run.call_args.args)
+            node.mkdir()
+            self.assertEqual(native.mempool_spender(funding+":0"),txid)
+            self.assertEqual(run.call_args.args[:2],(node/"bin/bitcoin-cli","-datadir="+str(node/"chain")))
+
+    def test_lnd_unconfirmed_local_close(self):
+        client = test_lnd.Fixture()
+        m = lnd.LightningManager(client,self.home,"local")
+        s = m.snapshot()
+        src, dst = client.raw
+        key = lnd.cid(src)
+        del client.channels[key]
+        s.channels.pop(key)
+        txid = "d"*64
+        row = dict(channel=dict(channel_point=src["channel_point"],remote_node_pub=src["remote_pubkey"]),
+                   commitments=dict(local_txid=txid), closing_txid=txid, close_height=0)
+        client.call = lambda path: {"waiting_close_channels":[row]} if path=="/v1/channels/pending" else {}
+        hops = [dict(chan_id=src["chan_id"],pub_key=src["remote_pubkey"]),
+                dict(chan_id=dst["chan_id"],pub_key=s.owner)]
+        self.j.update(node=s.owner)
+        self.j["attempts"][0].update(source=key,dest=lnd.cid(dst),
+            route=[dict(id=x["pub_key"],channel=lnd.scid(x["chan_id"])) for x in hops])
+        h = self.j["hash"]
+        route = dict(hops=hops,total_amt_msat="1001")
+        pay = dict(payment_hash=h,status="IN_FLIGHT",value_msat=1000,
+                   htlcs=[dict(status="IN_FLIGHT",route=route)])
+        client.pages = lambda _: [pay]
+        m.rpc = lambda *a,**kw: dict(invoices=[dict(payment_hash=h,status="expired",amount_msat=1000)])
+        self.save()
+        m.snapshot = lambda:s
+        m.sync = lambda info:True
+        def review():
+            return readiness.review(self.home,dict(node=s.owner,backend="lnd"),m,"next","old")
+        with patch.object(native,"mempool_spender",return_value=txid) as lookup:
+            report = review()
+            lookup.assert_called_once_with(src["channel_point"])
+            self.assertIn(txid,report["warnings"][0])
+            readiness.require(report,report["digest"])
+            for obj, change in [(row,dict(closing_txid="f"*64)),(row,dict(close_height=1)),
+                                (pay,dict(status="UNKNOWN")),(route,dict(total_amt_msat="1002")),
+                                (hops[0],dict(chan_id="1")),(row["channel"],dict(remote_node_pub="other"))]:
+                with patch.dict(obj, change):
+                    self.assertTrue(review()["blocks"],change)
+            lookup.return_value="e"*64
+            self.assertTrue(review()["blocks"])
+        self.assertFalse(client.sent)
 
     def test_busy_and_unknown_schema(self):
         with readiness.exclusive(self.home), self.assertRaises(ValueError):
@@ -138,8 +273,8 @@ class Review(unittest.TestCase):
     def test_incompatible_release_before_stop(self):
         with patch.object(updater.control,"release",return_value="release-old"), patch.object(
             updater,"installed",return_value="0.6.0-beta"), patch.object(
-            updater,"invoke",return_value="0.6.1-beta"), patch.object(updater,"service") as service:
+            updater,"invoke",return_value="0.6.2-beta"), patch.object(updater,"service") as service:
             (self.home/"control.py").write_text("UPDATE_FORMAT = 2")
             with self.assertRaisesRegex(ValueError,"Incompatible"):
-                updater.activate(self.home,"0.6.1-beta")
+                updater.activate(self.home,"0.6.2-beta")
             service.assert_not_called()

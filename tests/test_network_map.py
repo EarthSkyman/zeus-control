@@ -30,6 +30,58 @@ class NetworkMap(unittest.TestCase):
         with patch("economics.time.time",return_value=self.now):
             return self.m.handle(dict(action=action,node="Z",**kw))
 
+    def test_availability_per_observed_cycle(self):
+        def stats():
+            return eco.availability(self.db, "Z", self.now)
+        self.s.edges[0]["active"] = False
+        self.read()
+        eco.record_map(self.db, self.s, self.now)
+        self.assertEqual(stats()["B"], dict(enabled=1, samples=1))
+        self.assertNotIn("C", stats())  # private
+        self.assertNotIn("Z", stats())
+        self.assertFalse(eco.availability(self.db,"other",self.now))
+        self.now += 3600
+        self.s.edges[2]["active"] = False
+        self.s.connected.add("B")
+        eco.record_map(self.db,self.s,self.now)
+        self.assertEqual(stats()["B"], dict(enabled=1,samples=2))
+        self.now += 3600
+        self.s.edges = [edge("B","A"),dict(edge("A","B"),active=None)]
+        eco.record_map(self.db,self.s,self.now)
+        self.assertEqual(stats()["B"], dict(enabled=1,samples=2))
+        self.now += 30*eco.DAY
+        self.assertFalse(stats())
+        self.s.edges = [dict(edge("A","B"),active=False)]
+        eco.record_map(self.db,self.s,self.now)
+        self.assertEqual(stats()["B"], dict(enabled=0,samples=1))
+
+    def test_direct_history_backfill_and_parallel_channels(self):
+        def stats():
+            return eco.availability(self.db, "Z", self.now, direct=True)
+        self.s.channels["second"] = dict(self.s.channels["a"],id="second",scid="parallel2")
+        self.read()
+        # Simulate a previous release with a map but no uptime tables.
+        self.db.execute("DROP TABLE connection_cycles")
+        self.db.execute("DROP TABLE peer_connections")
+        self.assertEqual(stats(), {})
+        eco.map_schema(self.db)
+        self.now += 3600
+        self.s.connected.add("A")
+        eco.record_map(self.db,self.s,self.now)
+        for _ in range(2):
+            eco.backfill_connections(self.db,"Z",self.now)
+        self.assertEqual(stats(), {"A":dict(enabled=1,samples=2)})
+        self.assertEqual(self.read()["nodes"]["A"]["missed"],0)
+        self.s.connected.clear()
+        self.now += 3600
+        eco.record_map(self.db,self.s,self.now)
+        self.assertEqual(stats()["A"],dict(enabled=1,samples=3))
+        self.assertEqual(self.read()["nodes"]["A"]["missed"],1)
+        self.now += 30*eco.DAY
+        self.assertFalse(stats())
+        eco.record_map(self.db,self.s,self.now)
+        self.assertEqual(stats()["A"],dict(enabled=0,samples=1))
+
     def test_map_scores(self):
         eco.schema(self.db)
         self.db.execute("CREATE TABLE jobs(id TEXT,body TEXT)")

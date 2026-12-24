@@ -1,6 +1,8 @@
 """One projection from native CLN responses. Amounts are msat except explicit *_sat fields."""
 
 import re
+import json
+from pathlib import Path
 from collections import Counter, defaultdict
 
 from graph import directory
@@ -246,6 +248,30 @@ def original_output(c, output, moves, txs, coins, height, shared=None):
                 return None
             local -= delta
         current, value = prev["utxo"], prev["output_msat"]
+
+
+def mempool_spender(output):
+    """Ask the local chain backend for the current spender of exactly one outpoint."""
+    from provision import NODE, run
+    txid, index = output.split(":")
+    need(re.fullmatch("[0-9a-f]{64}", txid) and re.fullmatch("0|[1-9][0-9]{0,9}", index)
+         and int(index) < 2**32, "Invalid funding output.")
+    point = dict(txid=txid, vout=int(index))
+    if NODE.is_dir():
+        args = [NODE / "bin/bitcoin-cli", "-datadir=" + str(NODE / "chain")]
+    else:
+        # External installations may supply a private, read-only local RPC configuration.
+        conf = NODE.parent / "update-chain.conf"
+        local = Path("/usr/local/bin/bitcoin-cli")
+        args = [local if local.is_file() else Path("/usr/bin/bitcoin-cli")]
+        if conf.exists():
+            need(conf.is_file() and not conf.is_symlink() and not conf.stat().st_mode & 0o077,
+                 "Check chain configuration permissions.")
+            args.extend(["-datadir=" + str(conf.parent), "-conf=" + str(conf)])
+    row, = json.loads(run(*args, "-rpcconnect=127.0.0.1", "gettxspendingprevout",
+                          json.dumps([point]), timeout=5))
+    need(row["txid"] == txid and row["vout"] == point["vout"], "Unexpected funding output.")
+    return row["spendingtxid"]
 
 
 def closure_state(channel, output, moves, txs, coins, height):

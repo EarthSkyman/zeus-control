@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import economics
+import native
 from graph import Routing, allocation, auto_balance, direction, distribute, quote
 from native import Snapshot, funding, need, number, point, rejection, txfee
 
@@ -1503,7 +1504,7 @@ class Manager:
                 and time.time() - j["created"] >= 180
             ):
                 raise NotSubmitted("Funding review expired")
-            if method == "sendpay" and (self.prior or self.isolated_jobs) and ("schedule_revision" in j or "advanced_revision" in j):
+            if method == "sendpay" and (self.isolated_jobs or (self.prior and ("schedule_revision" in j or "advanced_revision" in j))):
                 try:
                     fresh = self.snapshot()
                     need(not any(k.startswith("warning") for k in fresh.info) and self.sync and self.sync(fresh.info),
@@ -1625,7 +1626,50 @@ class Manager:
                     and not set(self.excluded).intersection((peer, c.get("id"), c.get("scid"), c.get("output")))
                     and s.peers.get(peer, {}).get("addresses"))
 
+    def closing_evidence(self, job, snap):
+        """Bind the pending self-payment to our exact local funding spend."""
+        try:
+            proof = self.pending_evidence(job, snap, closing=True)
+            if not proof or job.get("queue") is not None:
+                return
+            attempt, src, _, _, _ = proof
+            output, txid = src["output"], src["commitment"]
+            if not re.fullmatch("[0-9a-f]{64}", txid):
+                return
+            watch = job.get("watch")
+            if watch is not None and (watch["ids"] != [attempt["source"]] or watch["output"] != output
+                    or watch["scid"] != src["scid"] or watch["commitment"] != txid):
+                return
+            tx = snap.txs[txid]
+            if src["state"] == "ONCHAIN":
+                if watch and recovery_spend(snap, watch) == txid:
+                    return proof, txid, tx["blockheight"]
+            elif (tx["blockheight"] == 0 and [point(i) for i in tx["inputs"]] == [output]
+                  and native.mempool_spender(output) == txid):
+                return proof, txid, 0
+        except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.TimeoutExpired):
+            return
+
     def isolated(self, job, snap):
+        proof = self.pending_evidence(job, snap)
+        if not proof:
+            close = self.closing_evidence(job, snap)
+            if not close or not self.sync or not self.sync(snap.info) or any(k.startswith("warning") for k in snap.info):
+                return False
+            proof = close[0]
+        a, src, peer, out, pay = proof
+        try:
+            src["pending_transfer"] = dict(amount=a["amount"], state=out["state"],
+                                           expiry=out["expiry"], created=pay["created_at"])
+            snap.excluded.update((peer, a["source"], src["scid"]))
+            for c in snap.channels.values():
+                if c["peer"] == peer:
+                    c.update(usable=False, quarantined=True)
+            return True
+        except (ValueError, KeyError, TypeError, IndexError, OSError):
+            return False
+
+    def pending_evidence(self, job, snap, *, closing=False):
         # A timeout alone never releases the writer guard. Require the exact
         # outgoing HTLC and expired self-invoice on every independent request.
         if (snap.caps.get("lnd") or job.get("kind") not in ("balance", "shift")
@@ -1633,9 +1677,14 @@ class Manager:
                 or job.get("status") != "pending" or job.get("queue")):
             return False
         try:
+            state = "CHANNELD_NORMAL"
             a = job["attempts"][-1]
             h = job["hash"]
             src, dst = snap.channels[a["source"]], snap.channels[a["dest"]]
+            if closing:
+                state = src["state"]
+                if state not in ("AWAITING_UNILATERAL", "ONCHAIN"):
+                    return False
             first, last = a["route"][0], a["route"][-1]
             peer = src["peer"]
             if not (job["node"] == snap.owner and re.fullmatch("[0-9a-f]{64}", h)
@@ -1643,15 +1692,19 @@ class Manager:
                     and a["hash"] == h and a["label"] == job["label"]
                     and first["id"] == peer and first["channel"] == src["scid"]
                     and last["id"] == snap.owner and last["channel"] == dst["scid"]
-                    and src["confirmed"] and src["state"] == "CHANNELD_NORMAL"
-                    and not src.get("inflight") and not src.get("closure")
+                    and src["confirmed"] and src["state"] == state
+                    and not src.get("inflight") and (closing or not src.get("closure"))
                     and a["amount"] > 0 and a["fee"] >= 0):
                 return False
             pay, = self.rpc("listsendpays", payment_hash=h)["payments"]
             inv, = self.rpc("listinvoices", label=job["label"])["invoices"]
             link, = [c for c in self.rpc("listpeerchannels", id=peer)["channels"]
                      if c["channel_id"] == a["source"] and c["short_channel_id"] == src["scid"]
-                     and c["peer_id"] == peer and c["state"] == "CHANNELD_NORMAL"]
+                     and c["peer_id"] == peer and c["state"] == state]
+            if closing and (link.get("lost_state") is not False or link.get("inflight")
+                            or link["funding_txid"] + ":" + str(link["funding_outnum"]) != src["output"]
+                            or link.get("scratch_txid") != src.get("commitment")):
+                return False
             out, = [x for x in link["htlcs"] if x["payment_hash"] == h]
             if not (pay["status"] == "pending" and inv["status"] == "expired"
                     and inv["payment_hash"] == pay["payment_hash"] == h
@@ -1660,13 +1713,7 @@ class Manager:
                     and out["direction"] == "out" and out["state"] == "SENT_ADD_COMMIT"
                     and out["amount_msat"] == pay["amount_sent_msat"] == a["amount"] + a["fee"]):
                 return False
-            src["pending_transfer"] = dict(amount=a["amount"], state=out["state"],
-                                           expiry=out["expiry"], created=pay["created_at"])
-            snap.excluded.update((peer, a["source"], src["scid"]))
-            for c in snap.channels.values():
-                if c["peer"] == peer:
-                    c.update(usable=False, quarantined=True)
-            return True
+            return a, src, peer, out, pay
         except (ValueError, KeyError, TypeError, IndexError, OSError):
             return False
 
@@ -2180,6 +2227,15 @@ class Manager:
                 k: v for job in pending if job.get("txid") for k, v in job["plan"].get("inputs", {}).items()
             }
             data = s.public(self.address, locked)
+            observed_at = int(time.time())
+            direct = economics.availability(self.db, s.owner, observed_at, direct=True)
+            for channel in data.get("channels", []):
+                if channel.get("peer") in direct:
+                    channel["availability"] = direct[channel["peer"]]
+            observations = economics.availability(self.db, s.owner, observed_at)
+            for peer in data.get("peers", []):
+                if peer["peer"] in observations:
+                    peer["availability"] = observations[peer["peer"]]
             data["opening_minimums"] = opening_minimums(rows, s.owner)
             data["history"] = [self.summary(x) for x in history_rows if x["status"] != "review"][:12]
             data["safe"] = safe

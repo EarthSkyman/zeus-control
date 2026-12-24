@@ -61,6 +61,22 @@ def exercise(browser, root):
     find('[data-tab=nodes]').click()
     find('[data-do=open]').click()
     page.wait_for_function("window.lastOverride===false")
+    page.evaluate("""() => {
+        const a=data.peers[0];
+        data.peers=[a,{...a,peer:"B",availability:{enabled:0,samples:2}},
+                      {...a,peer:"C",online:false,availability:{enabled:3,samples:4}}];
+        table();
+    }""")
+    find('[data-sort=uptime]').click()
+    ids=lambda:find('.public tbody tr').evaluate_all("rows=>rows.map(r=>r.dataset.row)")
+    assert ids()==["C","B","A"]
+    cells=find('.public td[data-label="Est. uptime %"]').all_inner_texts()
+    assert "75%" in cells[0] and "3 / 4" not in cells[0] and "0%" in cells[1] and "—" in cells[2]
+    find('#order').click()
+    assert ids()==["B","C","A"]
+    page.set_viewport_size(dict(width=375,height=800))
+    assert find('#sort').input_value()=="uptime"
+    assert page.evaluate("document.documentElement.scrollWidth<=375")
     assert not errors,errors
     page.close()
 

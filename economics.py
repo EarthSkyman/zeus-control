@@ -656,6 +656,7 @@ def collect_fees(home, owner, factory):
         with closing(sqlite3.connect((home/"control.sqlite").as_uri()+"?mode=rw",uri=True,timeout=1)) as db:
             fee_schema(db)
             map_schema(db)
+            backfill_connections(db, owner, now)
             last = latest_map(db,owner,now)
             due = not last or now-last[0]>=map_config(db,owner)[0]*60
             collected = db.execute("SELECT 1 FROM fee_history WHERE node=? AND channel='' AND hour=?",
@@ -691,6 +692,14 @@ def fee_series(db, owner, channel, start, now):
 
 # Read-only network observations. The cadence is independent of payment schedules.
 def map_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS connection_cycles(
+        node TEXT, at INTEGER, PRIMARY KEY(node,at)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE IF NOT EXISTS peer_connections(
+        node TEXT, day INTEGER, peer TEXT, enabled INTEGER, samples INTEGER,
+        PRIMARY KEY(node,day,peer)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE IF NOT EXISTS network_availability(
+        node TEXT, day INTEGER, peer TEXT, enabled INTEGER, samples INTEGER,
+        PRIMARY KEY(node,day,peer)) WITHOUT ROWID""")
     db.execute("""CREATE TABLE IF NOT EXISTS network_maps(
         node TEXT, at INTEGER, graph BLOB NOT NULL, PRIMARY KEY(node,at))""")
     db.execute("""CREATE TABLE IF NOT EXISTS network_preferences(
@@ -772,6 +781,64 @@ def map_scores(db, owner, graph, at):
             node["profit"] = node.get("profit",0) + activity["earned"] - activity["fees"]
 
 
+def record_availability(db, s, now):
+    # A peer's neighbours can disable forwarding toward it on disconnect.
+    # An absent policy and a missing local connection tell us nothing.
+    observed = {}
+    for edge in s.edges:
+        if edge.get("public") and type(edge.get("active")) is bool:
+            peer = edge["destination"]
+            if peer != s.owner:
+                observed[peer] = observed.get(peer, False) or edge["active"]
+    day = now // DAY
+    db.execute("DELETE FROM network_availability WHERE node=? AND day<?", (s.owner, day-29))
+    db.executemany("""INSERT INTO network_availability VALUES(?,?,?,?,1)
+        ON CONFLICT(node,day,peer) DO UPDATE SET
+        enabled=enabled+excluded.enabled, samples=samples+1""",
+        ((s.owner, day, peer, int(active)) for peer, active in observed.items()))
+
+
+def record_connections(db, owner, at, nodes):
+    # The map stores one streak per direct peer, including parallel channels.
+    if not db.execute("INSERT OR IGNORE INTO connection_cycles VALUES(?,?)", (owner, at)).rowcount:
+        return
+    db.executemany("""INSERT INTO peer_connections VALUES(?,?,?,?,1)
+        ON CONFLICT(node,day,peer) DO UPDATE SET
+        enabled=enabled+excluded.enabled, samples=samples+1""",
+        ((owner, at//DAY, peer, int(row["missed"] == 0)) for peer,row in nodes.items()
+         if isinstance(row, dict) and type(row.get("missed")) is int and row["missed"] >= 0))
+
+
+def backfill_connections(db, owner, now):
+    """Import recent direct observations in bounded batches outside view requests."""
+    import zlib
+    start = (now//DAY-29)*DAY
+    rows = db.execute("""SELECT at FROM network_maps m WHERE node=? AND at BETWEEN ? AND ?
+        AND NOT EXISTS (SELECT 1 FROM connection_cycles c WHERE c.node=m.node AND c.at=m.at)
+        ORDER BY at DESC LIMIT 24""", (owner, start, now)).fetchall()
+    batch = []
+    for at, in rows:
+        try:
+            nodes = read_map(db,owner,at)["nodes"]
+        except (ValueError, KeyError, TypeError, zlib.error):
+            nodes = {}
+        batch.append((at, nodes if isinstance(nodes, dict) else {}))
+    with db:
+        for at, nodes in batch:
+            record_connections(db, owner, at, nodes)
+
+
+def availability(db, owner, now, *, direct=False):
+    table = "peer_connections" if direct else "network_availability"
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+        return {}
+    day = now // DAY
+    return {peer: dict(enabled=hits, samples=count)
+            for peer, hits, count in db.execute(f"""SELECT peer,SUM(enabled),SUM(samples)
+                FROM {table} WHERE node=? AND day BETWEEN ? AND ? GROUP BY peer""",
+                (owner, day-29, day))}
+
+
 def record_map(db, s, now):
     import zlib
     need(not any(k.startswith("warning") for k in s.info), "Waiting for a synchronized graph.")
@@ -793,6 +860,10 @@ def record_map(db, s, now):
         # Two simultaneous first reads must never advance the offline counter twice.
         if latest_map(db,owner,now)==last and (not last or now-last[0]>=60*map_config(db,owner)[0]):
             db.execute("INSERT INTO network_maps VALUES(?,?,?)",(owner,now,packed))
+            record_availability(db, s, now)
+            db.execute("DELETE FROM connection_cycles WHERE node=? AND at<?", (owner,(now//DAY-29)*DAY))
+            db.execute("DELETE FROM peer_connections WHERE node=? AND day<?", (owner,now//DAY-29))
+            record_connections(db, owner, now, graph["nodes"])
 
 
 def network_map(manager, request):

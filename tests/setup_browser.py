@@ -66,11 +66,20 @@ try:
             if data["action"]=="update":
                 route.fulfill(json={"error":"Fixture stopped before install"})
                 return
-            route.fulfill(json=dict(node="fixture",target="0.6.1-beta",digest="a"*64,blocks=[],
-                                    warnings=["peer <script>"], offline=["offline"],schedules=[]))
+            route.fulfill(json=dict(node="fixture",target="0.6.2-beta",digest="a"*64,blocks=[],
+                                    warnings=["peer <script>"], offline=["offline"],schedules=["Advanced"] if len(calls)==1 else []))
         page.route("**/api",review)
         page.click("#apply")
+        page.get_by_role("button", name="Pause both schedules to install").wait_for()
+        assert not page.is_visible("#installUpdate")
+        page.once("dialog",lambda dialog:dialog.dismiss())
+        page.click("#pause")
+        assert len(calls)==1
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.click("#pause")
         page.wait_for_selector("#riskLabel")
+        assert [r["action"] for r in calls]==["review","pause"]
+        assert page.inner_text("#installUpdate")=="Install anyway"
         assert page.is_disabled("#installUpdate")
         assert "peer <script>" in page.inner_text("#findings")
         page.check("#acceptRisk")
@@ -80,11 +89,11 @@ try:
         page.click("#apply")
         page.wait_for_selector("#riskLabel")
         assert not page.is_checked("#acceptRisk")
-        assert all(r["action"]=="review" for r in calls)
+        assert [r["action"] for r in calls]==["review","pause","review"]
         page.check("#acceptRisk")
         page.once("dialog",lambda dialog:dialog.accept())
         page.click("#installUpdate")
-        page.wait_for_function("!busy")
+        page.get_by_text("Fixture stopped before install",exact=True).wait_for()
         assert calls[-1]["action"]=="update" and calls[-1]["acceptRisk"] is True
         page.unroute("**/api")
         page.route("**/api",lambda route:route.abort())

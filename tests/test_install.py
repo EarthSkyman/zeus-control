@@ -223,6 +223,22 @@ class Install(unittest.TestCase):
             self.cli("rollback",ok=False)
         self.assertEqual((self.base/"current").resolve(),current)
 
+    def test_restricted_loopback_health(self):
+        import errno
+        import updater
+        from unittest.mock import patch
+        self.start()
+        port = int(self.host.split(":")[1])
+        with patch.object(updater,"HOME",self.base), patch.object(updater,"running",return_value=True), \
+                patch.object(updater.instances,"read",return_value=updater.instances.Ports(port,8891)), \
+                patch.object(updater,"service",return_value=str(self.proc.pid)) as service, \
+                patch.object(updater.http.client.HTTPConnection,"request",side_effect=OSError(errno.EHOSTUNREACH,"blocked")):
+            updater.health()
+            self.assertFalse(updater.local_health(port+1))
+            service.return_value = str(os.getpid())
+            self.assertFalse(updater.local_health(port))
+            self.assertFalse((self.base/"update-health.sock").exists())
+
     def test_http_and_lifecycle(self):
         self.start()
         self.cli("update", ok=False)
