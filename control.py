@@ -20,10 +20,11 @@ import integration
 from native import need
 from web import setup
 
-VERSION = "0.6.0-beta"
+VERSION = "0.6.1-beta"
+UPDATE_FORMAT = 1
 HOME = Path.home() / ".local/share/zeus-control"
 FILES = """lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py native.py options.json
-settings.py web.py wizard.py setup_launcher.py instances.py updater.py provision.py backend.py preferences.py vault.py
+readiness.py settings.py web.py wizard.py setup_launcher.py instances.py updater.py provision.py backend.py preferences.py vault.py
 static/wizard.html static/wizard.css static/wizard.js static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md SETUP.md""".split()
 
 
@@ -195,6 +196,8 @@ def main():
     parser.add_argument("--service", help="optional systemd system service for restart")
     parser.add_argument("--port", type=int)
     parser.add_argument("--version", action="version", version=VERSION)
+    parser.add_argument("--reviewed", help=argparse.SUPPRESS)
+    parser.add_argument("--from-release", help=argparse.SUPPRESS)
     args = parser.parse_args()
     need(
         sys.platform == "linux" and sys.version_info >= (3, 10) and os.geteuid() != 0,
@@ -256,7 +259,11 @@ def main():
         elif args.command in ("install", "update"):
             need((args.command == "update") == current.exists(), "Use update for an installed instance.")
             if args.command=="update":
-                check_rollback()
+                import readiness
+                prior = release("current")
+                need(args.from_release is None or prior == args.from_release, "Installation changed.")
+                report = readiness.review(HOME, cfg, site(cfg, HOME), VERSION, prior)
+                readiness.require(report, args.reviewed)
             verify(cfg)
             install(cfg)
         else:

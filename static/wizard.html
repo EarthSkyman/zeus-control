@@ -4,7 +4,7 @@
 <title>Zeus Control (CLN + LND) · Setup</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="/wizard.css"><script defer src="/wizard.js"></script>
 </head><body>
-<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Beta 6 · CLN + LND</small></div></header>
+<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small id="sessionInfo">Beta 6.1 · CLN + LND</small></div></header>
 <main class="wrap">
 <nav><button data-page="home">Overview</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
 <section id="home">
@@ -122,7 +122,15 @@
 <p id="trust"></p>
 <label><input id="automatic" type="checkbox"> Check GitHub daily without installing</label>
 <button data-action="latest" class="minor">Check GitHub</button> <button id="apply" hidden></button>
-<p>Updates are optional. Checking never installs a release. Before updating, stop both rebalance schedules and resolve pending work. One signed update installs the dashboard and setup wizard. The dashboard restarts. Reopen setup for the new wizard. System packages and node software stay unchanged.</p></div>
+<p>Updates are optional. Checking never installs a release. Review pending work and pause schedules before installing. One signed update installs the dashboard and setup wizard. The dashboard restarts. Reopen setup for the new wizard. System packages and node software stay unchanged.</p></div>
+<div class="card" hidden id="reviewPanel" aria-live="polite">
+<h3 id="reviewTitle"></h3><p id="reviewNode"></p>
+<div id="findings"></div>
+<button id="pause" hidden>Pause both schedules</button>
+<p id="riskText" hidden>CLN or LND can still settle or fail pending operations during the restart. Zeus keeps the journal and checks outcomes after restart. Never resend an unresolved payment. Verify recovery material first.</p>
+<label hidden id="riskLabel"><input type="checkbox" id="acceptRisk"> I understand the risks and want to proceed.</label>
+<button id="cancelReview" class="minor">Cancel</button> <button id="installUpdate">Install update</button>
+</div>
 </section>
 <p id="notice" role="status" hidden></p>
 </main></body></html>

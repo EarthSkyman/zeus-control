@@ -52,6 +52,9 @@ try:
                 return route.fulfill(path=test_install.ROOT / "static" / name)
             req = route.request.post_data_json
             requests.append(req)
+            if req["action"] == "review":
+                return route.fulfill(json=dict(node="fixture",target=req["version"],digest="a"*64,
+                                               warnings=[],offline=[],blocks=[],schedules=[]))
             if req["action"] == "startup":
                 state.update(linger=req["enabled"])
             if req["action"] == "probe":
@@ -97,11 +100,12 @@ try:
         assert not page.is_checked("#automatic")
         approve = False
         page.click("#apply")
-        assert requests[-1]["action"] == "latest"
+        page.click("#installUpdate")
+        assert requests[-1]["action"] == "review"
         approve = True
-        page.click("#apply")
+        page.click("#installUpdate")
         page.wait_for_function("!document.getElementById('apply').disabled")
-        assert requests[-1] == dict(action="update", version="0.5.0-beta", confirm=True)
+        assert requests[-1] == dict(action="update", version="0.5.0-beta", confirm=True, digest="a"*64, acceptRisk=False)
         assert not errors, errors
         browser.close()
         print("Password, backend picker, storage, startup and update controls passed")

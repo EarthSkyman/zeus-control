@@ -7,6 +7,7 @@ import os
 import pwd
 from pathlib import Path
 import secrets
+import sqlite3
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ import control
 import instances
 import provision
 import updater
+import readiness
 import vault
 from native import need
 from provision import NODE, ROOT, SOCKET, private, probe, service
@@ -32,6 +34,8 @@ ASSETS = {
 }
 LOCK = threading.Lock()
 ACTIVE_SETUP = None
+EXPIRES = None
+MIGRATION = False
 
 
 class Console(UI):
@@ -47,6 +51,7 @@ def status():
     cfg = json.loads(configured.read_text()) if configured.is_file() else {}
     latest = ROOT / "latest.json"
     result = dict(
+        expires=EXPIRES, migration=MIGRATION,
         operator=pwd.getpwuid(os.getuid()).pw_name,
         dashboardPort=instances.read().dashboard,
         installed=updater.installed(),
@@ -105,6 +110,16 @@ def status():
 
 def perform(req):
     action = req["action"]
+    if MIGRATION:
+        need(action in ("status", "review", "pause", "update")
+             and req.get("version", control.VERSION) == control.VERSION, "Use the migration review.")
+    if action == "review":
+        return updater.review(req["version"])
+    if action == "pause":
+        cfg = json.loads((control.HOME / "config.json").read_text())
+        need(req.get("confirm") is True and req.get("node") == cfg["node"], "Confirm the current node.")
+        readiness.pause(control.HOME, cfg["node"])
+        return updater.review(req["version"])
     if action == "status":
         return status()
     if action == "port":
@@ -210,7 +225,12 @@ def perform(req):
         )
     elif action == "update":
         need(req["confirm"] is True, "Confirm the dashboard restart.")
-        updater.apply(req["version"])
+        digest = req.get("digest")
+        need(isinstance(digest, str) and len(digest) == 64, "Review this update first.")
+        report = updater.review(req["version"])
+        need(report["digest"] == digest, "Operations changed. Review again.")
+        readiness.require(report, digest if req.get("acceptRisk") is True else None)
+        updater.apply(req["version"], digest)
     else:
         raise ValueError("Unsupported operation.")
     return status()
@@ -227,6 +247,7 @@ def invoke(raw):
         except ValueError as exc:
             return json.dumps({"error": str(exc)[:180]}).encode()
         except (
+            sqlite3.Error,
             OSError,
             subprocess.SubprocessError,
             KeyError,
@@ -257,6 +278,7 @@ def main():
         choices=["tunnel", "dashboard", "setup", "backup", "check-updates"],
         default="setup",
     )
+    parser.add_argument("--migration", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--port", type=int, help="Setup port for this account (0 for a temporary port)")
     parser.add_argument("--dashboard-port", type=int, help="Dashboard port for this account")
@@ -266,6 +288,12 @@ def main():
     need(os.getuid() != 0, "Run as the node operator, never as root.")
     os.umask(0o077)
     private(ROOT)
+    global MIGRATION, EXPIRES
+    MIGRATION = args.migration
+    if MIGRATION:
+        need(args.command == "setup" and args.dashboard_port is None
+             and updater.installed() in ("0.5.0-beta", "0.6.0-beta"),
+             "Migration requires a Beta 5 or Beta 6 installation. Keep its dashboard port.")
     if args.command == "dashboard":
         launcher = str(control.HOME / "zeus-control")
         os.execv(launcher, [launcher, "serve", "--port", str(instances.read().dashboard)])
@@ -288,6 +316,7 @@ def main():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            need(not MIGRATION, "Close the old setup session before migrating.")
             need(args.port is None and args.dashboard_port is None,
                  "Close the running setup before changing ports.")
             url = (ROOT / "session").read_text()
@@ -317,6 +346,7 @@ def main():
                 webbrowser.open(url)
             server.timeout = 2
             end = time.monotonic() + 1800
+            EXPIRES = int(time.time()) + 1800
             try:
                 while time.monotonic() < end:
                     server.handle_request()

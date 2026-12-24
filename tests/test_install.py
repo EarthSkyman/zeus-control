@@ -47,6 +47,7 @@ class Handler(socketserver.StreamRequestHandler):
         results.update(
             listpeerchannels=dict(channels=[]), listfunds=dict(outputs=[]), listsendpays=dict(payments=[])
         )
+        results.update(getattr(self.server, "migration_evidence", {}))
         results["bkpr-listincome"] = dict(income_events=[])
         self.wfile.write(json.dumps(dict(jsonrpc="2.0", id=1, result=results[method])).encode() + b"\n\n")
 

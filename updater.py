@@ -1,4 +1,4 @@
-"""Authenticated dashboard and setup updates. Never change node software or databases."""
+"""Authenticated dashboard and setup updates. Never change node software or wallet data."""
 
 import http.client
 import urllib.error
@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import time
 
+import readiness
 import control
 import instances
 from native import need
@@ -165,43 +166,56 @@ def health():
     raise ValueError("Dashboard health check failed.")
 
 
-def activate(source, release):
+def review(release):
+    version(release)
+    cfg = json.loads((HOME / "config.json").read_text())
+    return readiness.review(HOME, cfg, control.site(cfg, HOME), release, control.release("current"))
+
+
+def activate(source, release, accepted=None):
     before = control.release("current")
     need(
         version(release) > version(installed())
         and invoke(source, "--version").strip() == release,
         "Version mismatch or downgrade.",
     )
+    need('UPDATE_FORMAT = 1' in (source / "control.py").read_text().splitlines(),
+         "Incompatible journal format. Use the migration instructions for this release.")
     service("daemon-reload")
-    control.check_rollback()
-    cfg = json.loads((HOME / "config.json").read_text())
-    control.verify(cfg)
-    was_running = running()
-    service("stop", DASH)
-    try:
-        # The installer repeats the journal check with its exclusive instance lock held.
-        control.check_rollback()
-        invoke(source, "update")
-        need(installed() == release, "Unexpected installed version.")
-        service("start", DASH)
-        health()
-        (ROOT / "latest.json").unlink(missing_ok=True)
-    except Exception:
+    with readiness.exclusive(HOME):
+        need(control.release("current") == before, "Installation changed. Review again.")
+        readiness.require(review(release), accepted)
+        was_running = running()
         service("stop", DASH)
-        if control.release("current") != before:
-            need(
-                control.release("previous") == before,
-                "Check previous release manually.",
-            )
-            invoke(source, "rollback")
-        if was_running:
+        try:
+            # The signed installer repeats native and journal checks under instance.lock.
+            args = ["update", "--from-release", before]
+            if accepted is not None:
+                args.extend(["--reviewed", accepted])
+            invoke(source, *args)
+            need(installed() == release, "Unexpected installed version.")
             service("start", DASH)
-        raise
+            health()
+            (ROOT / "latest.json").unlink(missing_ok=True)
+        except Exception:
+            service("stop", DASH)
+            # Restore only this known-compatible code switch. Manual rollback stays strict.
+            with readiness.exclusive(HOME, "instance.lock"):
+                after = control.release("current")
+                if after != before:
+                    need(control.release("previous") == before and installed() == release,
+                         "Unexpected installation. Check previous release manually.")
+                    control.switch("current", before)
+                    control.switch("previous", after)
+            if was_running:
+                service("start", DASH)
+                health()
+            raise
 
 
-def apply(release):
+def apply(release, accepted=None):
     if release == control.VERSION:
-        activate(control.BASE, release)
+        activate(control.BASE, release, accepted)
     else:
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
-            activate(signed_source(Path(folder), release), release)
+            activate(signed_source(Path(folder), release), release, accepted)

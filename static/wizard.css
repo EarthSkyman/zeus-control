@@ -37,3 +37,7 @@ fieldset{border:0;border-left:3px solid var(--accent);padding:0 0 0 16px;margin:
 .grid>*{min-width:0}
 summary{font-weight:600;cursor:pointer}
 label small{display:block;font-weight:400;margin-top:8px}
+#reviewPanel h3{margin-top:0}
+#riskText,#findings p:first-child{color:var(--ink)}
+#sessionInfo{text-align:right}
+@media(max-width:550px){header .wrap{flex-wrap:wrap;gap:6px}}

@@ -1370,10 +1370,14 @@ def monitor_rebalance(home, owner, factory):
             return
         db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)
         try:
-            # Reconcile every prior send even when a different schedule is enabled.
+            # Carry submitted, unqueued manual payments and splices across an update
+            # even with the browser closed. Reconciliation never dispatches a retry.
             pending = db.execute("""SELECT body FROM jobs WHERE json_extract(body,'$.node')=?
                 AND (json_extract(body,'$.advanced_revision') IS NOT NULL
-                     OR json_extract(body,'$.schedule_revision') IS NOT NULL)
+                     OR json_extract(body,'$.schedule_revision') IS NOT NULL
+                     OR (json_extract(body,'$.phase')='submitted'
+                         AND json_extract(body,'$.queue') IS NULL
+                         AND json_extract(body,'$.kind') IN ('balance','shift','splice')))
                 AND json_extract(body,'$.status')='pending'""", (owner,)).fetchall()
             if pending:
                 manager = factory()

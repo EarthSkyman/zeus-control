@@ -57,6 +57,40 @@ try:
         page.locator("nav [data-page=recover]").click()
         page.set_viewport_size(dict(width=360, height=780))
         assert page.evaluate("document.documentElement.scrollWidth<=360")
+        page.locator("nav [data-page=updates]").click()
+        page.evaluate("draw({...state,installed:'0.6.0-beta'})")
+        calls = []
+        def review(route):
+            data = route.request.post_data_json
+            calls.append(data)
+            if data["action"]=="update":
+                route.fulfill(json={"error":"Fixture stopped before install"})
+                return
+            route.fulfill(json=dict(node="fixture",target="0.6.1-beta",digest="a"*64,blocks=[],
+                                    warnings=["peer <script>"], offline=["offline"],schedules=[]))
+        page.route("**/api",review)
+        page.click("#apply")
+        page.wait_for_selector("#riskLabel")
+        assert page.is_disabled("#installUpdate")
+        assert "peer <script>" in page.inner_text("#findings")
+        page.check("#acceptRisk")
+        assert page.is_enabled("#installUpdate")
+        page.click("#cancelReview")
+        assert not page.is_visible("#reviewPanel")
+        page.click("#apply")
+        page.wait_for_selector("#riskLabel")
+        assert not page.is_checked("#acceptRisk")
+        assert all(r["action"]=="review" for r in calls)
+        page.check("#acceptRisk")
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.click("#installUpdate")
+        page.wait_for_function("!busy")
+        assert calls[-1]["action"]=="update" and calls[-1]["acceptRisk"] is True
+        page.unroute("**/api")
+        page.route("**/api",lambda route:route.abort())
+        page.evaluate("state.expires=1")
+        page.click("[data-action=latest]")
+        page.get_by_text("Setup session expired",exact=False).wait_for()
         assert not errors, errors
         browser.close()
         print("Setup browser passed")

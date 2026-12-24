@@ -12,6 +12,7 @@ function message(value='',error=false){
   show('notice',value);
 }
 function navigate(id){
+  resetReview();
   page=id;
   for(const section of document.querySelectorAll('main section'))section.hidden=section.id!==page;
   for(const tab of document.querySelectorAll('nav button'))tab.setAttribute('aria-current',tab.dataset.page===id);
@@ -58,6 +59,13 @@ $('linger').onchange=()=>{
 };
 function draw(s){
   state=s;
+  if(s.expires)text('sessionInfo','Beta 6.1 · CLN + LND · Setup ends '+new Date(s.expires*1000).toLocaleTimeString());
+  if(s.migration){
+    document.querySelector('nav').hidden=true;
+    $('automatic').parentElement.hidden=true;
+    document.querySelector('[data-action=latest]').hidden=true;
+    navigate('updates');
+  }
   text('instance',s.operator+' · Setup '+location.port+' · Dashboard '+s.dashboardPort);
   document.title='Zeus Setup · '+s.operator+' · '+location.port;
   if(document.activeElement!==$('dashboardPort'))$('dashboardPort').value=s.dashboardPort;
@@ -106,13 +114,14 @@ function draw(s){
   $('automatic').checked=s.automatic;
   const local=s.installed&&s.installed.localeCompare(s.version,undefined,{numeric:true})<0;
   const update=local?s.version:(s.trusted&&s.latest.version);
-  show('apply',s.installed&&update);
+  show('apply',s.installed&&update&&(!s.migration||local));
   $('apply').dataset.version=update;
-  text('apply','Install '+update+(local?' from this package':' from GitHub'));
+  text('apply','Review '+update+(local?' from this package':' from GitHub'));
 }
 async function request(action,args={}){
   if(busy)return;
   busy=true;
+  resetReview();
   const controls=[...document.querySelectorAll('button,input,select')].filter(el=>!el.disabled);
   for(const el of controls)el.disabled=true;
   message(action==='create'?'Downloading and verifying node software. Keep this window open…':'Checking…');
@@ -122,6 +131,7 @@ async function request(action,args={}){
     const result=await r.json();
     if(result.error)throw Error(result.error);
     message();
+    if(action==='review'||action==='pause'){displayReview(result);return}
     if(action==='probe'){
       node={...result,socket:args.socket};
       const lnd=node.backend==='lnd';
@@ -153,8 +163,12 @@ async function request(action,args={}){
       if(action==='configure')message('Verified. Disconnect the recovery key device and keep it offline.');
       if(action==='backup')message('Encrypted copy saved.');
     }
-  }catch(e){if(action==='startup')$('linger').checked=state.linger;message(e.message,true)}
-  finally{for(const el of controls)el.disabled=false;busy=false}
+  }catch(e){if(action==='startup')$('linger').checked=state.linger;message(e instanceof TypeError ?
+    (state.expires&&Date.now()>=state.expires*1000?'Setup session expired. ':'Setup connection lost. ')+
+    'Reopen Zeus Setup or rerun the SSH command and use the new private link. Check the installed version before retrying.'
+    :e.message,true)}
+  finally{for(const el of controls)el.disabled=false;busy=false;
+    if(review)$('installUpdate').disabled=!!review.warnings.length}
 }
 for(const btn of document.querySelectorAll('[data-page]'))btn.onclick=()=>navigate(btn.dataset.page);
 for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=()=>request(btn.dataset.action);
@@ -164,7 +178,50 @@ $('portForm').onsubmit=e=>{
   request('port',{port:$('dashboardPort').valueAsNumber});
 };
 $('automatic').onchange=()=>request('automatic',{enabled:$('automatic').checked});
-$('apply').onclick=()=>{if(confirm('Install '+$('apply').dataset.version+' for the dashboard and setup wizard? Only the dashboard will restart.'))request('update',{version:$('apply').dataset.version,confirm:true})};
+let review=null;
+function resetReview(){
+  review=null;
+  $('acceptRisk').checked=false;
+  show('reviewPanel',false);
+}
+function displayReview(r){
+  resetReview();
+  review=r;
+  text('reviewTitle','Update readiness · '+r.target);
+  text('reviewNode','Node · '+r.node);
+  const findings=$('findings');
+  findings.replaceChildren();
+  function line(value){
+    const p=document.createElement('p');
+    p.textContent=value;
+    findings.append(p);
+  }
+  for(const entry of r.blocks)line('Blocked · '+entry);
+  for(const entry of r.warnings)line('Pending · '+entry);
+  if(r.schedules.length)line('Active schedules · '+r.schedules.join(', ')+'. Paused schedules stay off until you restart them.');
+  if(r.offline.length)line('Disconnected · '+r.offline.join(', ')+'. Disconnection alone does not block installation.');
+  const ready=!r.blocks.length&&!r.schedules.length;
+  const risk=!!r.warnings.length;
+  if(ready&&!risk)line('Ready to install. Only the dashboard will restart.');
+  show('pause',r.schedules.length);
+  show('riskLabel',ready&&risk);
+  show('riskText',risk);
+  show('installUpdate',ready);
+  text('installUpdate',risk?'Update anyway':'Install update');
+  show('reviewPanel',true);
+}
+$('apply').onclick=()=>request('review',{version:$('apply').dataset.version});
+$('cancelReview').onclick=resetReview;
+$('pause').onclick=()=>{
+  if(review&&confirm('Pause both schedules? They will stay off until you enable them again.'))
+    request('pause',{version:review.target,node:review.node,confirm:true});
+};
+$('acceptRisk').onchange=()=>{$('installUpdate').disabled=!$('acceptRisk').checked};
+$('installUpdate').onclick=()=>{
+  if(!review||review.blocks.length||review.schedules.length||(review.warnings.length&&!$('acceptRisk').checked))return;
+  if(confirm('Install '+review.target+' and restart only the dashboard?'))
+    request('update',{version:review.target,digest:review.digest,acceptRisk:$('acceptRisk').checked,confirm:true});
+};
 for(const [id,action] of Object.entries({lndForm:'create_lnd',passwordForm:'password',createForm:'create',checkForm:'probe',backupForm:'configure',finishForm:'install',recoverForm:'recover'})){
   $(id).onsubmit=e=>{
     e.preventDefault();

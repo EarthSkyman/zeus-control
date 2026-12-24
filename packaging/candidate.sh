@@ -13,13 +13,14 @@ if test -z "${LND_BIN:-}"; then
 fi
 # Export ONLY the portable tree even when building in the private monorepo.
 tree=$(git rev-parse "HEAD:$(git rev-parse --show-prefix | sed 's:/$::')")
-git -C "$(git rev-parse --show-toplevel)" archive --prefix=zeus-control-0.6.0-beta/ "$tree" | gzip -n >"$out/zeus-control-0.6.0-beta.tar.gz"
-tar -xzf "$out/zeus-control-0.6.0-beta.tar.gz" -C "$tmp"
-src="$tmp/zeus-control-0.6.0-beta"
-test "$(python3 -IBS "$src/control.py" --version)" = 0.6.0-beta
+git -C "$(git rev-parse --show-toplevel)" archive --prefix=zeus-control-0.6.1-beta/ "$tree" | gzip -n >"$out/zeus-control-0.6.1-beta.tar.gz"
+tar -xzf "$out/zeus-control-0.6.1-beta.tar.gz" -C "$tmp"
+src="$tmp/zeus-control-0.6.1-beta"
+test "$(python3 -IBS "$src/control.py" --version)" = 0.6.1-beta
 test -f "$src/packaging/release.pem"
 test ! -e "$src/AGENTS.md"
-"$src/packaging/build.sh" "$out/zeus-control_0.6.0-beta6_amd64.deb"
+"$src/packaging/build.sh" "$out/zeus-control_0.6.1-beta6.1_amd64.deb"
+cp "$src/packaging/migrate-beta6.1.sh" "$out/"
 cd "$out"
-sha256sum *.deb *.tar.gz >SHA256SUMS
+sha256sum *.deb *.tar.gz migrate-beta6.1.sh >SHA256SUMS
 sha256sum --check SHA256SUMS

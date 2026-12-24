@@ -1,6 +1,6 @@
 # Security and recovery (CLN + LND)
 
-Zeus Control Beta 6 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control Beta 6.1 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 This is single-operator beta software. It has not undergone an independent security audit. An authenticated operator can spend wallet funds on channels and fees. A process with native RPC access has broader powers than the dashboard exposes. Use a trusted host and a dedicated browser profile. Keep backups following your CLN distribution's recovery procedure.
 

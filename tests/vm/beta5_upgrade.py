@@ -20,7 +20,7 @@ from test_lnd import Fixture, A
 
 os.umask(0o077)
 provision.private(provision.ROOT)
-assert control.VERSION == "0.5.0-beta" and updater.trusted()
+assert control.VERSION in ("0.5.0-beta","0.6.0-beta") and updater.trusted()
 new = sys.argv[2]
 home = control.HOME
 client = Fixture()
@@ -78,6 +78,8 @@ def running():
 
 def service(action, *args):
     global proc
+    if action == "show" and running():
+        return str(proc.pid)
     if action == "stop" and running():
         proc.terminate()
         proc.wait(timeout=10)
@@ -100,23 +102,32 @@ try:
     (home/"password").write_bytes(b"fixture")
     original = {key:(home/key).read_bytes() for key in ("config.json","password","token","options.conf")}
     old = control.release("current")
-    with patch.object(updater,"download",download), patch.object(updater,"service",service), patch.object(updater,"running",running):
-        assert updater.latest()["version"] == new
-        with patch.object(updater,"health",side_effect=ValueError("forced failure")):
-            try:
-                updater.apply(new)
-                raise AssertionError("rollback missing")
-            except ValueError as exc:
-                assert str(exc) == "forced failure", str(exc)
-        assert control.release("current") == old
-        assert "--dashboard-port" not in provision.run(home/"zeus-setup","--help").decode()
-        updater.apply(new)
-        assert running() and updater.installed() == new
-        assert "--dashboard-port" in provision.run(home/"zeus-setup","--help").decode()
-        assert (home.parent/"applications/zeus-control.desktop").is_file()
+    if sys.argv[3:] == ["migration"]:
+        sys.path.insert(0,"/tmp/tests/vm")
+        from migration import exercise
+        exercise(home,new,client if sys.argv[1]=="lnd" else None,t.server)
+        assert updater.installed() == new
+        assert control.release("previous") == old
         assert all((home/key).read_bytes()==value for key,value in original.items())
-        assert control.release("previous")==old
-        print(sys.argv[1], "signed upgrade, rollback, setup switch and state retention OK")
+        print(sys.argv[1], control.VERSION, "signed migration passed")
+    else:
+        with patch.object(updater,"download",download), patch.object(updater,"service",service), patch.object(updater,"running",running):
+            assert updater.latest()["version"] == new
+            with patch.object(updater,"health",side_effect=ValueError("forced failure")):
+                try:
+                    updater.apply(new)
+                    raise AssertionError("rollback missing")
+                except ValueError as exc:
+                    assert str(exc) == "forced failure", str(exc)
+            assert control.release("current") == old
+            assert ("--dashboard-port" in provision.run(home/"zeus-setup","--help").decode()) == (control.VERSION != "0.5.0-beta")
+            updater.apply(new)
+            assert running() and updater.installed() == new
+            assert "--dashboard-port" in provision.run(home/"zeus-setup","--help").decode()
+            assert (home.parent/"applications/zeus-control.desktop").is_file()
+            assert all((home/key).read_bytes()==value for key,value in original.items())
+            assert control.release("previous")==old
+            print(sys.argv[1], "signed upgrade, rollback, setup switch and state retention OK")
 finally:
     service("stop")
     t.doCleanups()

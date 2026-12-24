@@ -29,9 +29,18 @@ class ManualUpdates(TestCase):
         with patch.object(wizard, "status", return_value={}), patch.object(
             wizard.updater, "apply"
         ) as apply:
-            request = dict(action="update", version="0.6.0-beta")
+            request = dict(action="update", version="0.6.1-beta")
             for value in (None, False, 1, "true"):
                 self.assertIn("error", json.loads(wizard.invoke(json.dumps(dict(request,confirm=value)))))
             apply.assert_not_called()
-            wizard.perform(dict(request,confirm=True))
-            apply.assert_called_once_with(request["version"])
+            report = dict(warnings=["pending"], blocks=[], schedules=[], digest="a"*64)
+            request.update(confirm=True,digest=report["digest"])
+            with patch.object(wizard.updater,"review",return_value=report):
+                for value in (None, False, 1, "true"):
+                    with self.assertRaises(ValueError):
+                        wizard.perform(dict(request,acceptRisk=value))
+                with self.assertRaises(ValueError):
+                    wizard.perform(dict(request,acceptRisk=True,digest="b"*64))
+                apply.assert_not_called()
+                wizard.perform(dict(request,acceptRisk=True))
+            apply.assert_called_once_with(request["version"], report["digest"])
