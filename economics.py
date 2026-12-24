@@ -276,7 +276,12 @@ def simulate(db, snapshot, cfg, now, eligibility):
         AND json_extract(body,'$.status')!='review'""", (node,)))
     recent = costs(rows, flows, periods, now, cfg["days"])
     paid = {x["days"]:x["fees"] for x in periods}
-    remaining = max(0, min(cfg["daily"]*1000-paid[1], cfg["weekly"]*1000-paid[7]))
+    # Reserve outstanding quoted fees without reporting them as settled.
+    reserved = db.execute("""SELECT COALESCE(SUM(json_extract(body,'$.attempts[#-1].fee')),0)
+        FROM jobs WHERE json_extract(body,'$.node')=? AND json_extract(body,'$.status')='pending'
+        AND json_extract(body,'$.kind') IN ('shift','balance')
+        AND json_extract(body,'$.attempts[#-1].result')='prepared'""", (node,)).fetchone()[0]
+    remaining = max(0, min(cfg["daily"]*1000-paid[1], cfg["weekly"]*1000-paid[7])-reserved)
     models = [channel_model(c, flows[c.get("scid")], cfg, now, eligibility(snapshot,k,False,True))
               for k,c in snapshot.channels.items() if not c.get("closure")]
     policy = Routing(sorted(recent,key=lambda x:x["at"]))
@@ -345,13 +350,17 @@ def schedule_scope(s):
     scoped = copy(s)
     scoped.excluded = set(s.excluded)
     for key, c in s.channels.items():
-        if c.get("state") in ("CHANNELD_AWAITING_LOCKIN", "CHANNELD_AWAITING_SPLICE"):
+        if c.get("state") in ("CHANNELD_AWAITING_LOCKIN", "DUALOPEND_AWAITING_LOCKIN", "CHANNELD_AWAITING_SPLICE"):
             scoped.excluded.add(c["peer"])
         if (not c.get("usable") or c.get("confirmed") is not True or c.get("closure")
                 or c.get("state") != "CHANNELD_NORMAL" or c.get("online") is not True
                 or c.get("inflight")):
             scoped.excluded.add(key)
     return scoped
+
+# At most two outstanding transfers before starting another automated run.
+MAX_ISOLATED = 3
+
 
 def schedule_context(db, owner, factory, now, forecast=False):
     """Check both schedules under writer.lock before claiming a due interval."""
@@ -362,7 +371,7 @@ def schedule_context(db, owner, factory, now, forecast=False):
     pending = [json.loads(row[0]) for row in db.execute(
         "SELECT body FROM jobs WHERE json_extract(body,'$.status')='pending'")]
     if pending:
-        if any(j.get("kind") != "open" or j.get("node") != owner for j in pending):
+        if any(j.get("kind") not in ("open", "balance", "shift") or j.get("node") != owner for j in pending):
             return
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='safety'").fetchone() or not db.execute(
                 "SELECT 1 FROM safety WHERE node=? AND enabled=0", (owner,)).fetchone():
@@ -374,6 +383,10 @@ def schedule_context(db, owner, factory, now, forecast=False):
         snapshot = manager.snapshot()
         need(snapshot.owner == owner, "Node changed.")
         if pending:
+            sends = [j for j in pending if j["kind"] != "open"]
+            if len(sends) >= MAX_ISOLATED or not all(manager.isolated(j, snapshot) for j in sends):
+                return
+            pending = [j for j in pending if j["kind"] == "open"]
             if (not manager.sync or any(k.startswith("warning") for k in snapshot.info)
                     or not manager.sync(snapshot.info)
                     or not all(manager.activation_verified(j, snapshot) for j in pending)):

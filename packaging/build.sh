@@ -10,7 +10,7 @@ mkdir -p "$base/static" "$units" "$dest/DEBIAN" "$dest/usr/bin" "$dest/usr/share
 chmod 755 "$dest"
 cat > "$dest/DEBIAN/control" <<'EOF'
 Package: zeus-control
-Version: 0.5.0~beta5
+Version: 0.6.0~beta6
 Section: net
 Priority: optional
 Architecture: amd64
@@ -32,7 +32,7 @@ install -m644 static/* "$base/static/"
 install -m644 packaging/zeus-*.* "$units/"
 cat >"$dest/usr/bin/zeus-setup" <<'EOF'
 #!/bin/sh
-exec /usr/bin/python3 -IBS /usr/lib/zeus-control/wizard.py "$@"
+exec /usr/bin/python3 -IBS /usr/lib/zeus-control/setup_launcher.py "$@"
 EOF
 chmod 755 "$dest/usr/bin/zeus-setup"
 cat >"$dest/usr/share/applications/zeus-control.desktop" <<'EOF'
@@ -46,4 +46,4 @@ Categories=Network;Finance;
 MimeType=x-scheme-handler/zeus-control;
 Terminal=false
 EOF
-dpkg-deb --root-owner-group -Zgzip -z5 --build "$dest" "${1:-../zeus-control_0.5.0-beta5_amd64.deb}"
+dpkg-deb --root-owner-group -Zgzip -z5 --build "$dest" "${1:-../zeus-control_0.6.0-beta6_amd64.deb}"

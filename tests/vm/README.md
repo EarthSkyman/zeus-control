@@ -1,6 +1,6 @@
-# Beta 5 isolated compatibility checks (CLN + LND)
+# Beta 6 isolated compatibility checks (CLN + LND)
 
-Zeus Control Beta 5 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](../../SETUP.md) for supported versions and differences.
+Zeus Control Beta 6 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](../../SETUP.md) for supported versions and differences.
 
 Use a disposable amd64 Linux builder with Docker, git, dpkg and the Beta 3 commit available. Do not copy real node files into the build context. The tests use no externally reachable RPC endpoints. Building a base image requires distribution package mirrors.
 
@@ -14,6 +14,10 @@ tests/vm/run.sh /path/to/cache ubuntu:24.04
 ```
 
 The runner boots a temporary root filesystem twice using QEMU, without a NIC. The guest uses systemd, a normal test account, preinstalled dependencies and a local package. It selects regtest for the managed services, compares decrypted emergency files with the original regtest files, and checks startup, mount selection, identity, upgrade and rollback. Upgrade uses a simulated synchronized local RPC socket. Never execute testboot on a host. It shuts down the disposable guest.
+
+## Beta 5 to Beta 6
+
+Run `tests/vm/beta5_upgrade.sh /path/to/verified-beta5.deb /path/to/zeus-control-0.6.0-beta.tar.gz zeus-guest` for both guest images. Verify the Beta 5 package signature first. Each container runs the old updater with a temporary test key and simulated GitHub responses. It uses synthetic CLN Unix RPC or LND HTTPS data, a subprocess in place of systemd, a forced health failure, rollback and successful activation. Require both success lines. No production key or network is needed.
 
 ## Backend and signed-update checks
 

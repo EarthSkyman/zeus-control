@@ -108,6 +108,10 @@ if os.environ.get("ZEUS_LAB_PEERS")=="1":
         if sum(c["usable"] for c in s.channels.values())==2:break
     assert len(s.channels)==2 and all(c["usable"] for c in s.channels.values()), [(c["state"],c["policy"]) for c in s.channels.values()]
     assert len(manager.handle(dict(action="view"))["channels"])==2
+    earnings=manager.handle(dict(action="view"))["earnings"]
+    assert earnings["capital"]==1000000000 and earnings["uncertain"] and earnings["net"] is None
+    assert earnings["average"] is None and "capital" in earnings["partial"]
+    print("LND Treasury subtotal OK")
     settled()
     print("Funded channels OK")
     if os.environ.get("ZEUS_LAB_TRIANGLE")=="1":

@@ -61,7 +61,8 @@ try:
             return route.fulfill(json=state)
 
         page.route("**/*", fixture)
-        page.on("dialog", lambda dialog: dialog.accept())
+        approve = True
+        page.on("dialog", lambda dialog: dialog.accept() if approve else dialog.dismiss())
         page.goto("http://127.0.0.1:8791/#fixture")
         page.click("#linger")
         page.wait_for_selector("text=Enabled services start at boot.")
@@ -93,6 +94,11 @@ try:
         )
         page.click("nav [data-page=updates]")
         page.click("[data-action=latest]")
+        assert not page.is_checked("#automatic")
+        approve = False
+        page.click("#apply")
+        assert requests[-1]["action"] == "latest"
+        approve = True
         page.click("#apply")
         page.wait_for_function("!document.getElementById('apply').disabled")
         assert requests[-1] == dict(action="update", version="0.5.0-beta", confirm=True)

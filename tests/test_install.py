@@ -38,7 +38,7 @@ class Handler(socketserver.StreamRequestHandler):
             "getrawblockbyheight": dict(blockhash=self.server.checkpoint, block=header.hex()),
             "getchaininfo": dict(chain="main", ibd=self.server.ibd, headercount=980000, blockcount=980000),
             "listaddresses": dict(addresses=self.server.addresses),
-            "help": dict(help=[]),
+            "help": dict(help=getattr(self.server, "commands", [])),
             "listconfigs": dict(configs=self.server.configs),
             "feerates": dict(perkw={"opening": 253}),
         }
@@ -96,6 +96,17 @@ class Install(unittest.TestCase):
             self.proc.send_signal(signal.SIGINT)
             self.proc.wait(timeout=5)
         self.proc.stdout.close()
+
+    def test_bookkeeper_dependency(self):
+        self.cli()
+        cfg = json.loads((self.base / "config.json").read_text())
+        manager = bridge.site(cfg, self.base)
+        self.server.commands = [dict(command="bkpr-listincome [consolidate_fees]")]
+        with self.assertRaisesRegex(ValueError, "SQL plugin"):
+            manager.rpc("bkpr-listincome", consolidate_fees=True)
+        self.assertNotIn("bkpr-listincome", self.server.calls)
+        self.server.commands.append(dict(command="sql query"))
+        self.assertEqual(manager.rpc("bkpr-listincome"), {"income_events": []})
 
     def test_automatic_management(self):
         target=Path(self.env["HOME"])/".lightning/bitcoin/config"

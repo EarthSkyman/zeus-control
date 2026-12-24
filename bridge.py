@@ -283,7 +283,7 @@ def site(cfg, home, *, checking=False):
     def sync(info):
         return synchronized(path,scope,info)
 
-    def guard(method, params):
+    def guard(method, params, *, emergency=False):
         need((home / "enabled").is_file(), "Management disabled.")
         info = identity()
         if method in (
@@ -304,8 +304,8 @@ def site(cfg, home, *, checking=False):
                 set(params) == {"id", "unilateraltimeout"}
                 and re.fullmatch("[0-9a-f]{64}", params["id"])
                 and type(params["unilateraltimeout"]) is int
-                and params["unilateraltimeout"] == 0,
-                "Only exact-channel cooperative closure is supported.",
+                and params["unilateraltimeout"] == (1 if emergency else 0),
+                "Invalid channel or close authorization.",
             )
         if method in ("splicein", "spliceout"):
             need(
@@ -318,9 +318,12 @@ def site(cfg, home, *, checking=False):
             need(params["route"][-1]["id"] == cfg["node"], "Only self-payments allowed.")
 
     def guarded(method, params, begin):
+        emergency = method == "recover_close"
+        if emergency:
+            method = "close"
         need(method in WRITES - {"waitsendpay"}, "Unsupported write.")
         try:
-            guard(method, params)
+            guard(method, params, emergency=emergency)
         except Syncing:
             raise
         except ValueError as exc:
@@ -332,6 +335,12 @@ def site(cfg, home, *, checking=False):
 
     def rpc(method, **params):
         need(method in READS | WRITES, "Unsupported RPC.")
+        if method == "bkpr-listincome":
+            # On this fork a missing SQL plugin can terminate important Bookkeeper
+            # and shut down lightningd before the caller can catch an RPC error.
+            methods = {item["command"].split()[0] for item in request("help", {})["help"]
+                       if item.get("command", "").strip()}
+            need({"sql", "bkpr-listincome"} <= methods, "Bookkeeper requires the SQL plugin.")
         if method in WRITES:
             guard(method, params)
         return request(method, params)
@@ -379,8 +388,10 @@ def site(cfg, home, *, checking=False):
         guard,
         home / "options.conf" if cfg.get("manage_options") else None,
         BASE / "options.json",
-        cfg.get("service"),
+        cfg.get("service") or ("zeus-cln.service" if path == Path.home() /
+                               ".local/share/zeus-system/node/lightning/bitcoin/lightning-rpc" else None),
         scope[0],
         defaults=defaults, plugin_site=plugin_site, active_plugins=(lambda:active) if active is not None else None,
     )
+    manager.settings.user_service = not cfg.get("service") and manager.settings.service == "zeus-cln.service"
     return manager

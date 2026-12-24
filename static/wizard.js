@@ -58,6 +58,14 @@ $('linger').onchange=()=>{
 };
 function draw(s){
   state=s;
+  text('instance',s.operator+' · Setup '+location.port+' · Dashboard '+s.dashboardPort);
+  document.title='Zeus Setup · '+s.operator+' · '+location.port;
+  if(document.activeElement!==$('dashboardPort'))$('dashboardPort').value=s.dashboardPort;
+  show('portForm',!s.running);
+  text('portHint',s.running?'Stop this dashboard before changing its port.':'Change the setup port with zeus-setup --port from the terminal.');
+  show('openDashboard',s.running);
+  if(s.running)$('openDashboard').href='http://127.0.0.1:'+s.dashboardPort+'/';
+  else $('openDashboard').removeAttribute('href');
   text('welcome',s.installed?'Your node':s.managed?'Node setup':'Set up your node');
   text('summary',s.installed?'Bound to '+s.socket:s.choices.length+' local node paths found · '+s.free+' GiB free');
   show('dash',s.installed);
@@ -92,7 +100,7 @@ function draw(s){
   show('backupForm',node&&!b);
   show('verify',!b&&!node);
   show('next',node&&b?.current&&b.node===node.node&&!s.installed);
-  text('versions','Installed dashboard · '+(s.installed||'None')+'   /   Package · '+s.version+
+  text('versions','Installed dashboard · '+(s.installed||'None')+'   /   Setup · '+s.version+
     (s.latest.checked?'   /   GitHub · '+(s.latest.version||'No newer release')+' as of '+new Date(s.latest.checked*1000).toLocaleString():''));
   text('trust',s.trusted?'GitHub packages require a valid signature.':'No release verification key installed. Signed GitHub updates are disabled. You can apply the local Debian package version.');
   $('automatic').checked=s.automatic;
@@ -138,6 +146,8 @@ async function request(action,args={}){
         $('socket').oninput();
         message('Service started. Complete wallet setup below before checking identity.');
       }
+      if(action==='update')message('Update installed. Reload the dashboard. Close setup and reopen it to use the updated wizard.');
+      if(action==='port')message('Dashboard port saved for this account.');
       if(action==='password')message('Password saved. Sign in again on the dashboard.');
       if(['create','install','dashboard'].includes(action))navigate('home');
       if(action==='configure')message('Verified. Disconnect the recovery key device and keep it offline.');
@@ -149,8 +159,12 @@ async function request(action,args={}){
 for(const btn of document.querySelectorAll('[data-page]'))btn.onclick=()=>navigate(btn.dataset.page);
 for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=()=>request(btn.dataset.action);
 $('socket').oninput=()=>{node=null;show('identity',false);draw(state)};
+$('portForm').onsubmit=e=>{
+  e.preventDefault();
+  request('port',{port:$('dashboardPort').valueAsNumber});
+};
 $('automatic').onchange=()=>request('automatic',{enabled:$('automatic').checked});
-$('apply').onclick=()=>{if(confirm('Install this version and restart the dashboard?'))request('update',{version:$('apply').dataset.version,confirm:true})};
+$('apply').onclick=()=>{if(confirm('Install '+$('apply').dataset.version+' for the dashboard and setup wizard? Only the dashboard will restart.'))request('update',{version:$('apply').dataset.version,confirm:true})};
 for(const [id,action] of Object.entries({lndForm:'create_lnd',passwordForm:'password',createForm:'create',checkForm:'probe',backupForm:'configure',finishForm:'install',recoverForm:'recover'})){
   $(id).onsubmit=e=>{
     e.preventDefault();

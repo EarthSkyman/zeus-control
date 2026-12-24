@@ -1,8 +1,8 @@
-# Zeus Control — Beta 5 (CLN + LND)
+# Zeus Control — Beta 6 (CLN + LND)
 
-[![Download Beta 5 (CLN + LND)](docs/download-beta5-cln-lnd.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.5.0-beta)
+[![Download Beta 6 (CLN + LND)](docs/download-beta6-cln-lnd.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.6.0-beta)
 
-**Zeus Control supports both XBT Core Lightning (CLN) and XBT Lightning Fork (LND).** One dashboard and one installer for Debian 13 and Ubuntu 24.04 LTS on amd64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. This experimental beta is for isolated testing. Keep live nodes on the [previous CLN release](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.4.0-beta) pending further validation.
+**Zeus Control supports both XBT Core Lightning (CLN) and XBT Lightning Fork (LND).** One dashboard and one installer for Debian 13 and Ubuntu 24.04 LTS on amd64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. This experimental beta is for isolated testing. Keep your current installation until you choose to update. [Beta 5](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.5.0-beta) remains available.
 
 Lightning Fork supports atomic batch openings and individual splices when enabled. Multi-channel splices and managed daemon configuration remain CLN-specific. LND forwarding failures are only recorded while the event listener is connected. Treat cost totals as partial when wallet evidence is incomplete. Read [setup and limitations](SETUP.md) before testing.
 
@@ -12,13 +12,17 @@ Manage channels individually or in batches, change routing fees, rebalance, spli
 
 [Debian setup and recovery](SETUP.md) · [Source upgrade](#source-upgrade) · [Operator guide](OPERATIONS.md) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
 
+## Already running Beta 5?
+
+Updates are optional. If you installed through the Debian package, verify your backups, turn off both rebalance schedules, cancel unsent groups and let pending work finish. Open **Zeus Control → Updates → Check GitHub**, choose **Install 0.6.0-beta** and confirm. Reload the dashboard and check the node identity before resuming automation. The same signed download includes the updated setup wizard for that account. [Desktop, SSH and rollback instructions](SETUP.md#updates-and-trust). Source installs use [source upgrade](#source-upgrade).
+
 ## Native installer (CLN + LND) · Debian 13 or Ubuntu 24.04 LTS on amd64
 
-Install the verified Debian package with your software center or run `sudo apt install ./zeus-control_0.5.0-beta5_amd64.deb`. Open **Zeus Control** as your regular user. Select the existing node or the setup option for your daemon. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2, 3 or 4 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
+Install the verified Debian package with your software center or run `sudo apt install ./zeus-control_0.6.0-beta6_amd64.deb`. Open **Zeus Control** as your regular user. Select the existing node or the setup option for your daemon. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2, 3 or 4 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
 
 This is a test build. Live mainnet provisioning and disaster recovery with real funds still require independent validation.
 
-The CLN wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. Existing installations must install the new native package to upgrade the wizard itself.
+The CLN wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. The native package provides the initial launcher, dependencies, service definitions and bundled binaries. Changes to these system components require a separate package upgrade.
 
 ## Dashboard features
 
@@ -59,17 +63,17 @@ The dashboard-only installer leaves CLN, its wallet, system services and network
 ## Source upgrade
 
 1. Disable both rebalance schedules and finish pending operations. Stop the dashboard and back up the private installation directory, daemon configuration, and node recovery material separately.
-2. Download the **zeus-control-0.5.0-beta.tar.gz** release asset and **SHA256SUMS** into an empty directory. Verify the release source before running the installer.
+2. Download the **zeus-control-0.6.0-beta.tar.gz** release asset and its **.sig** into an empty directory. Use an independently verified public key at the path below. [Check its fingerprint](SETUP.md#updates-and-trust) before running the installer.
 3. As the original operator, run
 
 ```sh
-sha256sum -c SHA256SUMS &&
-tar -xzf zeus-control-0.5.0-beta.tar.gz &&
-cd zeus-control-0.5.0-beta &&
+openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in zeus-control-0.6.0-beta.tar.gz -sigfile zeus-control-0.6.0-beta.tar.gz.sig &&
+tar -xzf zeus-control-0.6.0-beta.tar.gz &&
+cd zeus-control-0.6.0-beta &&
 ./install.sh update
 ```
 
-Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the Beta 5 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
+Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the Beta 6 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
 
 ## Dashboard-only quick start
 
@@ -101,7 +105,7 @@ Run `./install.sh` as the local user who runs CLN. Zeus locates the active confi
 
 Zeus leaves externally supplied options and plugin profiles under their current owner's control. Shared services, symlinked configuration files and inaccessible or unverified locations can require a dedicated adapter. The dashboard reports read-only settings when automatic integration is unavailable. Restart control is optional. Pass `--service lightningd.service` only for an existing system unit you can restart. Zeus checks its process ID and never installs privilege rules.
 
-Under **Node Settings → Bundled plugins**, turn Safe Mode off to edit a profile. Review the full profile before saving. For percentage funding, select **Automatic channel funding**, enable dual funding and choose **match**. Set the percentage, reserve, contribution limits and probability. Set **Only fund lease requests** to false for ordinary opens. Automatic contributions spend wallet funds without a separate approval for each channel. Dual funding disables unilateral opening in this version.
+Under **Node Settings → Bundled plugins**, turn Safe Mode off to edit a profile. Review the full profile before saving. For percentage funding, select **Automatic channel funding**, enable dual funding and choose **match**. Set the percentage, reserve, contribution limits and probability. Set **Only fund lease requests** to false for ordinary opens. Automatic contributions spend wallet funds without a separate approval for each channel. With dual funding enabled, CLN negotiates each opening with its peer. Reviewed amounts specify your contribution.
 
 Startup settings apply on the next CLN start. Re-enabling Safe Mode does not revert them. Back up the private include and protect it like the CLN configuration. Optional plugin secrets are stored there. A failed CLN startup can require restoring files on the host. Uninstall retains the include so CLN can still start. Remove its include line before deleting the private directory.
 
@@ -209,3 +213,17 @@ Abort verification also needs readable systemd journal entries for the current C
 Our channels shows the reason and local expiration for each recorded hold. Zeus applies a 24-hour hold after a verified refusal and seven days after an input type refusal. Two verified aborted batches involving the same peer within 24 hours also trigger a hold until the older abort leaves that window. A verified batch refusal with no identified peer pauses all its participants for 24 hours. These are local precautions. Remote counters are unknown.
 
 Holds apply to both directions and all channels with that peer. Partial review skips held peers. The individual Splice dialog offers a one-review override, unchecked by default. It leaves all funding and channel checks in place.
+
+### Treasury accounting
+
+Zeus reads retained history automatically. New managed CLN nodes use the bundled SQL and Bookkeeper plugins. Existing nodes keep their settings. No external SQL server or backup replication is required. If either plugin is unavailable, Zeus skips the income call and shows available records. Missing paid invoices can also prevent fee reconciliation. Known amounts are subtotals. A dash means unavailable. LND reports retained routing revenue and known costs, with original funding limited to current, locally initiated channels with unchanged funding points.
+
+Funded capital sums local contributions at original openings, including channels later closed. Deployed principal adds local splice changes and removes principal at closure. Average deployed weights each balance by elapsed time from the first recorded local deployment. Neither measure uses the wallet balance. Each return divides net earnings by its stated capital basis, without annualization. Missing fee evidence suppresses totals and both returns. Incomplete funding history suppresses unsupported capital estimates and returns.
+
+**Accounting period.** In Treasury → Lightning earnings select a UTC start date for this session. Clear it for retained history. Fees and routing revenue use the selected period. The funded-at-opening denominator remains cumulative, while average deployment carries forward earlier principal and weights it over the period of exposure. A missing self-invoice can be reconciled using a matching Bookkeeper payment ID and exact rebalance fee or matching debit, credit and invoice fee. When records remain incomplete, the chart labels known costs and estimated net separately. Estimates omit unknown costs and never populate returns.
+
+**CLN accounting plugins.** Open the accounting warning for guidance. Check that CLN exposes both sql and bkpr-listincome. If you choose to enable them, back up your active config and remove the applicable disable-plugin entries for sql and bookkeeper. Check for service-level overrides and restart CLN during a maintenance window. Refresh Treasury. Zeus does not change those plugins automatically. SQL cannot recreate missing records.
+
+**Node Settings.** With Safe Mode off, supported settings and reviewed restarts can proceed while payments or funding are pending. A restart can interrupt routing, apply pending configuration, time out payments or trigger an on-chain close. Wait for active commands to finish. Verify the node and type RESTART only if you accept those risks. Check identity and sync afterward. Payment, funding and channel safeguards still apply.
+
+Zeus checks the managed user services zeus-cln.service and zeus-lnd.service. A managed LND installation supports alias, minimum incoming channel size and pending incoming channels per peer. Other options remain in lnd.conf. LND may need a wallet unlock after restart. External services require host configuration and appropriate permissions. Zeus does not grant system privileges.

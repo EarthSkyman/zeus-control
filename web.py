@@ -129,8 +129,8 @@ def invoke(home, cfg, raw):
                     answer["system"]["update"]=json.loads((root/"latest.json").read_text()).get("version")
                 except (OSError,ValueError,TypeError,AttributeError):
                     pass
-            answer["can_restart"] = bool(cfg.get("service"))
-            answer["manage_options"] = bool(cfg.get("manage_options"))
+            answer.setdefault("can_restart", bool(cfg.get("service")))
+            answer.setdefault("manage_options", bool(cfg.get("manage_options")))
     except ValueError as exc:
         answer = {"error": str(exc)[:240]}
     except (KeyError, AttributeError, IndexError, TypeError):

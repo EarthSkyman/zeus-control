@@ -724,6 +724,84 @@ def close_block(s, c):
     return None
 
 
+def recovery_block(s, c, safe):
+    if safe:
+        return "Force closure requires Safe Mode off."
+    if s.caps.get("lnd") or not s.caps.get("close") or s.moves is None:
+        return "CLN close and chain history required."
+    if (c.get("state") != "CHANNELD_NORMAL" or c.get("closure") or not c.get("confirmed")
+            or c.get("lease") or c.get("inflight") or not c.get("wallet_close")
+            or not c.get("close_address") or not c.get("close_script")
+            or not re.fullmatch("[0-9a-f]{64}", c["id"])
+            or not re.fullmatch("0[23][a-f0-9]{64}", c["peer"])
+            or not re.fullmatch("[0-9]+x[0-9]+x[0-9]+", c.get("scid") or "")
+            or not re.fullmatch("[0-9a-f]{64}:[0-9]+", c.get("output") or "")
+            or not c.get("capacity") or not c.get("owned")
+            or not re.fullmatch("[0-9a-f]{64}", c.get("commitment") or "")
+            or type(c.get("delay")) is not int or c["delay"] < 0
+            or type(c.get("commitment_fee")) is not int or c["commitment_fee"] < 0):
+        return "Channel, commitment or local wallet unverified."
+    if c.get("online") is not False or c["peer"] in s.connected:
+        return "Peer connected. Wait for settlement or use cooperative close."
+    if c.get("recovery_protected") or c["output"] in s.excluded:
+        return "Protected channel."
+    isolated = c.get("pending_transfer") and c.get("htlcs") == 1
+    if not isolated and (c.get("htlcs") != 0 or s.excluded.intersection((c["id"], c["peer"], c["scid"]))):
+        return "Unverified payment or protected channel."
+    if any(point(i) == c["output"] for t in s.txs.values() for i in t.get("inputs", [])):
+        return "Funding spend already seen."
+    return None
+
+
+def recovery_spend(s, p):
+    moves = [m for m in s.moves or [] if m.get("account_id") == p["ids"][0]
+             and m.get("primary_tag") == "channel_close" and m.get("utxo") == p["output"]]
+    if len(moves) != 1 or any("splice" in t for t in moves[0].get("extra_tags", [])):
+        return
+    txid = moves[0].get("spending_txid")
+    tx = s.txs.get(txid, {})
+    if (txid and 0 < (tx.get("blockheight") or 0) <= s.info["blockheight"]
+            and tx["blockheight"] == moves[0].get("blockheight")
+            and [point(x) for x in tx.get("inputs", [])] == [p["output"]]):
+        return txid
+
+
+def recovery_status(s, j):
+    p = j["plan"]
+    txid = recovery_spend(s, p)
+    result = dict(scid=p["scid"], delay=p["delay"], txid=txid or j.get("txid"),
+                  confirmed=None, receipts=0, available=0)
+    if not txid:
+        return result
+    result["confirmed"] = s.txs[txid]["blockheight"]
+    result["local_commitment"] = txid == p.get("commitment")
+    # Follow only single-source spends. Stop at wallet outputs to avoid
+    # counting a later withdrawal's change or unrelated batched inputs.
+    children = {}
+    for key, tx in s.txs.items():
+        if len(tx.get("inputs", [])) == 1 and 0 < (tx.get("blockheight") or 0) <= s.info["blockheight"]:
+            children[point(tx["inputs"][0])] = key
+    todo, seen = [txid], set()
+    while todo:
+        key = todo.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        for out in s.txs[key].get("outputs", []):
+            ref = key + ":" + str(out["index"])
+            coin = s.coins.get(ref)
+            if coin is None:
+                if ref in children:
+                    todo.append(children[ref])
+                continue
+            if (coin.get("amount_msat") == out["amount_msat"] and coin.get("status") in ("confirmed", "spent")
+                    and coin.get("blockheight") == s.txs[key]["blockheight"]):
+                result["receipts"] += out["amount_msat"]
+                if coin["status"] == "confirmed" and not coin.get("reserved") and ref not in children:
+                    result["available"] += out["amount_msat"]
+    return result
+
+
 def close_evidence(j, s):
     p = j["plan"]
     key = p["ids"][0]
@@ -820,14 +898,18 @@ def opening_plan(s, args, rows):
 def plan(s, args, rows=(), safe=True):
     action = args["kind"]
     if action == "close":
-        need(set(args) == {"kind", "id"} and isinstance(args["id"], str) and args["id"] in s.channels,
+        force = args.get("force") is True
+        need(set(args) == ({"kind", "id", "force"} if force else {"kind", "id"})
+             and isinstance(args["id"], str) and args["id"] in s.channels,
              "Choose one channel by its full ID.")
         c = s.channels[args["id"]]
-        reason = close_block(s, c)
+        reason = recovery_block(s, c, safe) if force else close_block(s, c)
         need(not reason, reason)
         need(not any(j["status"] == "pending" for j in rows), "Wait for pending operations.")
         return dict(kind="close", ids=[c["id"]], peer=c["peer"], scid=c["scid"], output=c["output"],
-                    owned=c["owned"], capacity=c["capacity"], address=c["close_address"], script=c["close_script"])
+                    owned=c["owned"], capacity=c["capacity"], address=c["close_address"], script=c["close_script"],
+                    **(dict(force=True, commitment=c["commitment"], commitment_fee=c["commitment_fee"], delay=c["delay"],
+                            transfer=c.get("pending_transfer")) if force else {}))
     if action == "splice":
         if "override_hold" in args:
             need(args["override_hold"] is True and "ids" not in args and args.get("id") in s.channels,
@@ -848,7 +930,7 @@ def plan(s, args, rows=(), safe=True):
                 window=number(args.get("window", 100), 10, 150),
             )
         waiting = {c["peer"] for c in s.channels.values()
-                   if c.get("state") in ("CHANNELD_AWAITING_LOCKIN", "CHANNELD_AWAITING_SPLICE")}
+                   if c.get("state") in ("CHANNELD_AWAITING_LOCKIN", "DUALOPEND_AWAITING_LOCKIN", "CHANNELD_AWAITING_SPLICE")}
         need(
             not any(x["peer"] in waiting for x in p["legs"]),
             "A channel to this peer is still awaiting lock-in or splice completion.",
@@ -962,8 +1044,8 @@ def plan(s, args, rows=(), safe=True):
     )
 
 
-def connect(s, rpc, key, timeout=5):
-    need(s.caps["connect"] and key in s.peers and key not in s.excluded, "Unknown or protected peer.")
+def connect(s, rpc, key, timeout=5, *, recovery=False):
+    need(s.caps["connect"] and key in s.peers and (key not in s.excluded or recovery), "Unknown or protected peer.")
     if key not in s.connected:
         need(s.peers[key]["addresses"], "No address advertised for this node.")
         rpc("connect", id=key, **({"_connect_timeout": timeout} if timeout != 5 else {}))
@@ -973,14 +1055,73 @@ def connect(s, rpc, key, timeout=5):
         need(int(peer.get("features") or "0", 16) & (1 << 512), "Peer did not negotiate XBT support.")
 
 
+def joint_funding(s, p, tx, funded, approved, remaining):
+    """Prove our debit from CLN wallet records independently of remote inputs and change."""
+    h, height = tx["hash"], tx.get("blockheight")
+    if not (type(height) is int and 0 < height <= s.info["blockheight"] and s.moves):
+        return
+    inputs = {point(i) for i in tx["inputs"]}
+    if inputs.intersection(s.coins) != set(p["inputs"]):
+        return
+    moves = [m for m in s.moves if m.get("spending_txid") == h or
+             (not m.get("spending_txid") and m["utxo"].startswith(h + ":"))]
+    if any(m.get("blockheight") != height or any("splice" in t for t in m.get("extra_tags", []))
+           for m in moves):
+        return
+    # Every local input, change output and funding output must match one ledger entry.
+    spent = {k: v * 1000 for k, v in p["inputs"].items()}
+    change = {k: v for k, v in remaining.items() if k in s.coins}
+    if any(s.coins[k].get("amount_msat") != v for k, v in change.items()):
+        return
+    opened = {c["output"]: c for c in funded}
+    remote = 0
+    for m in moves:
+        tag, key = m["primary_tag"], m["utxo"]
+        if tag == "channel_open":
+            c = opened.pop(key, None)
+            if not c or c.get("opener") != "local" or c.get("lease") or c.get("pushed") != 0:
+                return
+            local, other = approved[c["peer"]], c.get("remote_funds")
+            if not (type(other) is int and other >= 0 and other % 1000 == 0
+                    and c.get("local_funds") == local and local + other == c["capacity"]
+                    and m.get("account_id") == c["id"] and m.get("peer_id") == c["peer"]
+                    and "opener" in m.get("extra_tags", []) and m.get("credit_msat") == local
+                    and m.get("output_msat") == c["capacity"] and m.get("debit_msat") == 0):
+                return
+            remote += other
+        elif m.get("account_id") == "wallet" and tag in ("withdrawal", "deposit"):
+            debit = tag == "withdrawal"
+            value = (spent if debit else change).pop(key, None)
+            if (not value or m.get("output_msat") != value
+                    or m.get("debit_msat") != (value if debit else 0)
+                    or m.get("credit_msat") != (0 if debit else value)):
+                return
+        else:
+            return
+    if spent or change or opened or not remote:
+        return
+    returned = sum(v for k, v in remaining.items() if k in s.coins)
+    fee = sum(p["inputs"].values()) * 1000 - returned - sum(approved[c["peer"]] for c in funded)
+    # Allow sub-dust change to be folded into the fee. Larger discrepancies
+    # require investigation and cannot release the pending operation.
+    if fee < 0 or fee % 1000 or fee > p["fee"] + 546000:
+        return
+    return dict(fee=fee, change=returned, peer_funded_sat=remote // 1000)
+
+
 def receipt(s, p, txid, offered=None, accepted=None):
     """Match exactly the selected inputs, public funding outputs and wallet change."""
     keys = set(p["inputs"])
-    matches = [t for t in s.txs.values() if {point(i) for i in t["inputs"]} == keys]
+    dual = p.get("dual_fund") is True and not s.caps.get("lnd")
+    matches = [t for t in s.txs.values() if keys <= {point(i) for i in t["inputs"]}]
     if len(matches) != 1:
         return None
     t = matches[0]
     h = t["hash"]
+    inputs = [point(i) for i in t["inputs"]]
+    joint = set(inputs) != keys
+    if len(set(inputs)) != len(inputs) or (joint and not dual):
+        return None
     if txid and txid != h:
         return None
     funded = [
@@ -995,38 +1136,42 @@ def receipt(s, p, txid, offered=None, accepted=None):
         return None
     if accepted is not None and winners != set(accepted):
         return None
-    if any(
-        c["origin"] != "local" or c["private"] is not False or approved[c["peer"]] != c["capacity"]
-        for c in funded
-    ):
+    if any(c["private"] is not False for c in funded):
+        return None
+    if not joint and any(c["origin"] != "local" or approved[c["peer"]] != c["capacity"] for c in funded):
         return None
     if any(c["peer"] in eligible - winners and c["state"] != "CHANNELD_NORMAL" for c in s.channels.values()):
         return None
     outs = {h + ":" + str(o["index"]): o["amount_msat"] for o in t["outputs"]}
-    if any(outs.pop(c["output"], None) != c["capacity"] for c in funded):
-        return None
-    if any(s.coins.get(k, {}).get("amount_msat") != v for k, v in outs.items()):
+    if len(outs) != len(t["outputs"]) or any(outs.pop(c["output"], None) != c["capacity"] for c in funded):
         return None
     if any(s.coins.get(k, {}).get("amount_msat") != v * 1000 for k, v in p["inputs"].items()):
         return None
-    fee = txfee(t, s.coins)
-    if fee is None:
-        return None
+    if joint:
+        costs = joint_funding(s, p, t, funded, approved, outs)
+        if costs is None:
+            return None
+    else:
+        if any(s.coins.get(k, {}).get("amount_msat") != v for k, v in outs.items()):
+            return None
+        fee = txfee(t, s.coins)
+        if fee is None:
+            return None
+        costs = dict(fee=fee * 1000, change=sum(outs.values()))
     height = t.get("blockheight")
     confirmed = type(height) is int and 0 < height <= s.info.get("blockheight", height)
     return dict(
         txid=h,
         funded=sorted(winners),
         funded_sat=sum(approved[key] for key in winners) // 1000,
-        fee=fee * 1000,
-        change=sum(outs.values()),
-        waiting=sum(c["state"] == "CHANNELD_AWAITING_LOCKIN" for c in funded),
+        **costs,
+        waiting=sum(c["state"] in ("CHANNELD_AWAITING_LOCKIN", "DUALOPEND_AWAITING_LOCKIN") for c in funded),
         remote_splices=sum(c["state"] == "CHANNELD_AWAITING_SPLICE" and bool(c.get("peer_only_splice"))
                            for c in funded),
         activation=bool(
             confirmed
             and all(
-                (c["state"] in ("CHANNELD_NORMAL", "CHANNELD_AWAITING_LOCKIN") and not c.get("inflight"))
+                (c["state"] in ("CHANNELD_NORMAL", "CHANNELD_AWAITING_LOCKIN", "DUALOPEND_AWAITING_LOCKIN") and not c.get("inflight"))
                 or (c["state"] == "CHANNELD_AWAITING_SPLICE" and c.get("inflight")
                     and c.get("confirmed") and c.get("peer_only_splice") and not c.get("closure"))
                 for c in funded
@@ -1225,16 +1370,23 @@ def monitor_rebalance(home, owner, factory):
             return
         db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)
         try:
+            # Reconcile every prior send even when a different schedule is enabled.
             pending = db.execute("""SELECT body FROM jobs WHERE json_extract(body,'$.node')=?
-                AND json_extract(body,'$.advanced_revision') IS NOT NULL
-                AND json_extract(body,'$.status')='pending' LIMIT 1""", (owner,)).fetchone()
+                AND (json_extract(body,'$.advanced_revision') IS NOT NULL
+                     OR json_extract(body,'$.schedule_revision') IS NOT NULL)
+                AND json_extract(body,'$.status')='pending'""", (owner,)).fetchall()
             if pending:
                 manager = factory()
                 manager.db = db
                 snapshot = manager.snapshot()
                 need(snapshot.owner == owner, "Node changed.")
-                manager.reconcile(json.loads(pending[0]), snapshot)
-                return
+                finished = False
+                for body, in pending:
+                    job = json.loads(body)
+                    manager.reconcile(job, snapshot)
+                    finished |= job["status"] != "pending"
+                if finished:
+                    return  # Recompute cadence from the final receipt on the next tick.
             result = run_due(db, owner, factory)
             if result is None:
                 return economics.tick(db, owner, factory, eligibility, ADVANCED)
@@ -1248,17 +1400,6 @@ def run_due(db, owner, factory):
         return
     saved = rebalance_profile(db, owner)
     now = int(time.time())
-    pending = db.execute("""SELECT body FROM jobs WHERE json_extract(body,'$.status')='pending'
-        AND json_extract(body,'$.schedule_revision') IS NOT NULL AND json_extract(body,'$.node')=? LIMIT 1""",
-                         (owner,)).fetchone()
-    if pending:
-        manager = factory()
-        manager.db = db
-        snapshot = manager.snapshot()
-        need(snapshot.owner == owner, "Node changed.")
-        job = json.loads(pending[0])
-        manager.reconcile(job, snapshot)
-        return
     if not saved.get("next") or now < saved["next"]:
         return
     context = economics.schedule_context(db, owner, factory, now)
@@ -1294,6 +1435,25 @@ def run_due(db, owner, factory):
     return result
 
 
+# The dashboard and its scheduler share a process. Pending journal entries
+# survive a restart, but only a live dispatch may be described as running.
+_active_runs = set()
+
+
+def live_progress(home, job):
+    if (job["status"] != "pending" or (home, job["id"]) not in _active_runs
+            or job.get("phase") == "uncertain"):
+        return None
+    attempts = job.get("attempts", [])
+    last = attempts[-1] if attempts else {}
+    return dict(id=job["id"], mode="Advanced" if "advanced_revision" in job else "Simple",
+                elapsed=max(0, int(time.time()-job["started"])), attempts=len(attempts),
+                cycle=last.get("cycle", 0), rounds=job["plan"].get("rounds", 1),
+                successes=sum(a["result"] == "settled" for a in attempts),
+                failures=sum(a["result"] == "failed" for a in attempts),
+                moved=job.get("moved", 0), fee=job.get("fee", 0))
+
+
 class Manager:
     def __init__(self, home, rpc, identity, excluded, address):
         self.home = Path(home)
@@ -1326,12 +1486,20 @@ class Manager:
     def submit(self, j, method, *, verify_route=None, **params):
         # The site calls begin only after every local check succeeds.
         def begin():
+            if method == "recover_close":
+                try:
+                    fresh = self.snapshot()
+                    self.check_prior(self.prior, fresh)
+                    need(fresh.owner == j["node"] and not any(k.startswith("warning") for k in fresh.info)
+                         and plan(fresh, j["args"], (), False) == j["plan"], "Recovery terms changed.")
+                except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
+                    raise NotSubmitted("Recovery terms changed or unavailable") from exc
             if (
-                method in ("fundchannel", "multifundchannel", "splicein", "spliceout", "wallet_batch", "close")
+                method in ("fundchannel", "multifundchannel", "splicein", "spliceout", "wallet_batch", "close", "recover_close")
                 and time.time() - j["created"] >= 180
             ):
                 raise NotSubmitted("Funding review expired")
-            if method == "sendpay" and self.prior and ("schedule_revision" in j or "advanced_revision" in j):
+            if method == "sendpay" and (self.prior or self.isolated_jobs) and ("schedule_revision" in j or "advanced_revision" in j):
                 try:
                     fresh = self.snapshot()
                     need(not any(k.startswith("warning") for k in fresh.info) and self.sync and self.sync(fresh.info),
@@ -1360,7 +1528,7 @@ class Manager:
                     reply = self.guarded(method, params, begin)
                     break
                 except Syncing:
-                    if method in ("splicein", "spliceout", "wallet_batch", "close"):
+                    if method in ("splicein", "spliceout", "wallet_batch", "close", "recover_close"):
                         raise
                     if j["phase"] != "prepared":
                         raise ValueError("Uncertain dispatch")
@@ -1406,13 +1574,97 @@ class Manager:
 
         else:
             begin()
-            reply = self.rpc(method, **params)
+            reply = self.rpc("close" if method == "recover_close" else method, **params)
         j.update(phase="submitted")
         self.save(j)
         return reply
 
+    quarantine = None
+    isolated_jobs = ()
+
     def snapshot(self):
-        return Snapshot(self.rpc, self.identity(), self.excluded)
+        info = self.identity()
+        path = self.home / "quarantine.json"
+        try:
+            q = json.loads(path.read_text())
+        except FileNotFoundError:
+            need(not self.quarantine, "Peer protection changed.")
+            q = []
+        holds = q if isinstance(q, list) else [q]
+        excluded = set(self.excluded)
+        self.quarantine = {}
+        for hold in holds:
+            need(hold["owner"] == info["id"] and re.fullmatch(r"0[23][a-f0-9]{64}", hold["peer"])
+                 and re.fullmatch(r"[a-f0-9]{64}", hold["hash"])
+                 and hold["job"] not in self.quarantine, "Invalid peer protection.")
+            self.quarantine[hold["job"]] = hold
+            excluded.update((hold["peer"], hold["channel"], hold["scid"]))
+        for job in self.isolated_jobs:
+            a = job["attempts"][-1]
+            excluded.update((a["source"], a["route"][0]["id"], a["route"][0]["channel"]))
+        snap = Snapshot(self.rpc, info, excluded)
+        for c in snap.channels.values():
+            if set(self.excluded).intersection((c["id"], c["peer"], c["output"], c["scid"])):
+                c["recovery_protected"] = True
+            if c["peer"] in excluded:
+                c["usable"] = False
+                c["quarantined"] = True
+        return snap
+
+    def can_reconnect(self, s, c):
+        # Permit a manual transport handshake only for a locally isolated CLN peer.
+        # All channel actions and batch connection attempts retain their exclusions.
+        peer = c.get("peer")
+        return bool(c.get("quarantined") and not c.get("closure") and not c.get("online")
+                    and not s.caps.get("lnd") and s.caps.get("connect")
+                    and peer in s.excluded and peer not in s.connected
+                    and not set(self.excluded).intersection((peer, c.get("id"), c.get("scid"), c.get("output")))
+                    and s.peers.get(peer, {}).get("addresses"))
+
+    def isolated(self, job, snap):
+        # A timeout alone never releases the writer guard. Require the exact
+        # outgoing HTLC and expired self-invoice on every independent request.
+        if (snap.caps.get("lnd") or job.get("kind") not in ("balance", "shift")
+                or job.get("method") != "sendpay" or job.get("phase") != "submitted"
+                or job.get("status") != "pending" or job.get("queue")):
+            return False
+        try:
+            a = job["attempts"][-1]
+            h = job["hash"]
+            src, dst = snap.channels[a["source"]], snap.channels[a["dest"]]
+            first, last = a["route"][0], a["route"][-1]
+            peer = src["peer"]
+            if not (job["node"] == snap.owner and re.fullmatch("[0-9a-f]{64}", h)
+                    and a["result"] == "prepared" and a["pair"] == job["current"]
+                    and a["hash"] == h and a["label"] == job["label"]
+                    and first["id"] == peer and first["channel"] == src["scid"]
+                    and last["id"] == snap.owner and last["channel"] == dst["scid"]
+                    and src["confirmed"] and src["state"] == "CHANNELD_NORMAL"
+                    and not src.get("inflight") and not src.get("closure")
+                    and a["amount"] > 0 and a["fee"] >= 0):
+                return False
+            pay, = self.rpc("listsendpays", payment_hash=h)["payments"]
+            inv, = self.rpc("listinvoices", label=job["label"])["invoices"]
+            link, = [c for c in self.rpc("listpeerchannels", id=peer)["channels"]
+                     if c["channel_id"] == a["source"] and c["short_channel_id"] == src["scid"]
+                     and c["peer_id"] == peer and c["state"] == "CHANNELD_NORMAL"]
+            out, = [x for x in link["htlcs"] if x["payment_hash"] == h]
+            if not (pay["status"] == "pending" and inv["status"] == "expired"
+                    and inv["payment_hash"] == pay["payment_hash"] == h
+                    and pay["destination"] == snap.owner and pay["amount_msat"] == a["amount"]
+                    and inv["amount_msat"] == a["amount"]
+                    and out["direction"] == "out" and out["state"] == "SENT_ADD_COMMIT"
+                    and out["amount_msat"] == pay["amount_sent_msat"] == a["amount"] + a["fee"]):
+                return False
+            src["pending_transfer"] = dict(amount=a["amount"], state=out["state"],
+                                           expiry=out["expiry"], created=pay["created_at"])
+            snap.excluded.update((peer, a["source"], src["scid"]))
+            for c in snap.channels.values():
+                if c["peer"] == peer:
+                    c.update(usable=False, quarantined=True)
+            return True
+        except (ValueError, KeyError, TypeError, IndexError, OSError):
+            return False
 
     def save(self, job, dispatching=False):
         with self.db:
@@ -1433,8 +1685,8 @@ class Manager:
             if job.get("schedule_revision") and job["status"] != "pending":
                 result = dict(at=job["started"], finished=int(time.time()), status=job["status"], moved=job.get("moved", 0),
                               fee=job.get("fee", 0))
-                self.db.execute("UPDATE rebalance_profiles SET result=? WHERE node=? AND revision=?",
-                                (json.dumps(result), job["node"], job["schedule_revision"]))
+                self.db.execute("UPDATE rebalance_profiles SET result=? WHERE node=? AND revision=? AND checked<=?",
+                                (json.dumps(result), job["node"], job["schedule_revision"], job["started"]))
 
     def stop(self, j, status, msg):
         if status != "settled" and j.pop("queue", None):
@@ -1461,6 +1713,7 @@ class Manager:
                 "fee",
                 "change",
                 "funded_sat",
+                "peer_funded_sat",
                 "waiting",
                 "funded_count",
                 "done",
@@ -1475,6 +1728,8 @@ class Manager:
         }
 
         p = j.get("plan", {})
+        if p.get("force"):
+            result["force"] = True
         if j["kind"] == "open" and p.get("legs"):
             if "rejections" in result:
                 result["rejections"] = [opening_diagnostic(d) for d in result["rejections"]]
@@ -1583,6 +1838,7 @@ class Manager:
             need(j["node"] == info["id"], "Node changed")
             attempts = j.get("attempts", [])
             return dict(
+                live=live_progress(self.home, j),
                 phase=j.get("phase", "checking"),
                 message=j.get("message", "Checking terms"),
                 elapsed=max(0, int(time.time() - j.get("started", j["created"]))),
@@ -1822,6 +2078,7 @@ class Manager:
 
     def command(self, r, observing=False):
         action = r["action"]
+        self.isolated_jobs = ()
         if action == "economic_status":
             owner = self.identity()["id"]
             need(r.get("node") == owner, "Node changed.")
@@ -1869,15 +2126,31 @@ class Manager:
         safe = not state or state[0] != 0
         pending = []
         blockers = []
+        isolated = []
         for job in rows:
             if job["status"] != "pending":
                 continue
             need(job["node"] == s.owner, "Pending operation belongs to another node.")
             activating = False if observing else self.reconcile(job, s)
             if job["status"] == "pending":
+                if not safe and self.isolated(job, s):
+                    isolated.append(job)
+                    # Preserve the funding reference even if CLN independently
+                    # resolves the outgoing HTLC on-chain and forgets the channel.
+                    src = s.channels[job["attempts"][-1]["source"]]
+                    if not observing and src.get("commitment") and not job.get("watch"):
+                        job["watch"] = dict(ids=[src["id"]], scid=src["scid"], output=src["output"],
+                                            commitment=src["commitment"], delay=src["delay"])
+                        with self.db:
+                            self.db.execute("UPDATE jobs SET body=? WHERE id=?", (json.dumps(job), job["id"]))
+                    continue
                 pending.append(job)
                 if safe or not activating:
                     blockers.append(job)
+        self.isolated_jobs = tuple(isolated)
+        history_rows = rows
+        if isolated:
+            rows = [x for x in rows if x not in isolated]
         queued = next((x for x in rows if x.get("queue")), None)
         if queued and not observing:
             q = queued["queue"]
@@ -1904,9 +2177,12 @@ class Manager:
             }
             data = s.public(self.address, locked)
             data["opening_minimums"] = opening_minimums(rows, s.owner)
-            data["history"] = [self.summary(x) for x in rows if x["status"] != "review"][:12]
+            data["history"] = [self.summary(x) for x in history_rows if x["status"] != "review"][:12]
             data["safe"] = safe
+            data["isolated"] = [s.channels[j["attempts"][-1]["source"]]["alias"] for j in isolated]
             schedule = rebalance_profile(self.db, s.owner)
+            if len(isolated) >= economics.MAX_ISOLATED:
+                schedule.update(paused=True, next=None)
             if schedule.get("next") and any(x.get("schedule_revision") for x in pending):
                 schedule["running"] = True
                 if schedule["profile"]["sequential"]:
@@ -1919,7 +2195,9 @@ class Manager:
                 data["series"] = dict(id=queued.get("series_id", queued["id"]), group=queued["group"], groups=queued["groups"],
                                       remaining=len(queued["queue"]["ids"]))
             data["splicing"] = any(x["kind"] == "splice" for x in pending)
-            data["hold"] = blockers[0]["message"] if blockers else None
+            data["liveRun"] = (live_progress(self.home, blockers[0])
+                               if observing and len(blockers) == 1 and not queued else None)
+            data["hold"] = blockers[0]["message"] if blockers and not data["liveRun"] else None
             if queued and not blockers:
                 data["hold"] = (("Failed group verified and skipped." if queued["status"] == "failed" else "Confirmed.")
                                 + " Waiting for the next approved splice group.")
@@ -1931,7 +2209,19 @@ class Manager:
             holds = splice_holds(rows, s.owner)
             history, _, _ = batch_history(rows, s.owner)
             data["independentBatch"] = batch_scope is not None
+            tracking = {j["plan"]["output"]: j for j in history_rows
+                        if j["node"] == s.owner and j["kind"] == "close"
+                        and j.get("plan", {}).get("force") and j["status"] in ("pending", "settled")}
+            for j in history_rows:
+                watch = j.get("watch")
+                if watch and j["node"] == s.owner and watch["output"] not in tracking:
+                    if recovery_spend(s, watch):
+                        tracking[watch["output"]] = dict(plan=watch)
+            data["recoveries"] = [recovery_status(s, j) for j in tracking.values()]
             for c in data.get("channels", []):
+                c["can_reconnect"] = self.can_reconnect(s, c)
+                if not s.caps.get("lnd") and not c.get("online") and not c.get("closure"):
+                    c["force_block"] = "Wait for pending operations." if pending else recovery_block(s, c, safe)
                 c["splice_hold"] = holds.get(c.get("peer"))
                 c["batch_status"] = history.get(c.get("peer"), "unknown")
                 if batch_scope:
@@ -1950,37 +2240,57 @@ class Manager:
                     data["invoices"] = [self.received(i) for i in reversed(recent[-10:])]
                 except (KeyError, ValueError, OSError, TypeError):
                     data["invoices"] = None
+            since = r.get("earnings_since", 0)
+            need(type(since) is int and 0 <= since <= time.time(), "Invalid accounting start date.")
             if s.caps.get("lnd"):
-                data.update(settings=[], bundled=[], backend="lnd")
+                from settings import lnd_options
+                options, service = lnd_options(self.client, safe)
+                data.update(settings=options, bundled=[], backend="lnd", can_restart=bool(service),
+                            manage_options=bool(options))
                 try:
-                    data["earnings"] = self.client.earnings(s, invoices, rows)
+                    data["earnings"] = self.client.earnings(s, invoices, history_rows, since)
                 except (KeyError, ValueError, OSError, TypeError):
                     data["earnings"] = None
             if self.settings:
+                data["can_restart"] = bool(getattr(self.settings, "service", None))
                 data["settings"] = self.settings.view(safe=safe)
                 data["bundled"] = self.settings.plugins()
                 from earnings import earnings
 
                 try:
-                    data["earnings"] = earnings(self.rpc, rows, s.owner, s, invoices)
+                    data["earnings"] = earnings(self.rpc, history_rows, s.owner, s, invoices, since)
                 except (KeyError, ValueError, OSError, TypeError):
                     data["earnings"] = None
             return data
+        if not safe and action in ("restart", "setting", "plugin"):
+            if s.caps.get("lnd"):
+                from settings import lnd_change
+                return lnd_change(self.client, r, s, self.db)
+            if self.settings:
+                return self.settings.change(r, s, self.db, safe=False)
         need(not queued, "Splice groups are queued.")
         need(not blockers, "An earlier operation is unresolved. Check its progress before another action.")
         if action == "receive":
             return self.receive_invoice(r, s.owner)
         if self.settings and action in ("setting", "restart", "plugin"):
+            need(not isolated, "Wait for the isolated payment before changing node settings.")
             need(not pending, "Wait for funding activation before changing node settings.")
             return self.settings.change(r, s, self.db, safe=safe)
+        if action == "reconnect":
+            c = s.channels.get(r.get("channel"))
+            need(c and c["peer"] == r.get("peer") and self.can_reconnect(s, c),
+                 "Reconnect unavailable. Refresh the channel state.")
+            connect(s, self.rpc, c["peer"], recovery=True)
+            return {"message": "Peer connected at last check. Channel recovery still requires native confirmation."}
         if action == "connect":
             connect(s, self.rpc, r["peer"])
             return {"message": "Connection verified."}
         if action is ADVANCED or action is SCHEDULED:
+            need(len(isolated) < economics.MAX_ISOLATED, "Too many unresolved payments.")
             # Reconciliation above rejects unverified funding and Safe Mode ON.
             need(not pending or (not safe and all(j["kind"] == "open" for j in pending)),
                  "Pending operation blocks schedule.")
-            if pending:
+            if pending or isolated:
                 s = economics.schedule_scope(s)
         if action is ADVANCED:
             chosen = r["selection"]
@@ -2076,7 +2386,8 @@ class Manager:
                  and type(r.get("skip_verified", False)) is bool and r["groups"] == p["groups"],
                  "Reload and approve the complete group plan.")
         elif p["kind"] == "close":
-            need(set(r) == {"action", "id", "confirm"} and r["confirm"] == "CLOSE", "Type CLOSE to confirm.")
+            phrase = "FORCE CLOSE " + p["scid"] if p.get("force") else "CLOSE"
+            need(set(r) == {"action", "id", "confirm"} and r["confirm"] == phrase, "Confirm the exact close phrase.")
         else:
             need(set(r) == {"action", "id"}, "Only an exact review ID can be executed.")
         if p["kind"] == "splice" and p.get("partial"):
@@ -2210,6 +2521,16 @@ class Manager:
         try:
             if p["kind"] == "close":
                 j.pop("fee")
+                if p.get("force"):
+                    j.update(message="Closing channel. Do not retry.", details=[p["peer"], p["scid"], p["output"]])
+                    reply = self.submit(j, "recover_close", id=p["ids"][0], unilateraltimeout=1)
+                    need(reply.get("type") in ("unilateral", "mutual"), "Unexpected close result")
+                    ids = reply.get("txids", [])
+                    if len(ids) == 1 and re.fullmatch("[0-9a-f]{64}", ids[0]):
+                        j["txid"] = ids[0]
+                    j.update(message="Close submitted. Monitor confirmation and wallet receipts in Problems.")
+                    self.save(j)
+                    return self.summary(j)
                 j.update(message="Requesting cooperative close. Do not retry.",
                          details=[p["peer"] + " · " + p["scid"] + " · " + p["output"]])
                 reply = self.submit(j, "close", id=p["ids"][0], unilateraltimeout=0)
@@ -2226,7 +2547,14 @@ class Manager:
                 return self.open(j, s)
             if p["kind"] == "fees":
                 return self.fees(j, pending, safe)
-            return self.pay(j, rows)
+            if "schedule_revision" not in j and "advanced_revision" not in j:
+                return self.pay(j, rows)
+            marker = (self.home, j["id"])
+            _active_runs.add(marker)
+            try:
+                return self.pay(j, rows)
+            finally:
+                _active_runs.discard(marker)
         except NotSubmitted as exc:
             j.update(phase="blocked")
             return self.stop(
@@ -2465,7 +2793,7 @@ class Manager:
                 self.check_prior([x for x in rows if x["status"] == "pending" and x["id"] != j["id"]], s)
 
                 def requote(s):
-                    if self.prior and ("schedule_revision" in j or "advanced_revision" in j):
+                    if (self.prior or self.isolated_jobs) and ("schedule_revision" in j or "advanced_revision" in j):
                         s = economics.schedule_scope(s)
                     a, b = s.channels.get(src), s.channels.get(dst)
                     need(a and b and a["usable"] and b["usable"], "Endpoint unavailable.")
@@ -2695,7 +3023,7 @@ class Manager:
         if (
             evidence
             and all(k not in j or j[k] == evidence[k] for k in ("funded", "funded_sat", "change"))
-            and ("change" not in j or j["fee"] == evidence["fee"])
+            and ("change" not in j or (j["fee"] == evidence["fee"] and j.get("peer_funded_sat") == evidence.get("peer_funded_sat")))
         ):
             return evidence
         return None
@@ -2719,6 +3047,8 @@ class Manager:
         return scoped, [j for j in rows if j["status"] != "pending"]
 
     def check_prior(self, pending, s):
+        if not all(self.isolated(job, s) for job in self.isolated_jobs):
+            raise NotSubmitted("Pending payment changed. Refresh before continuing.")
         if not all(j["node"] == s.owner and self.activation_verified(j, s) for j in pending):
             raise NotSubmitted("Earlier funding evidence changed")
 
@@ -2750,6 +3080,12 @@ class Manager:
             )
             return
         if j["kind"] == "close":
+            if j["plan"].get("force"):
+                txid = recovery_spend(s, j["plan"])
+                if txid:
+                    j.update(txid=txid, done=1)
+                    self.stop(j, "settled", "Funding spend confirmed. Wallet recovery is tracked separately in Problems.")
+                return
             if evidence := close_evidence(j, s):
                 j.update(evidence)
                 self.stop(j, "settled", "Cooperative close confirmed. Funding spend and wallet proceeds verified.")

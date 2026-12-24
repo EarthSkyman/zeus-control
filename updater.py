@@ -1,4 +1,4 @@
-"""Authenticated dashboard updates only. Never change node software or databases."""
+"""Authenticated dashboard and setup updates. Never change node software or databases."""
 
 import http.client
 import urllib.error
@@ -14,6 +14,7 @@ import tempfile
 import time
 
 import control
+import instances
 from native import need
 from provision import download, run, service, ROOT, save
 
@@ -135,9 +136,17 @@ def running():
     )
 
 
+def listening():
+    if not running():
+        return False
+    pid = service("show", "--property=MainPID", "--value", DASH)
+    return instances.owns_listener(pid, instances.read().dashboard)
+
+
 def health():
+    port = instances.read().dashboard
     for _ in range(25):
-        conn = http.client.HTTPConnection("127.0.0.1", 8790, timeout=2)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
         try:
             conn.request("GET", "/")
             response = conn.getresponse()
@@ -145,7 +154,7 @@ def health():
                 response.status == 200
                 and response.read(2 << 20)
                 == (HOME / "current/static/index.html").read_bytes()
-                and running()
+                and listening()
             ):
                 return
         except OSError:

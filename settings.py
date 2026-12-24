@@ -1,5 +1,6 @@
 """Only typed, reviewed CLN options can enter the dedicated include."""
 
+from pathlib import Path
 import json
 import os
 import re
@@ -252,6 +253,7 @@ def check_restart(snapshot, rpc):
 class Settings:
     def __init__(self, rpc, guard, path, catalog, service=None, pid=None, *, defaults=None, active_plugins=None, plugin_site=None):
         self.service, self.pid = service, pid
+        self.user_service = False
         self.plugin_site = plugin_site
         self.active_plugins = active_plugins
         self.rpc, self.guard, self.path = rpc, guard, path
@@ -317,7 +319,7 @@ class Settings:
             if name == "funder":
                 if fields["experimental-dual-fund"]:
                     values["experimental-dual-fund"] = True
-                    warning += " Dual funding disables unilateral channel opens in Zeus."
+                    warning += " CLN negotiates peer contributions per channel."
                 else:
                     values.pop("experimental-dual-fund",None)
                     warning += " Incoming matching requires dual funding."
@@ -426,9 +428,9 @@ class Settings:
         return result
 
     def change(self, r, s, db, *, safe=True):
-        need(self.path is not None, "Settings are read-only.")
+        need(self.path is not None or r["action"] == "restart", "Settings are read-only.")
         restart = r["action"] == "restart"
-        self.guard("restart" if restart else "setting", {})
+        self.guard("restart" if restart and safe else "setting", {})
         rows = self.view(safe=safe)
         plugin = r["action"] == "plugin"
         if plugin:
@@ -441,13 +443,14 @@ class Settings:
                  "Pending advanced settings require Safe Mode off before restart.")
             need(self.service and self.pid, "Restart not configured.")
             actual = subprocess.check_output(
-                ["/usr/bin/systemctl", "show", "--property=MainPID", "--value", self.service], timeout=5)
+                systemctl(self.user_service) + ["show", "--property=MainPID", "--value", self.service], timeout=5)
             need(int(actual) == self.pid, "Service does not own this CLN socket.")
-            check_restart(s, self.rpc)
+            if safe:
+                check_restart(s, self.rpc)
             terms = dict(
                 action="restart",
                 node=s.owner,
-                options=self.saved(), file=bundled.fingerprint(self.path.read_text()),
+                options=self.saved(), file=bundled.fingerprint(self.path.read_text() if self.path else ""), service=self.service, pid=self.pid,
                 changes=[x["key"] for x in rows if x["mode"] == "Startup" and x["current"] != x["saved"]]+pending,
             )
         else:
@@ -476,33 +479,13 @@ class Settings:
                 mode=row["mode"],
                 reset=r.get("reset") is True,
             )
-        body = json.dumps(terms, sort_keys=True)
-        with db:
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS config_reviews(id TEXT PRIMARY KEY, created INTEGER, terms TEXT, state TEXT)"
-            )
-            if "id" not in r:
-                token = secrets.token_hex(16)
-                db.execute("DELETE FROM config_reviews WHERE state='review'")
-                db.execute(
-                    "INSERT INTO config_reviews VALUES(?,?,?,'review')", (token, int(time.time()), body)
-                )
-                return dict(id=token, terms=terms)
-            if terms.get("risky"):
-                need(r.get("confirm") == "ENABLE", "Type ENABLE to confirm the risk.")
-            need(
-                db.execute(
-                    "UPDATE config_reviews SET state='authorized' WHERE id=? AND terms=? AND state='review' AND created>?",
-                    (r["id"], body, time.time() - 180),
-                ).rowcount
-                == 1,
-                "Review expired or changed. Review again.",
-            )
-            db.execute("DELETE FROM jobs WHERE json_extract(body,'$.status')='review'")
+        terms["safe"] = safe
+        if not authorize(db, r, terms):
+            return dict(id=terms["review_id"], terms=terms)
         if restart:
             need(r.get("confirm") == "RESTART", "Type RESTART to confirm.")
             subprocess.run(
-                ["/usr/bin/systemctl", "--no-ask-password", "restart", self.service], check=True, timeout=100
+                systemctl(self.user_service) + ["--no-ask-password", "restart", self.service], check=True, timeout=100
             )
 
             message = (
@@ -531,3 +514,142 @@ class Settings:
         with db:
             db.execute("UPDATE config_reviews SET state='completed' WHERE id=?", (r["id"],))
         return dict(message=message)
+
+
+def systemctl(user_service):
+    return ["/usr/bin/systemctl"] + (["--user"] if user_service else [])
+
+
+def authorize(db, r, terms):
+    body = json.dumps(terms, sort_keys=True)
+    with db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS config_reviews(id TEXT PRIMARY KEY, created INTEGER, terms TEXT, state TEXT)"
+        )
+        if "id" not in r:
+            token = secrets.token_hex(16)
+            db.execute("DELETE FROM config_reviews WHERE state='review'")
+            db.execute(
+                "INSERT INTO config_reviews VALUES(?,?,?,'review')", (token, int(time.time()), body)
+            )
+            terms["review_id"] = token
+            return False
+        if terms.get("risky"):
+            need(r.get("confirm") == "ENABLE", "Type ENABLE to confirm the risk.")
+        need(
+            db.execute(
+                "UPDATE config_reviews SET state='authorized' WHERE id=? AND terms=? AND state='review' AND created>?",
+                (r["id"], body, time.time() - 180),
+            ).rowcount
+            == 1,
+            "Review expired or changed. Review again.",
+        )
+        db.execute("DELETE FROM jobs WHERE json_extract(body,'$.status')='review'")
+    return True
+
+
+def lnd_unit(client):
+    """Only the fixed per-user service with the managed default data directory."""
+    if getattr(client, "root", None) != Path.home() / ".lnd":
+        return None
+    unit = "zeus-lnd.service"
+    pid = int(subprocess.check_output(systemctl(True) + ["show", "--property=MainPID", "--value", unit],
+                                      timeout=4, stderr=subprocess.DEVNULL))
+    proc = Path("/proc") / str(pid)
+    if pid <= 1 or proc.stat().st_uid != os.getuid():
+        return None
+    binary = Path("/usr/lib/zeus-control/lnd")
+    if (proc / "exe").resolve() != binary or (proc / "cmdline").read_bytes() != os.fsencode(binary) + b"\0":
+        return None
+    # Match the listener used by the pinned REST client to this process.
+    with open("/proc/net/tcp") as table:
+        listeners = {f[9] for f in map(str.split, table)
+                     if f[1] == "0100007F:1F90" and f[3] == "0A"}
+    if len(listeners) == 1 and any(os.readlink(fd) == "socket:[" + next(iter(listeners)) + "]"
+                                   for fd in (proc / "fd").iterdir()):
+        return pid
+    return None
+
+
+LND_LIMITS = {
+    "minchansize": (20000, 16777215, "Minimum incoming channel size in sat. Smaller proposals are rejected."),
+    "maxpendingchannels": (1, 100, "Maximum pending incoming channels per peer."),
+}
+
+
+def lnd_config(client):
+    path = client.root / "lnd.conf"
+    need(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid(),
+         "LND configuration is externally managed.")
+    text = path.read_text()
+    matches = list(re.finditer(r"(?im)^\s*alias[ \t]*=([^\n]*)$", text))
+    need(len(matches) == 1 and text.startswith("[Application Options]\n")
+         and matches[0].start() < text.find("\n[", 1), "Unsupported LND configuration layout.")
+    values = {"alias": matches[0]}
+    for key in LND_LIMITS:
+        found = list(re.finditer(r"(?im)^[ \t]*" + key + r"[ \t]*=([^\n]*)$", text))
+        need(not found or (len(found) == 1 and found[0].start() < text.find("\n[", 1)
+                           and found[0][1].strip().isdigit()), "Unsupported LND option layout.")
+        if found:
+            values[key] = found[0]
+    return path, text, values
+
+
+def lnd_options(client, safe):
+    pid = None
+    try:
+        pid = lnd_unit(client)
+        if pid:
+            _, _, values = lnd_config(client)
+            options = [dict(key="alias", mode="Startup", locked=safe, advanced=True, position=1,
+                         section="Node identity", text=True, current=client.identity()["alias"],
+                         saved=values["alias"][1].strip(), default="", help="Public node name. Restart LND to apply.")]
+            for key, (low, high, help_text) in LND_LIMITS.items():
+                options.append(dict(key=key, mode="Startup", locked=safe, advanced=True, position=2,
+                                    section="Incoming channels", current="Not reported", bounds=[low, high],
+                                    saved=int(values[key][1]) if key in values else low,
+                                    default=low, help=help_text))
+            return options, pid
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return [], pid
+
+
+def lnd_change(client, r, s, db):
+    need((client.home / "enabled").is_file(), "Management disabled.")
+    options, pid = lnd_options(client, False)
+    need(pid and client.identity()["id"] == s.owner, "LND service ownership could not be verified.")
+    unit = "zeus-lnd.service"
+    restart = r["action"] == "restart"
+    terms = dict(node=s.owner, action=r["action"], service=unit, pid=pid, safe=False,
+                 changes=[o["key"] for o in options if o["key"]=="alias" and o["saved"] != o["current"]])
+    if not restart:
+        key = r.get("key")
+        row = next((o for o in options if o["key"] == key), None)
+        need(row and r["action"] == "setting" and not r.get("reset"), "Unsupported LND setting.")
+        path, text, values = lnd_config(client)
+        value = r["value"]
+        if key == "alias":
+            need(isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,31}", value)
+                 and value == value.strip(), "Enter a valid LND alias of 1–32 characters.")
+        else:
+            low, high, _ = LND_LIMITS[key]
+            need(type(value) is int and low <= value <= high, "Invalid LND limit.")
+            if key == "minchansize":
+                need(not re.search(r"(?im)^\s*(maxchansize|protocol.wumbo-channels)\s*=", text),
+                     "Channel size is managed externally.")
+        match = values.get(key)
+        new_text = (text[:match.start(1)] + str(value) + text[match.end(1):] if match else
+                    text.replace("[Application Options]\n", f"[Application Options]\n{key}={value}\n", 1))
+        terms.update(key=key, current=row["current"], saved=row["saved"], value=value,
+                     mode="Startup", warning=row["help"], file=bundled.fingerprint(text))
+    if not authorize(db, r, terms):
+        return dict(id=terms["review_id"], terms=terms)
+    need(lnd_unit(client) == pid, "LND process changed. Review again.")
+    if restart:
+        need(r.get("confirm") == "RESTART", "Type RESTART to confirm.")
+        subprocess.run(systemctl(True) + ["--no-ask-password", "restart", unit], check=True, timeout=200)
+        return dict(message="Restart requested. Unlock LND if required and verify synchronization.")
+    need(lnd_config(client)[1] == text, "Configuration changed. Review again.")
+    persist(path, new_text, gid=-1)
+    return dict(message="Setting saved for next LND restart.")

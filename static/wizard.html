@@ -4,15 +4,20 @@
 <title>Zeus Control (CLN + LND) · Setup</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="/wizard.css"><script defer src="/wizard.js"></script>
 </head><body>
-<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Beta 5 · CLN + LND</small></div></header>
+<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small>Beta 6 · CLN + LND</small></div></header>
 <main class="wrap">
 <nav><button data-page="home">Overview</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
 <section id="home">
 <h1 id="welcome">Set up your node</h1>
 <p>Supports XBT Core Lightning (CLN) and Lightning Fork (LND).</p>
 <p id="summary"></p>
+<details class="card"><summary id="instance">Instance settings</summary>
+<p>Use a separate Linux account and a unique pair of ports for each node. Forward both ports over SSH using the same port numbers on your PC.</p>
+<form id="portForm"><label>Dashboard port<input id="dashboardPort" type="number" min="1024" max="65535" required></label>
+<button class="minor">Save dashboard port</button></form>
+<p id="portHint"></p></details>
 <div id="dash" hidden class="card"><h2>Zeus Control</h2><p id="dashState"></p><p id="loginMode"></p>
-<button data-action="dashboard">Start dashboard</button> <a href="http://127.0.0.1:8790/" rel="noreferrer" target="_blank">Open dashboard ↗</a></div>
+<button data-action="dashboard">Start dashboard</button> <a id="openDashboard" hidden rel="noreferrer" target="_blank">Open dashboard ↗</a></div>
 <div class="grid" id="choices">
 <button class="card choice" data-page="lndSetup"><strong>Create an LND node ↗</strong>Use Lightning Fork with local XBT Knots. Keep the seed offline.</button>
 <button class="card choice" data-page="connect"><strong>Connect CLN or LND ↗</strong>Select your CLN socket or LND directory and confirm the node identity. Keep your current setup.</button>
@@ -117,7 +122,7 @@
 <p id="trust"></p>
 <label><input id="automatic" type="checkbox"> Check GitHub daily without installing</label>
 <button data-action="latest" class="minor">Check GitHub</button> <button id="apply" hidden></button>
-<p>Before updating, stop both rebalance schedules and resolve pending work. Only the dashboard restarts. Node software and the system installer are managed separately.</p></div>
+<p>Updates are optional. Checking never installs a release. Before updating, stop both rebalance schedules and resolve pending work. One signed update installs the dashboard and setup wizard. The dashboard restarts. Reopen setup for the new wizard. System packages and node software stay unchanged.</p></div>
 </section>
 <p id="notice" role="status" hidden></p>
 </main></body></html>

@@ -1,0 +1,122 @@
+"""Network-disabled container only. Exercise the released Beta 5 updater unchanged."""
+import http.server
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from unittest.mock import patch
+
+if not Path("/.dockerenv").exists() or Path.home() != Path("/home/tester"):
+    raise SystemExit(78)
+
+sys.path[:0] = ["/usr/lib/zeus-control", "/tmp/tests"]
+import control, updater, provision, lnd
+from test_install import Install
+from test_lnd import Fixture, A
+
+os.umask(0o077)
+provision.private(provision.ROOT)
+assert control.VERSION == "0.5.0-beta" and updater.trusted()
+new = sys.argv[2]
+home = control.HOME
+client = Fixture()
+
+
+class Synthetic(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.rfile.read(int(self.headers.get("Content-Length",0)))
+        if self.path == "/v1/getinfo":
+            result = dict(identity_pubkey=A, alias="Fixture", version=lnd.VERSION,
+                          chains=[dict(chain="bitcoin", network="mainnet")],
+                          synced_to_chain=True, synced_to_graph=True,
+                          best_header_timestamp=int(time.time()), block_height=990000, num_peers=2)
+        elif self.path.startswith("/v2/chainkit/blockhash"):
+            result = dict(block_hash=lnd.enc(bytes.fromhex(lnd.CHECKPOINT)[::-1]))
+        elif self.path == "/v2/wallet/addresses":
+            result = dict(account_with_addresses=[dict(name="default", addresses=[dict(address="bc1q"+"a"*38)])])
+        elif self.path.startswith("/v1/newaddress"):
+            result = dict(address="bc1q"+"a"*38)
+        else:
+            result = client.call(self.path)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(result).encode())
+
+    do_POST = do_GET
+
+
+def lnd_fixture():
+    root = Path.home()/".lnd"
+    mac = root/lnd.MAC
+    mac.parent.mkdir(parents=True)
+    mac.write_bytes(b"fixture")
+    subprocess.run(["openssl", "req", "-x509", "-nodes", "-newkey", "ec",
+                    "-pkeyopt", "ec_paramgen_curve:prime256v1", "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", root/"key",
+                    "-out", root/"tls.cert"], check=True)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 8080), Synthetic)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(root/"tls.cert", root/"key")
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return root
+
+
+proc = None
+
+
+def running():
+    return proc is not None and proc.poll() is None
+
+
+def service(action, *args):
+    global proc
+    if action == "stop" and running():
+        proc.terminate()
+        proc.wait(timeout=10)
+    if action == "start":
+        proc = subprocess.Popen([home/"zeus-control"], stdout=subprocess.DEVNULL)
+
+
+def download(url, limit):
+    if url.startswith("https://api.github.com/"):
+        return json.dumps([dict(tag_name="v"+new, draft=False)]).encode()
+    assert url.startswith(f"https://github.com/EarthSkyman/zeus-control/releases/download/v{new}/")
+    return Path("/tmp", url.split("/")[-1]).read_bytes()
+
+
+t = Install()
+t.setUp()
+try:
+    path = lnd_fixture() if sys.argv[1]=="lnd" else t.server.server_address
+    subprocess.run([sys.executable, "-IBS", control.BASE/"control.py", "install", "--socket", str(path), "--read-only"],check=True)
+    (home/"password").write_bytes(b"fixture")
+    original = {key:(home/key).read_bytes() for key in ("config.json","password","token","options.conf")}
+    old = control.release("current")
+    with patch.object(updater,"download",download), patch.object(updater,"service",service), patch.object(updater,"running",running):
+        assert updater.latest()["version"] == new
+        with patch.object(updater,"health",side_effect=ValueError("forced failure")):
+            try:
+                updater.apply(new)
+                raise AssertionError("rollback missing")
+            except ValueError as exc:
+                assert str(exc) == "forced failure", str(exc)
+        assert control.release("current") == old
+        assert "--dashboard-port" not in provision.run(home/"zeus-setup","--help").decode()
+        updater.apply(new)
+        assert running() and updater.installed() == new
+        assert "--dashboard-port" in provision.run(home/"zeus-setup","--help").decode()
+        assert (home.parent/"applications/zeus-control.desktop").is_file()
+        assert all((home/key).read_bytes()==value for key,value in original.items())
+        assert control.release("previous")==old
+        print(sys.argv[1], "signed upgrade, rollback, setup switch and state retention OK")
+finally:
+    service("stop")
+    t.doCleanups()

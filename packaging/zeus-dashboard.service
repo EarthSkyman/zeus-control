@@ -6,7 +6,7 @@ ConditionPathExists=%h/.local/share/zeus-control/current/control.py
 [Service]
 UMask=0077
 NoNewPrivileges=yes
-ExecStart=%h/.local/share/zeus-control/zeus-control
+ExecStart=/usr/bin/zeus-setup dashboard
 Restart=on-failure
 RestartSec=30
 

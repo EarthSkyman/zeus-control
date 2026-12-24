@@ -407,13 +407,15 @@ class Client:
             for f in self.pages("forwards")
         ]
 
-    def earnings(self, s, invoices, jobs):
+    def earnings(self, s, invoices, jobs, since=0):
         from collections import defaultdict
 
         values = defaultdict(int)
         timeline = defaultdict(lambda: [0, 0])
 
         def record(key, amount, at):
+            if int(at) < since:
+                return
             values[key] += amount
             timeline[int(at)][key != "revenue"] += amount
 
@@ -421,7 +423,11 @@ class Client:
             if f["status"] == "settled":
                 record("revenue", f["fee_msat"], f["received_time"])
         paid = {i["payment_hash"] for i in invoices or [] if i["status"] == "paid"}
-        for p in self.payments():
+        try:
+            payments = list(self.payments())
+        except (ValueError, KeyError, TypeError, OSError):
+            payments = []  # Rebalance costs are always marked partial below.
+        for p in payments:
             if p["status"] == "complete" and p["destination"] == self.pin and p["payment_hash"] in paid:
                 record("rebalance", p["amount_sent_msat"] - p["amount_msat"], p["created_at"])
         # Count observed local funding fees once per transaction, even for
@@ -450,15 +456,20 @@ class Client:
         result = {
             k: values[k] for k in ("capital", "opening", "closing", "splice", "revenue", "rebalance")
         }
-        cost = sum(result[k] for k in ("opening", "closing", "splice", "rebalance"))
+        # Current initiator channels provide a subtotal only. The API does
+        # not establish historical contributions after closure or splicing.
         a = b = 0
         history = []
+        known = []
         for t, (r, c) in sorted(timeline.items()):
             a += r
             b += c
-            history.append([t, a, b, a - b])
+            known.append([t, a, b, a - b])
+            history.append([t, a, None, None])
         return dict(
-            **result, cost=cost, net=result["revenue"] - cost, uncertain=True, history=history[-500:]
+            **result, since=since, known=known[-500:], cost=None, net=None, uncertain=True, history=history[-500:],
+            partial=["capital", "opening", "closing", "splice", "rebalance"],
+            deployed=None, average=None,
         )
 
     def addresses(self):

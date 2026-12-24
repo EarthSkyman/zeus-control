@@ -11,8 +11,15 @@ if test -z "${LND_BIN:-}"; then
     export LND_BIN="$tmp/bin"
     packaging/build-lnd.sh "$LND_BIN"
 fi
-git archive --prefix=zeus-control-0.5.0-beta/ HEAD | gzip -n >"$out/zeus-control-0.5.0-beta.tar.gz"
-packaging/build.sh "$out/zeus-control_0.5.0-beta5_amd64.deb"
+# Export ONLY the portable tree even when building in the private monorepo.
+tree=$(git rev-parse "HEAD:$(git rev-parse --show-prefix | sed 's:/$::')")
+git -C "$(git rev-parse --show-toplevel)" archive --prefix=zeus-control-0.6.0-beta/ "$tree" | gzip -n >"$out/zeus-control-0.6.0-beta.tar.gz"
+tar -xzf "$out/zeus-control-0.6.0-beta.tar.gz" -C "$tmp"
+src="$tmp/zeus-control-0.6.0-beta"
+test "$(python3 -IBS "$src/control.py" --version)" = 0.6.0-beta
+test -f "$src/packaging/release.pem"
+test ! -e "$src/AGENTS.md"
+"$src/packaging/build.sh" "$out/zeus-control_0.6.0-beta6_amd64.deb"
 cd "$out"
 sha256sum *.deb *.tar.gz >SHA256SUMS
 sha256sum --check SHA256SUMS

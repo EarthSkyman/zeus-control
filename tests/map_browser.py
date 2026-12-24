@@ -21,7 +21,7 @@ def exercise(browser, root):
     page.add_init_script("sessionStorage.setItem('zc.token','fixture')")
     page.goto("http://localhost:8790/")
     find = page.locator
-    page.evaluate("""() => {
+    setup="""() => {
         data={sync:true, safe:true, node:'fixture', channels:[], peers:[], wallet:[],
               history:[], excluded:[], invoices:[], forwards:{}, address:'fixture'};
         last=Date.now();
@@ -35,10 +35,22 @@ def exercise(browser, root):
       }
       nodes.n0.profit=1200;
       nodes.n3.profit=-2100;
+      const text=CanvasRenderingContext2D.prototype.fillText;
+      window.labels=[];
+      CanvasRenderingContext2D.prototype.fillText=function(label,...args){
+        if(this.canvas.id==='mapCanvas')window.labels.push(label);
+        return text.call(this,label,...args);
+      };
+      const clear=CanvasRenderingContext2D.prototype.clearRect;
+      CanvasRenderingContext2D.prototype.clearRect=function(...args){
+        if(this.canvas.id==='mapCanvas')window.frameNodes=[];
+        return clear.apply(this,args);
+      };
       const arc=CanvasRenderingContext2D.prototype.arc;
       CanvasRenderingContext2D.prototype.arc=function(x,y,r,...args){
         if(this.canvas.id==='mapCanvas'&&this.lineWidth===1.5&&r>0){
           window.mapPoints.push([x,y]);
+          window.frameNodes.push([x-this.canvas.clientWidth/2,y-this.canvas.clientHeight/2,r]);
         }
         return arc.call(this,x,y,r,...args);
       };
@@ -57,7 +69,8 @@ def exercise(browser, root):
            path:['mine0','0x1','1x1','2x1','mine3'],channel:r.outcome==='failed'?'1x1':null}]};
         throw Error('Unexpected request');
       };
-    }""")
+    }"""
+    page.evaluate(setup)
     page.evaluate("render()")
     f = find
     assert f('[data-tab=map]').is_hidden()
@@ -78,6 +91,28 @@ def exercise(browser, root):
           const canvas=document.querySelector('#mapCanvas');
           return mapPoints.map(([x,y])=>[Math.round(x-canvas.clientWidth/2),Math.round(y-canvas.clientHeight/2)]);
         }""")
+    three=f('#map3D')
+    assert not three.is_checked()
+    hide=f('#mapHide')
+    assert hide.is_checked()
+    def labels():
+        return page.evaluate("""async()=>{
+          await new Promise(requestAnimationFrame);
+          window.labels=[];
+          document.querySelector('#mapFit').click();
+          await new Promise(requestAnimationFrame);
+          return window.labels;
+        }""")
+    assert labels()==[]
+    hide.uncheck()
+    assert len(labels())>1
+    hide.check()
+    full=f('#mapFull')
+    before=f('#mapCanvas').bounding_box()['height']
+    full.click()
+    page.wait_for_function("document.fullscreenElement && document.querySelector('#mapCanvas').clientHeight>"+str(before))
+    full.click()
+    page.wait_for_function("!document.fullscreenElement")
     seen=set()
     for mode in ('capacity','connectivity','centrality','profit','force'):
         layout.select_option(mode)
@@ -96,6 +131,38 @@ def exercise(browser, root):
     assert len(seen)>=4
     box=f('#mapCanvas').bounding_box()
     x,y=box['x']+box['width']/2,box['y']+box['height']/2
+    page.mouse.move(x,y)
+    assert labels()==['My node']
+    page.mouse.move(10,10)
+    assert labels()==[]
+    spacing=f('#mapSpacing')
+    assert spacing.input_value()=='1'
+    def frame():
+        return page.evaluate("async()=>{await new Promise(requestAnimationFrame);return window.frameNodes}")
+    def test_spacing():
+        page.mouse.move(10,10)
+        before=frame()
+        spacing.fill('2.5')
+        enlarged=frame()
+        assert len(enlarged)==len(before)>=161
+        for (a,b,r),(c,d,s) in zip(before,enlarged):
+            assert abs(c-a*2.5)<.01 and abs(d-b*2.5)<.01 and r==s
+        page.mouse.move(x,y)
+        page.mouse.down(button='middle')
+        page.mouse.move(x+55,y+44,steps=4)
+        page.mouse.up(button='middle')
+        moved=frame()
+        assert len(moved)==len(enlarged)
+        for (a,b,r),(c,d,s) in zip(enlarged,moved):
+            assert abs(c-a-55)<1 and abs(d-b-44)<1 and r==s
+        assert not f('#mapInfo [data-clear]').count()
+        spacing.fill('99')
+        spacing.press('Enter')
+        assert spacing.input_value()=='2.5'
+        fitted=points()
+        spacing.fill('1')
+        assert points()==fitted
+    test_spacing()
     def move_owner():
         page.mouse.move(x,y)
         page.mouse.down()
@@ -113,10 +180,30 @@ def exercise(browser, root):
     assert points()[0]==[0,0]
     pin.uncheck()
     assert points()[0]!=[0,0]
+    manual=points()
+    three.check()
+    initial=points()
+    assert initial!=manual
+    move_owner()
+    rotated=points()
+    assert rotated!=initial
+    f('#mapCanvas').press('ArrowRight')
+    assert points()!=rotated
+    f('#mapReset').click()
+    assert points()==initial
+    three.uncheck()
+    assert points()==manual
     f('#mapReset').click()
     assert points()[0]==[0,0]
     pin.check()
     layout.select_option('capacity')
+    three.check()
+    assert [0,0] in points()
+    test_spacing()
+    page.mouse.move(x,y)
+    assert len(labels())==1
+    page.mouse.click(x,y)
+    assert f('#mapInfo [data-clear]').is_visible()
     f('#mapSearch input').fill("Meridian")
     f('#mapSearch button').click()
     assert 'Disconnected' in f('#mapInfo').inner_text()
@@ -124,7 +211,15 @@ def exercise(browser, root):
     f('#mapHistoric').click()
     f('#mapTime').select_option(index=1)
     page.wait_for_function("document.querySelector('#mapStamp').innerText.includes('Historic')")
+    assert three.is_checked() and len(points())>=161
     f('#mapLive').click()
+    page.set_viewport_size(dict(width=375,height=760))
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    assert len(points())>=161
+    three.uncheck()
+    assert points()[0]==[0,0]
+    three.check()
+    page.set_viewport_size(dict(width=1520,height=860))
     f('#mapPrefs').click()
     f('#mapMinutes').fill('30')
     f('#mapThreshold').fill('9')
@@ -138,6 +233,7 @@ def exercise(browser, root):
         f('[data-hop="4"]').wait_for()
         page.wait_for_function("document.querySelector('#mapStamp').innerText.includes('Historic')")
         state={'failed':'Reported failure','unresolved':'Unconfirmed','settled':'Settled'}[outcome]
+        assert three.is_disabled()
         assert state in f('[data-hop="2"]').inner_text()
         assert 'Lighthouse' in f('#mapInfo').inner_text()
         assert 'Unknown' not in f('#mapInfo').inner_text()
@@ -147,6 +243,26 @@ def exercise(browser, root):
     page.wait_for_function("document.querySelector('#mapInfo').innerText.includes('Unknown')")
     page.set_viewport_size(dict(width=375,height=760))
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    f('[data-clear]').click()
+    hide.uncheck()
+    pin.uncheck()
+    layout.select_option('centrality')
+    spacing.fill('3.5')
+    page.reload()
+    page.evaluate(setup)
+    page.evaluate("render()")
+    page.set_viewport_size(dict(width=1520,height=860))
+    f('[data-tab=map]').click()
+    f('#mapInfo h2').wait_for()
+    assert spacing.input_value()=='3.5'
+    assert three.is_checked() and not hide.is_checked()
+    assert not pin.is_checked() and layout.input_value()=='centrality'
+    assert len(labels())>1
+    page.evaluate("Object.defineProperty(document,'fullscreenEnabled',{value:false})")
+    full.click()
+    assert full.get_attribute('aria-pressed')=='true'
+    page.keyboard.press('Escape')
+    assert full.get_attribute('aria-pressed')=='false'
     f('#mode').click()
     assert f('#networkMap').is_hidden() and f('[data-tab=map]').is_hidden()
     assert not errors, errors

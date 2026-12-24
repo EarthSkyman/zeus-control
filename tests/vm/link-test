@@ -66,6 +66,14 @@ for remote in [False,True]:
                     try:
                         info=json.loads(p.run(bin/'lightning-cli','--lightning-dir='+str(lightning),'getinfo'))
                         assert info['network']=='bitcoin' and 'warning_bitcoind_sync' in info
+                        def call(method, **params):
+                            return json.loads(p.run(bin/'lightning-cli','--lightning-dir='+str(lightning),'-J','-k',method,*(k+'='+json.dumps(v) for k,v in params.items())))
+                        methods={i['command'].split()[0] for i in call('help')['help']}
+                        assert {'sql','bkpr-listincome'} <= methods
+                        from earnings import earnings
+                        report=earnings(call, [], info['id'])
+                        assert not report['bookkeeperUnavailable'] and report['revenue']==0
+                        print('CLN Treasury SQL and Bookkeeper OK',flush=True)
                         print('CLN RPC OK',args['backend'],flush=True)
                         break
                     except ValueError: time.sleep(.35)

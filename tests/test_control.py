@@ -1364,17 +1364,16 @@ class Commands(unittest.TestCase):
             self.m.handle(confirm)
         self.assertTrue(self.m.handle(dict(action="view"))["safe"])
 
-    def test_off_does_not_authorize_restart_or_pending_routing(self):
+    def test_off_permits_settings_review_but_not_pending_routing(self):
         self.m.handle(dict(action="execute", id=self.review()))
         self.evidence()
         self.s.channels["channel"].update(state="CHANNELD_AWAITING_LOCKIN", usable=False, spend=100000000)
         self.s.channels["b"] = dict(channel("b", 10), state="CHANNELD_NORMAL", output="other:0")
         self.s.edges = [edge()]
         self.mode_off()
-        self.m.settings = SimpleNamespace(change=lambda *a: self.fail("settings bypass"))
+        self.m.settings = SimpleNamespace(change=lambda *a, **kw: kw["safe"])
         for action in ("restart", "setting"):
-            with self.assertRaisesRegex(ValueError, "activation"):
-                self.m.handle(dict(action=action))
+            self.assertFalse(self.m.handle(dict(action=action)))
         with self.assertRaisesRegex(ValueError, "normal"):
             self.m.handle(
                 dict(
@@ -2270,6 +2269,20 @@ class SettingsTests(unittest.TestCase):
         self.s.wallet = {"x": dict(reserved=True)}
         with self.assertRaises(ValueError):
             self.change(**args)
+
+    @patch("settings.subprocess.run")
+    @patch("settings.subprocess.check_output", return_value=b"123")
+    def test_unsafe_restart_requires_same_service_and_review(self, show, run):
+        self.s.wallet = {"x": dict(reserved=True)}
+        self.settings.service, self.settings.pid = "lightningd.service", 123
+        token = self.change(action="restart", safe=False)["id"]
+        show.return_value = b"456"
+        with self.assertRaisesRegex(ValueError, "does not own"):
+            self.change(action="restart", safe=False, id=token, confirm="RESTART")
+        run.assert_not_called()
+        show.return_value = b"123"
+        self.change(action="restart", safe=False, id=token, confirm="RESTART")
+        run.assert_called_once()
 
     def test_income(self):
         from earnings import earnings

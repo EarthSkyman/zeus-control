@@ -13,7 +13,7 @@
 <button type="button" id="menuOpen" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="drawer"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
 <div id="rail">
 
-<div class="railTitle">Navigation</div><nav aria-label="Main"><button data-tab="treasury" class="selected"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6H5a2 2 0 0 1 0-4h13v4M3 4v14a2 2 0 0 0 2 2h15v-5M21 10h-5a2.5 2.5 0 0 0 0 5h5z"/></svg>Treasury</button><details id="networkNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V5m-6 11 4-4m4 0 4 4M9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></svg>Lightning</summary><button data-tab="channels">Our channels</button><button data-tab="nodes">Available nodes</button><button data-tab="map">Network Map</button></details>
+<div class="railTitle">Navigation</div><nav aria-label="Main"><button data-tab="treasury" class="selected"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6H5a2 2 0 0 1 0-4h13v4M3 4v14a2 2 0 0 0 2 2h15v-5M21 10h-5a2.5 2.5 0 0 0 0 5h5z"/></svg>Treasury</button><details id="networkNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V5m-6 11 4-4m4 0 4 4M9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></svg>Lightning</summary><button data-tab="channels">Our channels</button><button data-tab="nodes">Available nodes</button><button data-tab="map">Network Map</button><button data-tab="problems">Problems</button></details>
 <details id="automationNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5M13 8l-3 5h4l-3 4"/></svg>Automations</summary><button data-tab="automation">Auto Rebalance</button><button data-tab="statistics">Statistics</button></details>
 <button data-tab="settings"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M7 3h4v6H7zM13 15h4v6h-4z"/></svg>Node Settings</button></nav>
 <div class="railTitle preferences">Preferences</div>
@@ -27,6 +27,7 @@
 <main class="wrap">
 <div class="heading"><div><h1 id="title">Treasury</h1><p id="subtitle">Loading native wallet and channels…</p></div>
 <div class="refresh"><small id="updated"></small><button id="refresh" title="Refresh now" aria-label="Refresh now">↻</button></div></div>
+<div id="runNotice" hidden><span>Auto rebalance in progress · Manual channel changes temporarily unavailable</span><button type="button" class="small" id="viewRun">View progress</button></div>
 <div id="alert" role="status" hidden></div>
 <section id="settings" hidden>
 <div class="panel prefs" hidden id="systemPanel">
@@ -36,6 +37,7 @@
 <div class="panel prefs">
 <div class="toolbar"><input id="filter" type="search" placeholder="Search settings" aria-label="Search settings"><select id="group" aria-label="Filter settings"><option>All settings</option><option>Editable</option><option>Live</option><option>Startup</option><option>Advanced</option><option>Bundled plugins</option><option>Pending</option><option>Read only</option><option>Safe Mode locked</option><option>Plugin unavailable</option><option>Developer</option><option>Maintenance</option><option>Protected</option></select><button id="restart">Restart CLN</button></div>
 <p id="settingsHint"></p><div id="bundleList"></div><div id="options"></div></div></section>
+<section id="problems" hidden></section>
 <section id="networkMap" hidden>
 <div class="panel mapPanel">
  <div class="mapToolbar">
@@ -44,8 +46,12 @@
   <option value="capacity">Capacity</option><option value="centrality">Centrality</option><option value="connectivity">Connectivity</option><option value="profit">Profitability</option><option value="force">Force-directed</option>
  </select></div>
  <div id="mapCenterLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapCenter" checked>Center my node</label></div>
+ <div id="map3DLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="map3D" autocomplete="off">3D</label></div>
+ <div id="mapHideLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapHide" autocomplete="off" checked>Hide names</label></div>
+ <div id="mapSpacingLabel"><label for="mapSpacing">Spacing ×</label><input id="mapSpacing" type="number" inputmode="decimal" min="0.5" max="10" step="0.1" value="1" autocomplete="off"></div>
  <div id="mapDates" hidden><select id="mapDay" aria-label="Snapshot day"></select><select id="mapTime" aria-label="Snapshot time"></select></div>
   <form id="mapSearch"><input type="search" aria-label="Find node by name or key" list="mapNames" placeholder="Find alias or public key" autocomplete="off" required><datalist id="mapNames"></datalist><button>Find</button></form>
+  <button id="mapFull" aria-pressed="false">Full screen</button>
   <button id="mapPrefs" aria-expanded="false" aria-controls="mapOptions">Map settings</button>
  </div>
  <form id="mapOptions" hidden>
@@ -62,7 +68,7 @@
   </div>
   <aside id="mapInfo" aria-label="Network details"></aside>
  </div>
- <div class="mapFoot"><span id="mapStamp"></span><span id="mapCriterion"></span><span>Drag to pan · Scroll to zoom · Select a node to explore</span></div>
+ <div class="mapFoot"><span id="mapStamp"></span><span id="mapCriterion"></span><span id="mapGesture">Middle-drag anywhere to pan · Scroll to zoom · Select a node to explore</span></div>
 </div>
 </section>
 <section id="market" hidden>
@@ -76,6 +82,11 @@
 <div id="marketGroups"></div>
 </section>
 <section id="automation" hidden>
+<section id="liveRun" class="panel" hidden aria-label="Live rebalance progress">
+<div class="kicker"><h3 id="liveMode"></h3><span id="runClock"></span></div>
+<div class="forwardMetrics" id="runMetrics"></div>
+<small id="runNote"></small>
+</section>
 <section class="panel" id="autoStats" aria-labelledby="autoStatsTitle">
 <div class="kicker"><h3 id="autoStatsTitle">Aggregate statistics</h3><label class="period">Period
 <select id="statsPeriod"><option value="week">Last 7 days</option><option value="24h">Last 24 hours</option><option value="day">Specific day</option></select>

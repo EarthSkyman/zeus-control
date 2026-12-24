@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 import shutil
+import socket
+import json
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -30,6 +32,18 @@ try:
         page.goto(url)
         page.get_by_text("1 local node paths", exact=False).wait_for()
         assert "#" not in page.url
+        page.locator("#instance").click()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+            page.fill("#dashboardPort", str(port))
+            page.click("#portForm button")
+            page.get_by_text("Dashboard port "+str(port)+" unavailable", exact=False).wait_for()
+        page.click("#portForm button")
+        page.get_by_text("Dashboard port saved", exact=False).wait_for()
+        saved = Path(fixture.env["HOME"]) / ".local/share/zeus-system/ports.json"
+        assert json.loads(saved.read_text()) == dict(dashboard=port, setup=8791)
+        page.locator("#instance").click()
         assert page.request.post(page.url + "api", data={"action": "status"}).status == 403
         page.locator("#choices [data-page=connect]").click()
         page.locator("#checkForm button").click()

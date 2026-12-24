@@ -112,8 +112,9 @@ def capabilities(rpc):
         spliceout=has("spliceout", "channel amount destination"),
         connect=has("connect", "id"),
         fees=has("setchannel", "id feebase feeppm enforcedelay"),
-        fund=not v2 and has("fundchannel", "id amount announce feerate minconf utxos"),
-        batch=not v2 and has("multifundchannel", "destinations minchannels feerate utxos minconf"),
+        dual_fund=v2,
+        fund=has("fundchannel", "id amount announce feerate minconf utxos"),
+        batch=has("multifundchannel", "destinations minchannels feerate utxos minconf"),
         rebalance=all(
             (
                 has("invoice", "amount_msat label description cltv expiry"),
@@ -353,6 +354,10 @@ class Snapshot:
             closure = closure_state(c, output, accounts[cid], self.txs, self.coins, info["blockheight"])
             self.channels[cid] = dict(
                 closure=closure,
+                delay=c.get("our_to_self_delay"),
+                commitment=c.get("scratch_txid") if c.get("lost_state") is False else None,
+                commitment_fee=c.get("last_tx_fee_msat"),
+                earliest_expiry=min((h["expiry"] for h in c.get("htlcs", []) if h.get("expiry")), default=None),
                 wallet_close=c.get("close_to_addr") in addresses and bool(c.get("close_to")),
                 close_address=c.get("close_to_addr"),
                 close_script=c.get("close_to"),
@@ -369,6 +374,10 @@ class Snapshot:
                 spend=c.get("spendable_msat"),
                 receive=c.get("receivable_msat"),
                 origin=label,
+                opener=c.get("opener"),
+                local_funds=fund.get("local_funds_msat"),
+                remote_funds=fund.get("remote_funds_msat"),
+                pushed=fund.get("pushed_msat"),
                 output=output,
                 private=c.get("private"),
                 htlcs=len(c.get("htlcs", [])),
@@ -498,7 +507,10 @@ def funding(snapshot, legs, partial=False):
         )
         number(leg["sat"], 1, 2_100_000_000_000_000)
     method = "batch" if len(legs) > 1 else "fund"
-    need(snapshot.caps[method], "Native unilateral funding unavailable on this configuration.")
+    need(snapshot.caps[method], "Native channel funding RPC unavailable on this configuration.")
+    dual = not snapshot.caps.get("lnd") and snapshot.caps.get("dual_fund") is True
+    if dual:
+        need(snapshot.moves is not None, "CLN chain history is required to verify dual funding.")
     rate = snapshot.rate
     need(type(rate) is int and rate > 0, "No native opening fee estimate.")
     total = sum(x["sat"] for x in legs)
@@ -526,6 +538,7 @@ def funding(snapshot, legs, partial=False):
                 partial=partial,
                 legs=legs,
                 inputs=selected,
+                **({"dual_fund": True} if dual else {}),
                 rate=rate,
                 total_sat=total,
                 fee=estimated * 1000,

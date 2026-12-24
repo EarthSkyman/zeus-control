@@ -20,10 +20,11 @@ import integration
 from native import need
 from web import setup
 
-VERSION = "0.5.0-beta"
+VERSION = "0.6.0-beta"
 HOME = Path.home() / ".local/share/zeus-control"
 FILES = """lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py native.py options.json
-settings.py web.py static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md SETUP.md""".split()
+settings.py web.py wizard.py setup_launcher.py instances.py updater.py provision.py backend.py preferences.py vault.py
+static/wizard.html static/wizard.css static/wizard.js static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md SETUP.md""".split()
 
 
 def inspect(args):
@@ -85,6 +86,34 @@ def release(link):
     return name
 
 
+def setup_shortcut():
+    # The Beta 5 system launcher always opens its packaged wizard. Give this
+    # operator a desktop entry following current, without touching /usr or PATH.
+    if not Path("/usr/bin/zeus-setup").is_file():
+        return
+    launcher = HOME / "zeus-setup"
+    atomic(launcher, (BASE / "setup_launcher.py").read_text())
+    launcher.chmod(0o700)
+    directory = Path.home() / ".local/share/applications"
+    directory.mkdir(parents=True, exist_ok=True)
+    desktop = directory / "zeus-control.desktop"
+    if not re.fullmatch(r"/[A-Za-z0-9._/-]+", str(launcher)):
+        return
+    try:
+        with desktop.open("x") as entry:
+            entry.write(f"""[Desktop Entry]
+Type=Application
+Name=Zeus Control (CLN + LND)
+Exec={launcher}
+Icon=network-server
+Categories=Network;Finance;
+Terminal=false
+X-Zeus-Managed=true
+""")
+    except FileExistsError:
+        pass  # Preserve an operator's own shortcut.
+
+
 def install(cfg):
     for name in FILES:
         need((BASE / name).is_file() and (not (BASE/name).is_symlink() or (BASE/name).resolve() == BASE.parent/name), "Missing or invalid package file.")
@@ -92,6 +121,11 @@ def install(cfg):
     (dest / "static").mkdir()
     for name in FILES:
         shutil.copyfile(BASE / name, dest / name)
+    # Check imports and argument parsing in the staged tree before activation.
+    import subprocess
+    subprocess.run([sys.executable, "-IBS", dest / "wizard.py", "--help"],
+                   check=True, stdout=subprocess.DEVNULL, timeout=15)
+    setup_shortcut()
     if not (HOME / "config.json").exists():
         dest_config = cfg.get("include_config")
         atomic("options.conf", integration.initial() if dest_config else "")
@@ -159,7 +193,7 @@ def main():
     )
     parser.add_argument("--read-only", action="store_true", help="leave CLN settings unmanaged")
     parser.add_argument("--service", help="optional systemd system service for restart")
-    parser.add_argument("--port", type=int, default=8790)
+    parser.add_argument("--port", type=int)
     parser.add_argument("--version", action="version", version=VERSION)
     args = parser.parse_args()
     need(
@@ -167,7 +201,7 @@ def main():
         "Use Linux, Python 3.10+ and an unprivileged user with local node access.",
     )
     os.umask(0o077)
-    need(args.command == "serve" or args.port == 8790, "Pass --port to serve.")
+    need(args.command == "serve" or args.port is None, "Pass --port to serve.")
     if args.command == "check":
         inspect(args)
         return
@@ -206,6 +240,10 @@ def main():
                     and (item / ".managed").read_text() == "Zeus Control\n"
                 ):
                     shutil.rmtree(item)
+            desktop = Path.home() / ".local/share/applications/zeus-control.desktop"
+            if desktop.is_file() and not desktop.is_symlink() and "X-Zeus-Managed=true" in desktop.read_text():
+                desktop.unlink()
+            (HOME / "zeus-setup").unlink(missing_ok=True)
             (HOME / "zeus-control").unlink(missing_ok=True)
             print("Program removed. Private state retained in", HOME)
         elif args.command == "rollback":
@@ -223,6 +261,10 @@ def main():
             install(cfg)
         else:
             need(BASE == current.resolve(), "Use the installed launcher.")
+            # Beta 5's user service invokes the dashboard directly without --port.
+            if args.port is None:
+                import instances
+                args.port = instances.read().dashboard
             with setup(HOME, cfg, args.port) as server:
                 print("Zeus Control", VERSION, "http://" + server.host, flush=True)
                 server.serve_forever()

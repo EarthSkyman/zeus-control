@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import json
 import os
+import pwd
 from pathlib import Path
 import secrets
 import shutil
@@ -16,6 +17,7 @@ import webbrowser
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import access, backend, preferences
 import control
+import instances
 import provision
 import updater
 import vault
@@ -29,6 +31,7 @@ ASSETS = {
     "/wizard.css": ("wizard.css", "text/css"),
 }
 LOCK = threading.Lock()
+ACTIVE_SETUP = None
 
 
 class Console(UI):
@@ -44,6 +47,8 @@ def status():
     cfg = json.loads(configured.read_text()) if configured.is_file() else {}
     latest = ROOT / "latest.json"
     result = dict(
+        operator=pwd.getpwuid(os.getuid()).pw_name,
+        dashboardPort=instances.read().dashboard,
         installed=updater.installed(),
         version=control.VERSION,
         managed=NODE.is_dir(),
@@ -62,7 +67,7 @@ def status():
         automatic=(
             Path.home() / ".config/systemd/user/timers.target.wants/zeus-updates.timer"
         ).is_symlink(),
-        running=updater.running(),
+        running=updater.listening(),
     )
     if NODE.is_dir():
         try:
@@ -102,6 +107,12 @@ def perform(req):
     action = req["action"]
     if action == "status":
         return status()
+    if action == "port":
+        need(req["port"] != ACTIVE_SETUP, "Setup and dashboard need different ports.")
+        change_port(req["port"], instances.read().setup)
+        return status()
+    if action == "install":
+        instances.available(instances.read().dashboard)
     if action == "probe":
         return probe(Path(req["socket"]).resolve(strict=True))
     if action == "create_lnd":
@@ -185,6 +196,8 @@ def perform(req):
         vault.check(refresh=True, force=True)
         service("enable", "--now", "zeus-backup.timer")
     elif action == "dashboard":
+        if not updater.listening():
+            instances.available(instances.read().dashboard)
         service("enable", "--now", updater.DASH)
         updater.health()
     elif action == "latest":
@@ -225,20 +238,37 @@ def invoke(raw):
         LOCK.release()
 
 
+def change_port(port, setup):
+    ports = instances.Ports(port, setup)
+    if ports.dashboard != instances.read().dashboard:
+        # Fail closed on a missing user bus for an existing installation.
+        if (control.HOME / "config.json").exists():
+            state = service("show", "--property=ActiveState", "--value", updater.DASH)
+            need(state in ("inactive", "failed"), "Stop this account’s dashboard before changing its port.")
+        instances.available(port)
+    ports.save()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["tunnel", "setup", "backup", "check-updates"],
+        choices=["tunnel", "dashboard", "setup", "backup", "check-updates"],
         default="setup",
     )
     parser.add_argument("--no-browser", action="store_true")
-    parser.add_argument("--port", type=int, default=8791)
+    parser.add_argument("--port", type=int, help="Setup port for this account (0 for a temporary port)")
+    parser.add_argument("--dashboard-port", type=int, help="Dashboard port for this account")
     args = parser.parse_args()
+    need(args.command == "setup" or (args.port is None and args.dashboard_port is None),
+         "Change ports through setup.")
     need(os.getuid() != 0, "Run as the node operator, never as root.")
     os.umask(0o077)
     private(ROOT)
+    if args.command == "dashboard":
+        launcher = str(control.HOME / "zeus-control")
+        os.execv(launcher, [launcher, "serve", "--port", str(instances.read().dashboard)])
     if args.command == "tunnel":
         cmd = backend.tunnel(*json.loads((NODE / "tunnel.json").read_text()))
         os.execv(cmd[0], cmd)
@@ -258,16 +288,27 @@ def main():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            need(args.port is None and args.dashboard_port is None,
+                 "Close the running setup before changing ports.")
             url = (ROOT / "session").read_text()
             if args.no_browser:
                 print(url)
             else:
                 webbrowser.open(url)
             return
-        with Server(("127.0.0.1", args.port), Console) as server:
+        old = instances.read()
+        setup = old.setup if args.port is None else args.port
+        dashboard = old.dashboard if args.dashboard_port is None else args.dashboard_port
+        ports = instances.Ports(dashboard, setup or old.setup)
+        with Server(("127.0.0.1", setup), Console) as server:
+            need(server.server_port != dashboard, "Setup port conflicts with dashboard.")
+            if ports != old:
+                change_port(ports.dashboard, ports.setup)
             server.host = f"127.0.0.1:{server.server_port}"
             server.token = secrets.token_urlsafe(32).encode()
             server.invoke = invoke
+            global ACTIVE_SETUP
+            ACTIVE_SETUP = server.server_port
             url = "http://" + server.host + "/#" + server.token.decode()
             provision.save(ROOT / "session", url.encode())
             if args.no_browser:

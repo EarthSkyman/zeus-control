@@ -1,12 +1,12 @@
-# Zeus Control Beta 5 · Linux setup (CLN + LND)
+# Zeus Control Beta 6 · Linux setup (CLN + LND)
 
-Zeus Control Beta 5 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control Beta 6 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 This beta targets Debian 13 or Ubuntu 24.04 LTS on amd64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
 
 ## Start
 
-1. Verify the origin and digest of the package before installation. Open it with a Debian package manager or run `sudo apt install ./zeus-control_0.5.0-beta5_amd64.deb` in the download folder. APT resolves dependencies including Tor and age. Installing the package alone does not create a wallet.
+1. Verify the origin and digest of the package before installation. Open it with a Debian package manager or run `sudo apt install ./zeus-control_0.6.0-beta6_amd64.deb` in the download folder. APT resolves dependencies including Tor and age. Installing the package alone does not create a wallet.
 2. Launch **Zeus Control** from the desktop as the operator. Alternatively run `zeus-setup`. On a headless server use `zeus-setup --no-browser` and forward loopback ports 8791 and 8790 over SSH. Open the printed private URL only in a trusted browser. Never publish either port or share the URL.
 3. Choose an existing or new node. The setup URL expires after 30 minutes. Reopen the launcher to resume. Set a unique dashboard password of 12–256 characters in final review. Password sessions expire after eight hours. Change or reset it under **Overview** with the trusted local launcher. This invalidates password sessions. The independent recovery token in `~/.local/share/zeus-control/token` still grants full access.
 4. Services run under the logged-in user. For unattended startup turn on **Start user services before login** in Overview. Zeus requests lingering through systemd and polkit. An administrator may need to approve this under local policy. Check that the home and any replica disk are mounted at boot. This also keeps other user services running after logout.
@@ -56,22 +56,47 @@ Check the full chain's current storage requirement separately. The wizard checks
 
 ## Updates and trust
 
+### From the Beta 5 desktop or SSH setup
+
+1. You can stay on Beta 5. Daily notifications start off and only check for releases. Verify your recovery kit, back up dashboard state with the dashboard stopped, disable both rebalance schedules and clear queued and pending work before updating. Keep CLN or LND and the chain backend online.
+2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 0.6.0-beta** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
+3. Refresh the dashboard and verify the node ID, settings, history and backup status before re-enabling schedules. If the check fails, keep automation off and inspect the error. Never erase pending work to get past a check.
+4. The running setup session still serves its original code. Exit that process or wait for its 30-minute session to end. Open **Zeus Control** from the desktop again. Over SSH run `~/.local/share/zeus-control/zeus-setup --no-browser` with the same tunnel. Use this path if a custom desktop entry overrides the shortcut. Keep session links private.
+
+The signed release changes the dashboard and setup wizard together for this login. The Beta 5 system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the Beta 6 Debian package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
+
+### Verification and rollback
+
 GitHub checks query the public EarthSkyman/zeus-control release list. Daily checks are opt-in. Applying an update requires confirmation. The updater accepts newer dashboard versions only and checks that pending jobs, queued groups and both schedules are clear. It verifies a detached signature before unpacking, tests the release version, switches code and checks the local server. A failed startup triggers a code rollback. Keep the previous release and never downgrade a database manually. CLN, Knots, the system manager and Debian packages have separate lifecycles.
 
 The package includes the maintainer's Ed25519 public key. Verify its DER SHA-256 fingerprint independently before trusting a package. Expected fingerprint `c7852ac08842c4b5ef802d623a4347f2463ca43969a68e61086b269b838d9033`. An administrator can override the bundled key with a root-owned /etc/zeus-control/release.pem, mode 0644. The updater first requests release assets. When missing, it checks downloads/beta-N for 0.N.0-beta releases or downloads/vVERSION otherwise. Both paths require a valid signature over the source archive. Use **Check GitHub**, then **Install** and confirm the restart.
 
-For maintainers, keep the signing key offline. To prepare release assets for a tagged version, substitute the actual tag and sign on the trusted machine.
-
-```sh
-v=0.5.0-beta
-git archive --prefix="zeus-control-$v/" "v$v" | gzip -n > "zeus-control-$v.tar.gz"
-packaging/sign-release.sh /secure/release-key.pem "zeus-control-$v.tar.gz"
-```
-
-Upload the archive and its .sig to that GitHub release. GitHub's automatic source archives are not signed update packages. Keep private keys outside Git and build environments.
+For maintainers, sign the exact tested source and Debian package with `packaging/sign-release.sh` on a trusted signing machine. Verify both detached signatures before publishing. Rebuilding the archive after testing changes its bytes. GitHub's automatic archives are unsuitable for in-app updates.
 
 ## Operations
 
 Use `systemctl --user status zeus-knots zeus-tunnel zeus-cln zeus-tor zeus-dashboard zeus-backup.timer` for the managed services. Inspect local logs with `journalctl --user -u zeus-cln`. Never post raw logs or wallet material. Before uninstalling, settle pending work and stop managed services in reverse dependency order. Keep the binaries and data until recovery and any migration are complete.
 
-From a clean reviewed checkout use `packaging/candidate.sh ../beta5-build` on Linux amd64 with Git, make, Go matching the pinned fork and dpkg. This builds the pinned source and creates an unsigned package, source archive and checksum file. For offline rebuilds set LND_BIN to a trusted directory containing lnd, lncli and LICENSE from that build. Use the same variable for tests/vm/run.sh. Keep signing separate from the build.
+From a clean reviewed checkout use `packaging/candidate.sh ../beta6-build` on Linux amd64 with Git, make, Go matching the pinned fork and dpkg. This builds the pinned source and creates an unsigned package, source archive and checksum file. For offline rebuilds set LND_BIN to a trusted directory containing lnd, lncli and LICENSE from that build. Use the same variable for tests/vm/run.sh. Keep signing separate from the build.
+
+## Multiple dashboards on one machine
+
+Install the Debian package once. Use **one dedicated Linux login per node**. Each login owns one pinned node, password, recovery token, journal, backup plan and set of systemd user services. Use distinct backup folders. The package and bundled binaries are shared across accounts. Never run two copies of one Lightning identity.
+
+Choose two unused loopback ports per login. The original pair is 8791 for setup and 8790 for the dashboard. For a second instance, open a terminal on your PC and substitute your actual SSH login and hostname.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:8891:127.0.0.1:8891 -L 127.0.0.1:8890:127.0.0.1:8890 operator2@server
+```
+
+In that SSH session run
+
+```sh
+zeus-setup --no-browser --port 8891 --dashboard-port 8890
+```
+
+Keep SSH open and open the printed private link on your PC. Verify the account, node public key and port before completing enrollment. Use **Connect CLN or LND** for an existing node. Do not copy wallet credentials between accounts. Existing system service accounts may need separate permission and user session setup.
+
+The launcher saves the pair in `~/.local/share/zeus-system/ports.json`. Next time run `zeus-setup --no-browser`. For a third instance choose another pair such as 8991 and 8990. To move a dashboard, first check for pending operations, stop only that account’s dashboard with `systemctl --user stop zeus-dashboard.service`, then change the dashboard port in Overview and start it again. Update the SSH forwards too.
+
+These settings cover the web interfaces only. Check daemon listeners independently before starting another node. Existing LND requires local REST on 127.0.0.1 port 8080. Dashboard port selection does not change daemon configuration. Keep each pair reserved for its account even when a service is stopped.

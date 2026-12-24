@@ -53,6 +53,7 @@ let data,tab='treasury',busy=false,reading=null,last=0,page=0,expanded=new Set()
 const selected=()=>picked.size;
 const channels=()=>tab==='channels';
 const error=(msg='')=>{$('alert').hidden=!msg;$('alert').textContent=msg};
+const settingsBlocked=()=>busy||!data||Date.now()-last>45000||(data.safe&&(data.pending||data.activating));
 const block=()=>busy||!data||Date.now()-last>45000||data.pending;
 const walletIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 6 16 3a2 2 0 0 1 2 2v2M5 6h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><path d="M21 11h-5a2 2 0 0 0 0 4h5"/></svg>';
 async function call(action,args={}){
@@ -67,17 +68,19 @@ async function call(action,args={}){
  if(!r.ok)throw Error(r.status===403?'Session changed. Reload this private page.':'Connection interrupted. Check recent operations before another request.');
  const out=await r.json();if(out.error)throw Error(out.error);return out;
 }
+let earningsSince=0;
 async function refresh(){
  if(!token||busy||reading||quoting)return;
  $('refresh').disabled=true;
- reading=call('view');
+ reading=call('view',earningsSince?{earnings_since:earningsSince}:{});
  try{
   data=await reading;last=Date.now();
   $('updated').textContent='Updated '+new Date().toLocaleTimeString();
   $('name').textContent=data.alias;
+  instanceTitle();
   $('network').textContent='XBT mainnet · '+num(data.height);
   $('dot').className='green';
-  if(!data.sync&&!data.pending)error('Chain sync unverified. Funding, splicing and rebalancing paused. Fee edits remain available.');else if(data.pending)error(data.hold||"Pending native confirmation");else if(data.activating)error(`Funding confirmed. Awaiting lock-in: ${num(data.activating-(data.remoteSplices||0))}. Peer splices: ${num(data.remoteSplices||0)}. Independent operations available.${data.independentBatch?' For splice-ins, select at least two unrelated eligible channels and choose Review batch.':''}`);else error();
+  if(!data.sync&&!data.pending)error('Chain sync unverified. Funding, splicing and rebalancing paused. Fee edits remain available.');else if(data.liveRun)error();else if(data.pending)error(data.hold||"Pending native confirmation");else if(data.isolated?.length)error('Blocked pending CLN confirmation · '+data.isolated.join(', ')+(data.rebalanceProfile?.paused?'. Automatic rebalancing paused at the pending payment limit.':'. Other eligible channels remain available.'));else if(data.activating)error(`Funding confirmed. Awaiting lock-in: ${num(data.activating-(data.remoteSplices||0))}. Peer splices: ${num(data.remoteSplices||0)}. Independent operations available.${data.independentBatch?' For splice-ins, select at least two unrelated eligible channels and choose Review batch.':''}`);else error();
   if(data.series){
    const q=data.series;
    const cancel=document.createElement('button');
@@ -93,7 +96,7 @@ async function refresh(){
    };
    $('alert').append(' Group '+q.group+' / '+q.groups+' · '+(q.remaining?q.remaining+' channels queued. ':'No other channels queued. '),cancel);
   }
-  render();if(tab!=='automation'||$('enabled').checked)scheduleEstimate();
+  pollRecovery();render();if(tab!=='automation'||$('enabled').checked)scheduleEstimate();
  }catch(e){last=0;$('dot').className='amber';error(e.message);buttons()}
  finally{reading=null;$('refresh').disabled=false}
 }
@@ -121,6 +124,17 @@ function receive(){
  <div class="outputs"><h3>Wallet outputs</h3>${w.map(x=>`<div class="output"><code title="${esc(x.output)}">${short(x.output)}</code><span>${x.reserved?'Reserved':esc(x.status)} · ${num(x.depth)} confirmations</span><b>${amount(x.amount)}</b></div>`).join('')||'No wallet outputs'}</div></div>
  ${lightningPanel(receiving)}
  ${earningsHtml()}${historyHtml()}`;
+ if($('earningsPeriod'))$('earningsPeriod').onclick=()=>{
+  modal('Accounting period','<label class="field">Start date (UTC)<input type="date" id="earningsStart" min="1970-01-01" max="'+new Date().toISOString().slice(0,10)+'" value="'+(earningsSince?new Date(earningsSince*1000).toISOString().slice(0,10):'')+'"></label><p>Clear the date for all retained history. Only this view changes. No records are deleted.</p>',()=>{},'Apply');
+  configAction=async()=>{
+   const date=$('earningsStart');
+   if(!date.reportValidity())return;
+   earningsSince=date.value?date.valueAsNumber/1000:0;
+   $('dialog').close();
+   if(reading)await reading;
+   await refresh();
+  };
+ };
  describeSections($('treasury'));
  $('copy').onclick=()=>copyText('address','copy');
  $('createInvoice').onclick=newInvoice;
@@ -195,7 +209,7 @@ async function copyText(id,button){
  }catch{btn.textContent='Select text to copy'}
 }
 function report(r){
- if(r.kind==='close'&&r.status==='settled')return line('Wallet proceeds',amount(r.proceeds))+line('Total transaction fee',amount(r.mining_fee));
+ if(r.kind==='close'&&!r.force&&r.status==='settled')return line('Wallet proceeds',amount(r.proceeds))+line('Total transaction fee',amount(r.mining_fee));
  if(r.kind==='open'){
   const batch=r.count>1&&r.partial_allowed!=null;
   const summary=batch?line('Partial funding',r.partial_allowed?'Allowed':'Off')+line('Offered to node',num(r.offered_count)+' / '+num(r.count)):'';
@@ -254,12 +268,13 @@ let selectable=[];
 const idOf=x=>channels()?x.id:x.peer;
 const cost=x=>x.mining_sat==null?null:x.mining_sat*1000+x.paid+(x.splice_paid||0);
 function channelState(c,raw=false){
+ if(c.quarantined&&!raw)return '<span class="channel-warning">Blocked</span>';
  const normal=c.state==='CHANNELD_NORMAL'&&!c.closure;
  let label=c.state||'Unknown';
  if(!raw){
   if(c.closure)label=c.closure==='settled'?'Closed · on-chain':'Settlement pending';
   else if(normal)label='Normal';
-  else if(c.state==='CHANNELD_AWAITING_LOCKIN')label='Awaiting lock-in';
+  else if(['CHANNELD_AWAITING_LOCKIN','DUALOPEND_AWAITING_LOCKIN'].includes(c.state))label='Awaiting lock-in';
   else label=label.replace(/^CHANNELD_/,'').replaceAll('_',' ').toLowerCase().replace(/^./,x=>x.toUpperCase());
  }
  return `<span class="${normal?'':'channel-warning'}">${esc(label)}</span>`;
@@ -284,10 +299,10 @@ function table(){
  const max=Math.max(1,...rows.map(x=>x.capacity||0));
  const out=list.slice(page*per,(page+1)*per).map(c=>{
   const id=idOf(c),open=expanded.has(id),protectedPeer=c.closure||[c.peer,id,c.scid,c.output].some(k=>data.excluded.includes(k));
-  const status=`<span class="status ${c.online?'':'off'}">${dot(c.online?'green':'amber',c.online?'Online':'Offline')}</span>`;
+  const status=`<span class="status ${c.online?'':'off'}">${dot(c.online?'green':'amber',c.online?'Connected':'Disconnected')}</span>`;
   const name=td('Name',`<button class="alias" data-do="expand" aria-expanded="${open}" title="${esc(c.peer)}">${open?'▾':'▸'} ${esc(alias(c))}</button>${c.splice_hold?'<small style="display:block;white-space:normal">Splice paused · '+esc(holdText(c.splice_hold))+'</small>':''}`,'peer');
   const controls=td('Manage',`<div class="manage">
-  ${!c.online?'<button data-do="connect" title="Connect">Connect</button>':''}
+  ${c.can_reconnect?'<button data-do="reconnect" title="Reconnect only. Channel protections remain active.">Reconnect</button>':!c.online?'<button data-do="connect" title="Connect">Connect</button>':''}
   <button data-do="open" ${protectedPeer?'disabled':''}>Open</button>
   ${channels()?`<button data-do="splice" title="${esc(c.splice_block||'Add or withdraw channel funds')}">Splice</button>
   <button data-do="close" title="${esc(c.close_block||'Request a cooperative close')}">Close</button>`:''}
@@ -337,11 +352,11 @@ function modeButton(){
 }
 function buttons(){
  modeButton();
- for(const b of document.querySelectorAll('[data-do]:not([data-do=expand]),#grid input'))b.disabled=!!block()||b.closest('tr').hasAttribute('data-protected')||(['open','shift','splice','close'].includes(b.dataset.do))&&!data.sync;
+ for(const b of document.querySelectorAll('[data-do]:not([data-do=expand]),#grid input'))b.disabled=!!block()||(b.dataset.do!=='reconnect'&&b.closest('tr').hasAttribute('data-protected'))||(['open','shift','splice','close'].includes(b.dataset.do))&&!data.sync;
  const chosen=data?.channels.filter(c=>picked.has(c.id))||[];
  if(channels())for(const b of document.querySelectorAll('[data-do=fees],[data-do=shift],[data-do=open],[data-do=splice],[data-do=close]')){
   const c=data.channels.find(c=>c.id===b.closest('tr').dataset.row);
-  if(!c|| (b.dataset.do==='close'?c.close_block!==null:b.dataset.do==='splice'?c.splice_block!==null:b.dataset.do==='fees'?!c.fee_eligible:b.dataset.do==='shift'?!c.usable:c.state==='CHANNELD_AWAITING_LOCKIN'))b.disabled=true;
+  if(!c|| (b.dataset.do==='close'?c.close_block!==null:b.dataset.do==='splice'?c.splice_block!==null:b.dataset.do==='fees'?!c.fee_eligible:b.dataset.do==='shift'?!c.usable:['CHANNELD_AWAITING_LOCKIN','DUALOPEND_AWAITING_LOCKIN'].includes(c.state)))b.disabled=true;
  }
  $('minimumOption').hidden=!Object.keys(data?.opening_minimums||{}).length;
  if($('minimumOption').hidden)$('overrideMinimum').checked=false;
@@ -351,7 +366,7 @@ function buttons(){
  $('batch').disabled=!!block()||!selected()||!data.sync;
  for(const el of document.querySelectorAll('.all'))el.disabled=!!block()||!selectable.length;
  $('subset').disabled=!!block()||!data.sync||chosen.filter(c=>c.route_eligible).length<2;
- $('restart').disabled=!data?.can_restart||!!block()||!data.sync||!!data.activating;
+ $('restart').disabled=!data?.can_restart||!!settingsBlocked()||(data.safe&&(!data.sync||data.caps?.lnd));
  $('policy').disabled=!!block()||!chosen.some(c=>c.fee_eligible);$('balance').disabled=!!block()||!data.sync;
 }
 function guide(label,hint){
@@ -485,6 +500,7 @@ const sectionHelp={
  'Channel capacity':'Compare the proposed capacity with the existing funding for each selected channel.',
  Treasury:'Your wallet holds on-chain funds. Channels split liquidity between your node and its peers.\n\nOwned equity combines wallet funds with your side of channels. A pending funding change can delay the total.',
  'Our channels':'Each row represents one channel. Expand a name for funding details, reserves and individual actions.\n\nUse the checkboxes to review operations on several channels. The selection can span pages.',
+ 'Problems':'Check pending payments, offline peers and channel state changes here. A blocked peer stays out of Zeus operations while the node tracks its payment. Expiry is a block height, not a guaranteed release time.',
  'Available nodes':'These peers appear in the public graph and have no channel with this node. A connection alone does not create a channel.\n\nCompare advertised policies and capacity before reviewing a funding transaction.',
  'Node Settings':'Compare running values with defaults and saved configuration. Live changes can take effect immediately. Startup changes require a CLN restart.',
  Statistics:'Compare settled activity on this node with the public fee policies it observes. Expand a card for channel details.\n\nA dash means there is insufficient data to calculate a value.',
@@ -595,7 +611,7 @@ const fieldHelp={
  closeConfirm:'Confirm the channel identity before approving closure. Closing moves settlement on-chain.',
  settingValue:'Proposed configuration value. Review the effect and application time before saving.',
  bundleEnabled:'Choose whether CLN loads this component on its next start.',
- confirmRestart:'Restarting CLN temporarily interrupts Lightning service.',
+ confirmRestart:'Restarting the node temporarily interrupts Lightning service.',
  confirmRisk:'Acknowledge the risk described in this review before applying the change.'
 };
 const valueHelp={
@@ -632,7 +648,11 @@ const valueHelp={
  'Rebalancing fees':'Routing fees paid to move liquidity between your channels.',
  'Total costs':'Sum of recorded opening, splice, closing and rebalance costs.',
  'Net earnings':'Forwarding revenue minus tracked costs. This excludes other operating expenses.',
- 'Return on funded capital':'Net earnings divided by recorded funded capital, expressed as a percentage.',
+ 'Return on funded capital':'Net earnings divided by cumulative local opening contributions, including channels later closed.',
+ 'Funded at opening':'Local contributions at original openings. Reusing the same sats in a later opening counts again.',
+ 'Deployed principal':'Local contributions adjusted for splice deposits, withdrawals and closures. Excludes wallet funds and routing gains.',
+ 'Average deployed':'Time-weighted local principal from the first recorded local deployment to now, including idle periods.',
+ 'Return on average deployed':'Net earnings divided by average deployed principal over retained history. Not annualized.',
  'Total routed':'Liquidity delivered by settled Simple rebalance parts during this period.',
  'Routing fees':marketHints.fees,'Real average rate':marketHints.cost,
  'Successful payments':'Settled payment parts. One pair may need several parts.',
@@ -763,7 +783,7 @@ for(const id of ['safety','balance','subset','policy','batch']){
 describeSections(document.querySelector('main'));
 describeFields(document.querySelector('main'));
 $('group').insertAdjacentHTML('afterend',guide('Settings filter','Filter by availability, application time or pending changes. Safe Mode can lock advanced options.'));
-$('restart').insertAdjacentHTML('afterend',guide('Restart CLN','Applies startup changes and temporarily interrupts node services. Review pending changes first.'));
+$('restart').insertAdjacentHTML('afterend',guide('Restart node','Applies startup changes and temporarily interrupts node services. Review pending changes first.'));
 $('sort').parentElement.insertAdjacentHTML('beforeend',guide('Sort by','Choose a column and reverse the order with the arrow. Sorting includes all matching pages.'));
 $('nextExecution').before(fragment(explain('Next scheduled execution')));
 function marketValue(v,k){
@@ -864,11 +884,134 @@ function forwardSummary(){
   '<div class="forwardMetrics">'+metrics.map(([label,value])=>`<div><small>${label}${explain(label)}</small><b>${value}</b></div>`).join('')+'</div>';
  describeSections(panel);
 }
+const retryWindows=[30,120,600];
+let retryPeer=null;
+function pollRecovery(){
+ const r=retryPeer;
+ if(!r)return;
+ const c=data.channels.find(c=>c.id===r.id&&c.peer===r.peer);
+ if(tab!=='problems'||$('problems').hidden||data.node!==r.node||!c||c.online||c.closure||c.inflight||c.state!=='CHANNELD_NORMAL'||Date.now()>r.end||
+    !(c.can_reconnect||(data.caps.connect&&!data.excluded.includes(c.peer)))){
+  retryPeer=null;return;
+ }
+ if(document.hidden||$('dialog').open||block()||Date.now()<r.due)return;
+ r.index++;
+ if(r.index===retryWindows.length)retryPeer=null;
+ else r.due=Date.now()+retryWindows[r.index]*1000;
+ connectPeer(c);
+}
+function recoveryDetails(c){
+ if(!c||data.caps.lnd||c.closure||c.state!=='CHANNELD_NORMAL'||c.delay==null)return '';
+ return (c.earliest_expiry&&!c.pending_transfer?line('Earliest HTLC expiry',num(c.earliest_expiry)+' · '+num(Math.max(0,c.earliest_expiry-data.height))+' blocks remaining'):'')+
+  line('Latest commitment fee',amount(c.commitment_fee))+
+  line('Local delay after unilateral confirmation',num(c.delay)+' blocks')+
+  '<p>Keep CLN and the chain backend online. The commitment fee excludes sweeps and fee bumps. HTLCs may take longer to resolve.</p>'+
+  (c.force_block?'<p>'+esc(c.force_block)+'</p>':'');
+}
+function recoveryHistory(r){
+ return '<article class="panel problem"><h3>On-chain recovery · '+esc(r.scid)+'</h3>'+
+  (r.txid?'<code>'+esc(r.txid)+'</code>':'')+
+  (r.confirmed?line('Funding spend confirmed',num(r.confirmed))+
+   (r.local_commitment?line('Local commitment delay',num(Math.max(0,r.confirmed+r.delay-data.height))+' blocks remaining'):'')+
+   line('Verified wallet receipts to date',amount(r.receipts))+
+   line('Still unspent and unreserved',amount(r.available))+
+   '<p>Receipts can be partial. Batched sweeps may be missing. Check Treasury for spendable outputs.</p>':
+   '<p>Waiting for a confirmed funding spend. Do not retry.</p>')+'</article>';
+}
+function problemRows(){
+ const issues=[];
+ if(!data.sync)issues.push({title:'Chain synchronization unverified',note:'Check your node and chain backend before funding or rebalancing.',tab:'settings'});
+ if(data.pending&&!data.liveRun)issues.push({title:'Operation awaiting confirmation',note:data.hold||'Check recent operations before retrying.',tab:'treasury'});
+ for(const c of data.channels){
+  if(c.closure==='settled')continue;
+  const h=c.pending_transfer;
+  if(h)issues.push({c,title:'Rebalance pending',note:'The self-invoice expired. CLN still holds the outgoing payment. Zeus excludes this peer and checks the outcome automatically. Do not resend the payment.'});
+  else if(c.quarantined)issues.push({c,title:'Peer blocked',note:'A local protection rule excludes this peer. Review the local protection settings before resuming activity.'});
+  else if(c.closure||c.inflight||c.state!=='CHANNELD_NORMAL')issues.push({c,title:c.closure?'Settlement pending':c.inflight?'Funding change in progress':'Channel unavailable',note:'Check the funding and channel state before requesting another operation.'});
+  else if(!c.online)issues.push({c,title:'Peer disconnected',note:'The peer is disconnected. Check its availability or try reconnecting.',connect:true});
+  else if(c.splice_hold)issues.push({c,title:'Splice cooldown',note:holdText(c.splice_hold)});
+ }
+ return issues;
+}
+function showProblems(issues){
+ const panel=$('problems');
+ $('subtitle').textContent=issues.length?'Review current issues and available actions':'No current issues detected';
+ const sorted=issues.slice().sort((a,b)=>Number(!!b.c?.pending_transfer)-Number(!!a.c?.pending_transfer));
+ panel.innerHTML='<div class="problemActions"><button id="checkProblems">Check again</button><button id="manageRouting">Manage auto rebalancing</button></div>'+
+ sorted.map(({c,title,note,connect,tab},i)=>{
+  const h=c?.pending_transfer;
+  return `<article class="panel problem"><div class="kicker"><h3>${esc(c?alias(c):title)}</h3><span class="channel-warning">${c?esc(title):'Node'}</span></div>
+  ${c?`<small>${esc(c.scid||short(c.peer))} · ${channelState(c,true)} · ${c.online?'Connected':'Disconnected'}</small>`:''}
+  <p>${esc(note)}</p>
+  ${h?line('Payment',amount(h.amount))+line('Submitted',esc(new Date(h.created*1000).toLocaleString()))+line('Outgoing HTLC',esc(h.state))+line('Expiry block',num(h.expiry)+' · '+(h.expiry>data.height?num(h.expiry-data.height)+' blocks remaining':'Awaiting resolution'))+'<p>Expiry can trigger an on-chain close. A reconnect may allow CLN to resolve the payment without closing.</p>':''}
+  ${recoveryDetails(c)}
+  <div class="problemActions"><button data-inspect="${i}">${c?'View channel':tab==='settings'?'Node settings':'Recent operations'}</button>
+  ${c?.can_reconnect||(connect&&data.caps.connect&&!data.excluded.includes(c.peer))?`<button data-reconnect="${i}" ${block()?'disabled':''}>Reconnect</button>
+  ${!data.caps.lnd&&c.state==='CHANNELD_NORMAL'&&!c.inflight?`<button data-retry="${i}" ${retryPeer&&retryPeer.id!==c.id?'disabled':''}>${retryPeer?.id===c.id?'Stop retries · '+(3-retryPeer.index)+' left':'Enable auto reconnect'}</button>`:''}`:''}
+  ${c?.close_block===null?`<button data-close="${i}" ${block()||!data.sync?'disabled':''}>Review cooperative close</button>`:''}
+  ${c?.force_block===null?`<button data-force="${i}" class="channel-warning" ${block()||!data.sync?'disabled':''}>Review force close</button>`:''}</div></article>`;
+ }).join('');
+ panel.insertAdjacentHTML('beforeend',(data.recoveries||[]).map(recoveryHistory).join(''));
+ panel.querySelectorAll('[data-retry]').forEach(b=>b.onclick=()=>{
+  const c=sorted[b.dataset.retry].c;
+  if(retryPeer){retryPeer=null;showProblems(issues);return}
+  if(block()||!confirm('Try reconnecting to '+alias(c)+' after 30 seconds, then 2 and 10 minutes? Only while Problems is visible. Leaving this tab cancels future tries. No payments or closures.'))return;
+  retryPeer={id:c.id,peer:c.peer,node:data.node,index:0,due:Date.now()+30000,end:Date.now()+1200000};
+  showProblems(issues);
+ });
+ panel.querySelectorAll('[data-force],[data-close]').forEach(b=>b.onclick=()=>{
+  if(block()||!data.sync)return;
+  retryPeer=null;
+  const force=b.hasAttribute('data-force'),c=sorted[b.dataset.force??b.dataset.close].c;
+  request('review',{args:{kind:'close',id:c.id,...(force?{force:true}:{})}});
+ });
+ $('checkProblems').onclick=refresh;
+ $('manageRouting').onclick=()=>switchTab('automation');
+ panel.querySelectorAll('[data-inspect]').forEach(b=>b.onclick=()=>{
+  const {c,tab:target}=sorted[b.dataset.inspect];
+  if(!c){switchTab(target);return}
+  switchTab('channels');$('search').value=c.scid||c.peer;expanded.add(c.id);table();
+ });
+ panel.querySelectorAll('[data-reconnect]').forEach(b=>b.onclick=()=>{
+  const c=sorted[b.dataset.reconnect].c;
+  if(block()||(!c.can_reconnect&&data.excluded.includes(c.peer)))return;
+  switchTab('channels');$('search').value=c.scid||c.peer;table();connectPeer(c);
+ });
+}
+
+function displayRun(){
+ const run=data.liveRun,detail=tab==='automation';
+ $('runNotice').hidden=!run||detail;
+ $('viewRun').hidden=!document.documentElement.classList.contains('advanced');
+ $('liveRun').hidden=!run||!detail;
+ if(!run||!detail)return;
+ $('liveMode').textContent=run.mode+' rebalance in progress';
+ $('runClock').textContent=Math.floor(run.elapsed/60)+'m '+String(run.elapsed%60).padStart(2,'0')+'s elapsed';
+ const metrics=[['Round',run.cycle?run.cycle+' / '+run.rounds:'Planning'],['Attempts',num(run.attempts)],
+  ['Settled',num(run.successes)],['Failed',num(run.failures)],['Moved',amount(run.moved)],['Fees',amount(run.fee)]];
+ $('runMetrics').innerHTML=metrics.map(([label,value])=>`<div><small>${label}</small><b>${value}</b></div>`).join('');
+ $('runNote').textContent='Manual channel changes resume after the run unless a payment needs verification.';
+}
+$('viewRun').onclick=()=>switchTab('automation');
+let pollingRun=false;
+setInterval(async()=>{
+ const current=data;
+ if(!current?.liveRun||tab!=='automation'||document.hidden||pollingRun||reading||busy||!token)return;
+ pollingRun=true;
+ try{
+  const {live}=await call('progress',{id:current.liveRun.id});
+  if(data!==current||tab!=='automation')return;
+  if(!live){await refresh();return}
+  current.liveRun=live;displayRun();
+ }catch{if(data===current)$('runNote').textContent='Progress update unavailable. Waiting for the next refresh.'}
+ finally{pollingRun=false}
+},3000);
 function render(){
  modeButton();
  if(!data)return;
+ displayRun();
  const items=channels()?data.channels:data.peers;
- $('title').textContent={treasury:'Treasury',channels:'Our channels',nodes:'Available nodes',settings:'Node Settings',automation:'Auto Rebalance',statistics:'Statistics',map:'Network Map'}[tab];
+ $('title').textContent={treasury:'Treasury',channels:'Our channels',nodes:'Available nodes',settings:'Node Settings',automation:'Auto Rebalance',statistics:'Statistics',map:'Network Map',problems:'Problems'}[tab];
  $('title').insertAdjacentHTML('beforeend',explain($('title').textContent,sectionHelp));
  forwardSummary();
  $('subtitle').textContent=tab==='treasury'?'Wallet balances and directional liquidity':channels()?
@@ -880,9 +1023,13 @@ function render(){
  $('systemPanel').hidden=!data.system;
  if(data.system)$('systemHealth').textContent=data.system.backup+(data.system.update?' · GitHub release '+data.system.update:'');
  $('automation').hidden=tab!=='automation';
- $('treasury').hidden=!treasury;$('tablePage').hidden=treasury||prefs||tab==='automation'||tab==='statistics'||tab==='map';
+ $('treasury').hidden=!treasury;$('tablePage').hidden=treasury||prefs||tab==='automation'||tab==='statistics'||tab==='map'||tab==='problems';
  $('market').hidden=tab!=='statistics';
  $('networkMap').hidden=tab!=='map';
+ $('problems').hidden=tab!=='problems';
+ const issues=problemRows();
+ document.querySelector('[data-tab="problems"]').textContent='Problems'+(issues.length?' · '+issues.length:'');
+ if(tab==='problems'){showProblems(issues);return}
  if(tab==='map'){networkMap.open();return}
  if(tab==='statistics'){
   $('subtitle').textContent='Automations · Forwarding revenue and liquidity costs';
@@ -905,8 +1052,9 @@ function render(){
  $('activity').innerHTML=historyHtml();describeSections($('activity'));
 }
 function switchTab(name){
+ if(name!=='problems')retryPeer=null;
  $('overrideMinimum').checked=false;
- if(name==='map'&&!document.documentElement.classList.contains('advanced'))return;
+ if(['map','problems'].includes(name)&&!document.documentElement.classList.contains('advanced'))return;
  if(tab==='automation'&&name!=='automation'){
   $('autoForm').querySelector('#resetRouting')?.remove();
   generation++;clearTimeout(quoteTimer);
@@ -926,7 +1074,7 @@ const detailText=d=>{
   .replace(/\b(\d+) (m?sat)\b/g,(_,n,u)=>decimal(n,u==='msat'?11:8)+' XBT');
  return esc(name?name+' · '+d:d);
 };
-const funded=r=>r.funded_sat==null?'':line('Funded principal',principal(r.funded_sat))+(r.status==='pending'?line('Normal / funded',num(r.done)+' / '+num(r.funded_count)):'');
+const funded=r=>r.funded_sat==null?'':line('Your funded principal',principal(r.funded_sat))+(r.peer_funded_sat?line('Peer contributions',principal(r.peer_funded_sat)):'')+(r.status==='pending'?line('Normal / funded',num(r.done)+' / '+num(r.funded_count)):'');
 let build=null,quoteTimer,quoting=null,generation=0;
 function scheduleEstimate(){
  const panel=$('estimate');
@@ -969,6 +1117,12 @@ function scheduleEstimate(){
   if(automatic)target.placeholder='Unavailable';
   if(timed)seconds.placeholder='Unavailable';
   note.textContent=(previous?'Previous estimate. ':'')+reason;
+ }
+ if(profile&&data.liveRun){
+  if(automatic)target.placeholder='Run in progress';
+  if(timed)seconds.placeholder='Run in progress';
+  note.textContent=(previous?'Previous estimate. ':'')+'Estimates refresh after the current run.';
+  return;
  }
  if(form.querySelector(':invalid')){unavailable('Enter valid routing limits.');return}
  note.textContent=previous?'Updating… Showing previous estimate.':'Estimating from current routes…';
@@ -1448,6 +1602,72 @@ const networkMap=(()=>{
  const layout=$('mapLayoutMode'),center=$('mapCenter');
  hint($('mapLayoutLabel'),'Layout','Capacity ranks total channel size. Centrality measures shortest paths through each node. Connectivity counts unique peers. Profitability uses your recorded 30-day margin. Force-directed groups linked nodes.');
  hint($('mapCenterLabel'),'Center my node','Pin your node at the graph origin. Turn off to position it by the same rules as every other node.');
+ const panel=canvas.closest('.mapPanel'),full=$('mapFull'),hideNames=$('mapHide');
+ function syncFull(){
+  const expanded=document.fullscreenElement===panel||panel.classList.contains('expandedMap');
+  full.textContent=expanded?'Exit full screen':'Full screen';
+  full.setAttribute('aria-pressed',String(expanded));
+  paint();
+ }
+ document.addEventListener('fullscreenchange',syncFull);
+ full.onclick=async()=>{
+  if(document.fullscreenElement===panel){await document.exitFullscreen();return}
+  if(!panel.classList.contains('expandedMap')&&document.fullscreenEnabled){
+   try{await panel.requestFullscreen();return}catch{}
+  }
+  panel.classList.toggle('expandedMap');
+  syncFull();
+ };
+ document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&panel.classList.contains('expandedMap')){
+   e.stopPropagation();panel.classList.remove('expandedMap');syncFull();
+  }
+ },true);
+ hint($('mapHideLabel'),'Hide names','Hover over a node to see its name or tap it for details. Map preferences are saved automatically for this node in this browser.');
+ const spacingInput=$('mapSpacing');
+ let spread=1;
+ const distanceFactor=()=>trace?1:spread;
+ hint($('mapSpacingLabel'),'Node spacing','Set distances from 0.5× to 10× without resizing nodes. Middle-drag anywhere to pan. Fit adjusts zoom to show the graph. Spacing saves automatically.');
+ spacingInput.oninput=()=>{
+  const next=spacingInput.valueAsNumber;
+  if(!spacingInput.validity.valid||!Number.isFinite(next)||next===spread)return;
+  // Keep the point at the viewport center fixed.
+  dx*=next/spread;dy*=next/spread;spread=next;
+  saveView();paint();
+ };
+ spacingInput.onblur=()=>{spacingInput.value=spread};
+ spacingInput.onkeydown=e=>{if(e.key==='Enter')spacingInput.blur()};
+ const three=$('map3D'),spatial=()=>three.checked&&!trace;
+ const gestures=$('mapGesture'),flatHint=gestures.textContent,flatLabel=canvas.getAttribute('aria-label');
+ let yaw=0,pitch=0;
+ hint($('map3DLabel'),'3D map','Drag to rotate. Hold Shift while dragging to pan. Use Fit to recenter or Reset view to restore the initial angle. Saved 2D positions stay unchanged.');
+ function viewControls(){
+  spacingInput.disabled=hideNames.disabled=three.disabled=!!trace;
+  gestures.textContent=spatial()?'Drag to rotate · Middle-drag or Shift-drag to pan · Scroll to zoom · Select a node':flatHint;
+  canvas.setAttribute('aria-label',spatial()?'3D network graph. Arrow keys rotate, Shift and arrows pan, plus and minus zoom. Search or use the peer list to select nodes.':flatLabel);
+  $('mapReset').title=spatial()?'Restore initial rotation and zoom':'Clear manually dragged positions for this layout';
+  $('mapReset').textContent=spatial()?'Reset view':'Reset layout';
+ }
+ function saveView(){
+  try{localStorage.setItem('zeus.layout.'+owner,JSON.stringify([layout.value,center.checked,three.checked,hideNames.checked,spread]))}
+  catch{notice('Map preferences could not be saved in this browser.')}
+ }
+ hideNames.onchange=()=>{saveView();paint()};
+ three.onchange=()=>{saveView();drag=null;hover='';viewControls();fit()};
+ function orbit(x,y){
+  yaw+=x*.008;
+  pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,pitch-y*.008));
+  hover='';paint();
+ }
+ // Lift the ranked spiral into concentric shells before applying manual 2D edits.
+ function project(n){
+  const [x,y,z]=n.xyz;
+  const u=x*Math.cos(yaw)+z*Math.sin(yaw),v=z*Math.cos(yaw)-x*Math.sin(yaw);
+  const depth=y*Math.sin(pitch)+v*Math.cos(pitch);
+  const lens=3.2/(3.2-depth);
+  const size=Math.max(1,Math.min(width-48,height-124))*.47*zoom*lens*spread;
+  return {x:u*size,y:(y*Math.cos(pitch)-v*Math.sin(pitch))*size,depth,lens};
+ }
  const placementKey=()=>'zeus.map.'+owner+'.'+layout.value+'.'+center.checked;
  function restorePositions(){
   positions={};
@@ -1457,12 +1677,13 @@ const networkMap=(()=>{
   }catch{}
  }
  function changeLayout(){
-  try{localStorage.setItem('zeus.layout.'+owner,JSON.stringify([layout.value,center.checked]))}catch{}
+  saveView();
   restorePositions();fit();hover='';
   if(snapshot)build();
  }
  layout.onchange=center.onchange=changeLayout;
  $('mapReset').onclick=()=>{
+  if(spatial()){yaw=pitch=0;fit();return}
   positions={};
   try{localStorage.setItem(placementKey(),'{}')}catch{}
   fit();if(snapshot)build();
@@ -1513,6 +1734,14 @@ const networkMap=(()=>{
   });
   if(mode==='force')relax(list);
   for(const n of list){
+   const x=n.x/480,y=n.y/310;
+   // Stable latitude per public key keeps successive snapshots comparable.
+   let hash=2166136261;
+   for(const ch of n.id)hash=Math.imul(hash^ch.charCodeAt(0),16777619);
+   hash=Math.imul(hash^(hash>>>16),0x85ebca6b);
+   const latitude=hash/2147483648*(mode==='force'?.55:.96);
+   const ring=Math.sqrt(1-latitude*latitude);
+   n.xyz=[x*ring,y*ring,Math.hypot(x,y)*latitude];
    const xy=positions[n.id];
    if(!(pinned&&n.id===owner)&&Array.isArray(xy)&&xy.length===2&&xy.every(Number.isFinite))[n.x,n.y]=xy;
   }
@@ -1576,6 +1805,7 @@ const networkMap=(()=>{
   $('mapLegend').innerHTML=labels.map(([k,t])=>'<span>'+dot(k)+t+'</span>').join('');
   $('mapStamp').textContent=(historic?'Historic':'Last observation')+' · '+ecoTime(snapshot.at);
   $('subtitle').textContent=num(nodes.size)+' nodes · '+num(edges.length)+' channels · Every '+snapshot.minutes+' min';
+  viewControls();
   layout.disabled=center.disabled=$('mapReset').disabled=!!trace;
   $('mapCriterion').hidden=!!trace;
   if(trace){
@@ -1615,14 +1845,19 @@ const networkMap=(()=>{
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);
   if(!snapshot)return;
   const c=palette(),focus=nodes.get(hover||selected),small=width<530;
-  scale=Math.min((width-48)/960,(height-150)/620)*zoom;
+  const markerScale=Math.min((width-48)/960,(height-150)/620)*zoom;
+  scale=markerScale*distanceFactor();
   const cx=width/2+dx,cy=height/2+dy;
+  const space=spatial(),order=space?[...nodes.values()]:nodes.values();
   for(const n of nodes.values()){
-   n.px=cx+n.x*scale;n.py=cy+n.y*scale;
-   n.radius=n.r*Math.min(1.7,Math.max(.58,scale**.46));
+   const point=space?project(n):null;
+   n.px=cx+(space?point.x:n.x*scale);n.py=cy+(space?point.y:n.y*scale);
+   n.depth=point?.depth??0;
+   n.radius=n.r*Math.min(1.7,Math.max(.58,markerScale**.46))*(point?.lens??1);
   }
+  if(space)order.sort((a,b)=>a.depth-b.depth);
   function stroke(a,b,color,weight,opacity){
-   ctx.globalAlpha=opacity;ctx.strokeStyle=color;ctx.lineWidth=weight;
+   ctx.globalAlpha=space?opacity*(.76+.12*(a.depth+b.depth)):opacity;ctx.strokeStyle=color;ctx.lineWidth=weight;
    ctx.beginPath();ctx.moveTo(a.px,a.py);ctx.lineTo(b.px,b.py);ctx.stroke();
   }
   for(const e of edges){
@@ -1631,11 +1866,17 @@ const networkMap=(()=>{
   }
   if(focus&&!trace)for(const e of focus.links)stroke(focus,nodes.get(e.a===focus.id?e.b:e.a),e.direct?c.Link:c.Grey,1.8,.87);
   function circle(n,r,color,outline){
+   if(space&&r===n.radius){
+    const light=ctx.createRadialGradient(n.px-r*.34,n.py-r*.4,0,n.px,n.py,r);
+    light.addColorStop(0,'#fff');light.addColorStop(.42,color);light.addColorStop(1,color);
+    color=light;
+   }
    ctx.fillStyle=color;ctx.beginPath();ctx.arc(n.px,n.py,r,0,Math.PI*2);ctx.fill();
    ctx.lineWidth=1.5;ctx.strokeStyle=outline;ctx.stroke();
   }
-  for(const n of nodes.values()){
+  for(const n of order){
    ctx.globalAlpha=trace?.09:focus&&n!==focus&&!focus.peers.has(n.id)?.18:1;
+   if(space&&n!==focus&&n.id!==owner)ctx.globalAlpha*=.8+.2*n.depth;
    if(n.id===owner||n===focus)circle(n,n.radius+3,c.inset,n===focus?c.ink:c.Red);
    circle(n,n.radius,c[tone(n)],c.inset);
   }
@@ -1643,7 +1884,7 @@ const networkMap=(()=>{
   if(trace){drawTrace(c,cx,cy);return}
   const boxes=[];
   ctx.font='600 12px system-ui';ctx.textBaseline='middle';
-  const targets=focus?[focus,...[...focus.peers].map(k=>nodes.get(k))]:[nodes.get(owner),...[...nodes.values()].filter(n=>n.id!==owner).sort((a,b)=>b.capacity-a.capacity).slice(0,small?3:12*zoom)];
+  const targets=hideNames.checked?(hover&&focus?[focus]:[]):focus?[focus,...[...focus.peers].map(k=>nodes.get(k))]:[nodes.get(owner),...[...nodes.values()].filter(n=>n.id!==owner).sort((a,b)=>b.capacity-a.capacity).slice(0,small?3:12*zoom)];
   for(const n of targets){
    const t=title(n.id),w=Math.min(ctx.measureText(t).width,160)+10;
    const x=Math.min(width-w-4,Math.max(4,n.px-w/2));
@@ -1687,7 +1928,7 @@ const networkMap=(()=>{
   ctx.textAlign='start';
  }
  function zoomAt(f,x=width/2,y=height/2){
-  const next=Math.max(.4,Math.min(8,zoom*f)),ratio=next/zoom;
+  const next=Math.max(Math.min(.4,1/distanceFactor()),Math.min(8,zoom*f)),ratio=next/zoom;
   dx=(x-width/2)*(1-ratio)+dx*ratio;dy=(y-height/2)*(1-ratio)+dy*ratio;
   zoom=next;paint();
  }
@@ -1696,15 +1937,19 @@ const networkMap=(()=>{
   let best=null,dist=Infinity;
   for(const n of nodes.values()){
    const d=Math.hypot(n.px-x,n.py-y);
-   if(d<Math.max(n.radius+3,10)&&d<dist){best=n;dist=d}
+   if(spatial()&&d<=n.radius){
+    if(dist>0||n.depth>best.depth){best=n;dist=0}
+   }else if(d<Math.max(n.radius+3,10)&&d<dist){best=n;dist=d}
   }
   return best;
  }
  canvas.onwheel=e=>{e.preventDefault();zoomAt(e.deltaY<0?1.18:1/1.18,e.offsetX,e.offsetY)};
  canvas.onpointerdown=e=>{
-  if(!snapshot||drag||e.button!==0)return;
+  if(!snapshot||drag||(e.button!==0&&e.button!==1))return;
+  const middle=e.button===1;
+  if(middle){e.preventDefault();canvas.style.cursor='grabbing';hover='';paint()}
   canvas.setPointerCapture(e.pointerId);
-  drag={id:e.pointerId,x:e.offsetX,y:e.offsetY,node:hit(e.offsetX,e.offsetY),moved:false};
+  drag={middle,pan:middle||(spatial()&&e.shiftKey),id:e.pointerId,x:e.offsetX,y:e.offsetY,node:middle?null:hit(e.offsetX,e.offsetY),moved:false};
  };
  canvas.onpointermove=e=>{
   if(!drag){
@@ -1717,6 +1962,8 @@ const networkMap=(()=>{
   const x=e.offsetX-drag.x,y=e.offsetY-drag.y;
   if(!drag.moved&&Math.hypot(x,y)<4)return;
   drag.moved=true;drag.x=e.offsetX;drag.y=e.offsetY;
+  if(drag.pan){dx+=x;dy+=y;paint();return}
+  if(spatial()){orbit(x,y);return}
   if(drag.node&&drag.node.id===owner&&center.checked)return;
   if(drag.node){drag.node.x+=x/scale;drag.node.y+=y/scale}
   else{dx+=x;dy+=y}
@@ -1725,29 +1972,38 @@ const networkMap=(()=>{
  canvas.onpointerup=e=>{
   if(!drag||drag.id!==e.pointerId)return;
   const d=drag;drag=null;
+  if(d.middle){canvas.style.cursor='grab';return}
   if(!d.moved&&!trace)pick(d.node?.id||'');
-  if(d.node&&d.moved&&!(d.node.id===owner&&center.checked)){
+  if(!spatial()&&d.node&&d.moved&&!(d.node.id===owner&&center.checked)){
    positions[d.node.id]=[d.node.x,d.node.y];
    try{localStorage.setItem(placementKey(),JSON.stringify(positions))}catch{}
   }
  };
- canvas.onpointercancel=()=>{drag=null};
+ canvas.onauxclick=e=>{if(e.button===1)e.preventDefault()};
+ canvas.onpointercancel=canvas.onlostpointercapture=()=>{if(drag){drag=null;canvas.style.cursor='grab'}};
  canvas.onpointerleave=()=>{hover='';paint()};
  canvas.onkeydown=e=>{
   if(e.key==='+'||e.key==='=')zoomAt(1.25);
   else if(e.key==='-')zoomAt(.8);
   else if(e.key==='Escape'&&snapshot){pick('');fit()}
   else if(e.key.startsWith('Arrow')){
-   e.preventDefault();dx+=({ArrowLeft:32,ArrowRight:-32}[e.key]||0);dy+=({ArrowUp:32,ArrowDown:-32}[e.key]||0);paint();
+   e.preventDefault();
+   const x=({ArrowLeft:-32,ArrowRight:32}[e.key]||0),y=({ArrowUp:-32,ArrowDown:32}[e.key]||0);
+   if(spatial()&&!e.shiftKey)orbit(x,y);
+   else{dx-=x;dy-=y;paint()}
   }
  };
  $('mapPlus').onclick=()=>zoomAt(1.25);
  $('mapMinus').onclick=()=>zoomAt(.8);
- $('mapFit').onclick=fit;
+ $('mapFit').onclick=()=>{fit();zoom=1/distanceFactor()};
  $('mapHome').onclick=()=>{if(snapshot)locate(owner)};
  function locate(id){
   pick(id);fit();
-  if(width>0){dx=-nodes.get(id).x*Math.min((width-48)/960,(height-150)/620);dy=-nodes.get(id).y*Math.min((width-48)/960,(height-150)/620)}
+  if(spatial()){const p=project(nodes.get(id));dx=-p.x;dy=-p.y;return}
+  if(width>0){
+   const unit=Math.min((width-48)/960,(height-150)/620)*spread;
+   dx=-nodes.get(id).x*unit;dy=-nodes.get(id).y*unit;
+  }
  }
  $('mapSearch').onsubmit=e=>{
   e.preventDefault();
@@ -1760,6 +2016,7 @@ const networkMap=(()=>{
   if(!b)return;
   if(b.hasAttribute('data-return')){
    const outcome=trace.outcome;
+   if(full.getAttribute('aria-pressed')==='true')full.click();
    pick('');fit();switchTab('automation');
    document.querySelector('[data-outcome="'+outcome+'"]').scrollIntoView();return;
   }
@@ -1808,12 +2065,16 @@ const networkMap=(()=>{
    owner=data.node;recover=null;checked=0;request++;fetching=false;dirty=false;
    selected=hover='';snapshot=null;historic=false;trace=null;nodes.clear();edges=[];info.replaceChildren();
    search.value='';$('mapNames').replaceChildren();$('mapStamp').textContent='';tabs();
-   layout.value='capacity';center.checked=true;
+   layout.value='capacity';center.checked=true;three.checked=false;hideNames.checked=true;spread=1;yaw=pitch=0;
    try{
     const pref=JSON.parse(localStorage.getItem('zeus.layout.'+owner));
-    if(pref&&[...layout.options].some(o=>o.value===pref[0])){layout.value=pref[0];center.checked=pref[1]!==false}
+    if(Array.isArray(pref)&&[...layout.options].some(o=>o.value===pref[0])){
+     layout.value=pref[0];center.checked=pref[1]!==false;
+     three.checked=pref[2]===true;hideNames.checked=pref[3]!==false;
+     if(Number.isFinite(pref[4])&&pref[4]>=.5&&pref[4]<=10)spread=pref[4];
+    }
    }catch{}
-   restorePositions();
+   spacingInput.value=spread;viewControls();restorePositions();
    fit();
   }
   if(row){
@@ -1905,10 +2166,12 @@ function showProfile(reset=false){
  $('enabled').checked=active;
  $('enabled').nextElementSibling.textContent=active?'On':'Off';
  $('nextExecution').textContent=!active?'Off':
-   saved.running&&saved.profile.sequential?'Waiting for the current run to finish':
+   saved.paused?'Paused · unresolved payment':
+   saved.running&&!data.liveRun?'Awaiting payment confirmation':
+   saved.running&&saved.profile.sequential?saved.profile.interval+' min after this run finishes':
    saved.next*1000>Date.now()?new Date(saved.next*1000).toLocaleString():
    saved.running?'Current run in progress · missed times are skipped':'Due · waiting for the next available check';
- $('lastCheck').textContent=active&&last?'Last run · '+new Date(last.at*1000).toLocaleString()+' · '+last.status+
+ $('lastCheck').textContent=active&&last?(saved.running&&data.liveRun?'Current run · ':'Last run · ')+new Date(last.at*1000).toLocaleString()+' · '+last.status+
    (last.moved!=null?' · '+amount(last.moved)+' moved · '+amount(last.fee)+' fees':''):'';
  const fields=$('autoFields');
  if(profileNode!==data.node||!profileDirty&&profileRevision!==saved.revision){
@@ -2025,7 +2288,7 @@ async function saveSimple(enabled,stop){
 }
 function showReview(q){
  const p=q.plan;
- const title={close:'Review channel close',splice:(p.replacements?'Review batch splice ':'Review splice ')+p.direction,fees:'Review fee changes',shift:'Review rebalance',balance:'Review batch rebalance',open:p.legs?.length===1?'Open channel':'Review batch'}[p.kind];
+ const title={close:p.force?'Review force close':'Review channel close',splice:(p.replacements?'Review batch splice ':'Review splice ')+p.direction,fees:'Review fee changes',shift:'Review rebalance',balance:'Review batch rebalance',open:p.legs?.length===1?'Open channel':'Review batch'}[p.kind];
  let html='';
  if(p.kind==='open'){
   if(p.legs.length===1)html=line('Peer',esc(alias([...data.channels,...data.peers].find(c=>c.peer===p.legs[0].peer))))+'<code>'+esc(p.legs[0].peer)+'</code>';
@@ -2039,16 +2302,22 @@ function showReview(q){
     p.below_minimum.map(d=>line(esc([...data.peers,...data.channels].find(c=>c.peer===d.peer)?.alias||short(d.peer)),principal(d.minimum_sat)+(d.usable?' usable':''))).join('')+
     (p.override_minimum?'<p>These peers may refuse the requested amount.</p>':'<p>These peers will not be contacted or funded.</p>');
   }
-  html+=line(p.partial?'Maximum principal':'Total principal',principal(p.total_sat))+line(p.partial?'Estimated fee · full selection':'Estimated mining fee',amount(p.fee));
+  if(p.dual_fund)html+='<p>Dual funding enabled. Each amount is your contribution. CLN negotiates with each peer, who may add funds. No liquidity lease is requested.</p>';
+  html+=line(p.partial?'Maximum principal':'Total principal',principal(p.total_sat))+line(p.dual_fund?'Your estimated mining fee':p.partial?'Estimated fee · full selection':'Estimated mining fee',amount(p.fee));
  }else if(p.kind==='close'){
   const c=data.channels.find(c=>c.id===p.ids[0]);
   html=line('Peer',esc(c?alias(c):p.peer))+line('Channel',esc(p.scid))+
    line('Capacity',amount(p.capacity))+line('Your balance before fees',amount(p.owned))+
    '<details><summary>Channel and wallet details</summary><small>Channel ID</small><code>'+esc(p.ids[0])+
    '</code><small>Funding output</small><code>'+esc(p.output)+'</code><small>Wallet</small><code>'+esc(p.address)+'</code></details>'+
+   (p.force?line('Latest commitment fee',amount(p.commitment_fee))+line('Local delay after confirmation',num(p.delay)+' blocks')+
+   (p.transfer?line('Pending payment',amount(p.transfer.amount))+line('Expiry block',num(p.transfer.expiry)):'')+
+   '<p class="channel-warning">Irreversible. CLN can broadcast a unilateral close after one second. This ends the channel and may lock funds for an extended period. Other operations may pause.</p>'+
+   '<p>The wallet address above applies to a mutual close. CLN handles unilateral claims. Keep the node synced and online. Sweeps, fee bumps, dust and unresolved payments can reduce or delay recovery.</p>'+
+   '<label class="field">Type FORCE CLOSE '+esc(p.scid)+' to confirm<input id="closeConfirm" required autocomplete="off" spellcheck="false"></label>':
    '<p>This permanently closes only this channel. Your node negotiates the mining fee with the peer. Fees and dust limits can reduce your payout.</p>'+
    '<p>There is no automatic force-close timeout. Other operations will wait for confirmation. An unresponsive peer can delay closure indefinitely.</p>'+
-   '<label class="field">Type CLOSE to confirm<input id="closeConfirm" pattern="CLOSE" required autocomplete="off" spellcheck="false"></label>';
+   '<label class="field">Type CLOSE to confirm<input id="closeConfirm" pattern="CLOSE" required autocomplete="off" spellcheck="false"></label>');
  }else if(p.kind==='splice'&&p.replacements){
   const incoming=p.direction==='in',delta=(incoming?1:-1)*p.sat*1000;
   html=line('Channels',p.ids.length)+line('Per channel',principal(p.sat))+
@@ -2130,15 +2399,16 @@ function showReview(q){
     p.ids?'<details><summary>Fee update recipients</summary>'+included.map(id=>'<p>'+describe(id)+'</p>').join('')+'</details>':'')+html;
  }
  if(p.adaptive&&p.kind==='splice')html+='<label class="choice"><input type="checkbox" id="extraFees" required> I approve additional mining fees for up to '+num(p.max_transactions)+' funded transactions. The initial estimate is not a fee cap.</label>';
- modal(title,html,()=>{},p.kind==='close'?'Close channel':'Execute');review=q.id;
+ modal(title,html,()=>{},p.force?'Force close channel':p.kind==='close'?'Close channel':'Execute');review=q.id;
  if(p.groups){
   $('accept').textContent=p.adaptive?'Approve adaptive batch':'Approve '+p.groups.length+' transactions';
   configAction=()=>request('execute',{id:q.id,groups:p.groups,skip_verified:true,...(p.adaptive?{fallback:p.fallback,extra_fees:$('extraFees').checked}:{})});
  }
  if(p.kind==='close'){
   configAction=()=>{
-   if($('closeConfirm').value!=='CLOSE')return;
-   request('execute',{id:q.id,confirm:'CLOSE'});
+   const phrase=p.force?'FORCE CLOSE '+p.scid:'CLOSE';
+   if($('closeConfirm').value!==phrase){$('error').textContent='Type '+phrase+' exactly.';return}
+   request('execute',{id:q.id,confirm:phrase});
   };
  }
 }
@@ -2163,7 +2433,8 @@ async function request(action,payload){
  if(busy)return;
  busy=true;buttons();$('accept').disabled=true;$('cancel').disabled=true;
  $('error').textContent='';$('toolsError').textContent='';
- const status=$('dialog').open?$('error'):$('toolsError');
+ const status=$('dialog').open?$('error'):tab==='problems'?$('alert'):$('toolsError');
+ status.hidden=false;
  status.textContent=action==='execute'?'Executing once. Waiting for native evidence…':action==='review'?'Checking terms…':'Connecting…';
  try{
   if(reading)await reading;
@@ -2172,7 +2443,7 @@ async function request(action,payload){
   const r=await call(action,payload).finally(stop);
   status.textContent='';
   if(action==='review')showReview(r);
-  if(action==='connect')status.textContent=r.message;
+  if(action==='connect'||action==='reconnect')status.textContent=r.message;
   if(action==='execute'){
    picked.clear();modal(r.groups?'Group '+r.group+' / '+r.groups+' · '+r.status:r.status==='settled'&&r.maxfee!=null?'Execution successful':r.status.toUpperCase(),'<p>'+esc(r.message)+'</p>'+line(r.funded_count?'Funded':['shift','balance'].includes(r.kind)?'Completed pairs':'Verified steps',num(r.funded_count||r.done||0)+' / '+num(r.count))+(r.moved?line('Moved',amount(r.moved)):'')+
    funded(r)+report(r)+(r.txid?'<code>'+esc(r.txid)+'</code>':'')+(r.status==='pending'&&(r.kind==='close'||r.kind==='splice'||r.kind==='open'&&r.change==null)?line('Mining fee','Pending') : r.fee!=null&&r.maxfee==null?line('Fees recorded',amount(r.fee)):'')+operationDetails(r),null);
@@ -2215,7 +2486,7 @@ function chooseBatch(){
   keys.length===1&&blocked.length?blocked[0].splice_block||'Active lease':'';
  const duplicate=new Set(peers).size!==peers.length;
  const openReason=duplicate?'Select each peer once to open parallel channels.':
-  rows.some(c=>c.state==='CHANNELD_AWAITING_LOCKIN')?'Wait for channel lock-in before opening.':'';
+  rows.some(c=>['CHANNELD_AWAITING_LOCKIN','DUALOPEND_AWAITING_LOCKIN'].includes(c.state))?'Wait for channel lock-in before opening.':'';
  const option=(value,text,disabled)=>`<option value="${value}" ${disabled?'disabled':''}>${text}</option>`;
  modal('Review batch',line('Selected channels',keys.length)+line('Amount per channel',principal(sat))+
   (data.independentBatch?'<p>Funding confirmed. While lock-in is pending, splice in to at least two unrelated, eligible channels. Individual splices and splice-outs must wait.</p>':'')+
@@ -2314,13 +2585,18 @@ $('grid').onchange=e=>{
  const id=e.target.closest('tr').dataset.row,c=(channels()?data.channels:data.peers).find(x=>idOf(x)===id);
  if(e.target.checked)picked.set(id,c.peer);else picked.delete(id);table()
 };
+function connectPeer(c){
+ if(!c||block())return;
+ if(c.can_reconnect)request('reconnect',{peer:c.peer,channel:c.id});
+ else if(!data.excluded.includes(c.peer))request('connect',{peer:c.peer});
+}
 $('grid').onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  if(b.dataset.sort)return sortBy(b.dataset.sort);
  const id=b.closest('tr').dataset.row,c=(channels()?data.channels:data.peers).find(x=>idOf(x)===id);
  switch(b.dataset.do){
  case 'expand':if(expanded.has(id))expanded.delete(id);else expanded.add(id);table();break;
- case 'connect':request('connect',{peer:c.peer});break;
+ case 'reconnect':case 'connect':connectPeer(c);break;
  case 'close':request('review',{args:{kind:'close',id:c.id}});break;
  case 'splice':splice(c);break;
  case 'open':opening([c.peer]);break;
@@ -2336,11 +2612,16 @@ function placeRail(){
  if(!compact&&drawer.open)drawer.close();
  if($('rail').parentNode!==parent)parent.append($('rail'));
 }
+function instanceTitle(){
+ const mode=document.documentElement.classList.contains('advanced')?'Zeus Advanced':'Zeus Control';
+ document.title=[mode+' (CLN + LND)',data?.alias,location.port].filter(Boolean).join(' · ');
+}
 function setLayout(advanced){
- if(!advanced&&['automation','statistics','map'].includes(tab))switchTab('channels');
+ if(!advanced&&['automation','statistics','map','problems'].includes(tab))switchTab('channels');
  document.documentElement.classList.toggle('advanced',advanced);
+ if(data)displayRun();
  $('modeName').textContent=advanced?'Advanced':'Control';
- document.title=(advanced?'Zeus Advanced':'Zeus Control')+' (CLN + LND)';
+ instanceTitle();
  $('mode').title=advanced?'Return to Zeus Control':'Switch to Zeus Advanced';
  $('mode').setAttribute('aria-pressed',String(advanced));
  $('networkNav').open=true;
@@ -2369,30 +2650,46 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()}
 function earningsHtml(){
  const e=data.earnings;
  if(!e)return '<div class="panel activity"><h3>Lightning earnings</h3><p>Native accounting data unavailable.</p></div>';
- const labels={revenue:'Routing revenue',opening:'Channel opening fees',splice:'Splice fees',closing:'Channel closing fees',rebalance:'Rebalancing fees',cost:'Total costs',net:'Net earnings',return:'Return on funded capital'};
+ const labels={revenue:'Routing revenue',opening:'Channel opening fees',splice:'Splice fees',closing:'Channel closing fees',rebalance:'Rebalancing fees',cost:'Total costs',net:'Net earnings',return:'Return on funded capital',capital:'Funded at opening',deployed:'Deployed principal',average:'Average deployed',deployedReturn:'Return on average deployed'};
+ const partial=new Set(e.partial||[]);
  const stats=Object.entries(labels).map(([k,label])=>{
-  const v=e.uncertain&&['net','cost','return'].includes(k)?'Incomplete':k==='return'?(e.capital?(100*e.net/e.capital).toFixed(4)+'%':'—'):amount(e[k]);
+  const base=k==='return'?e.capital:e.average;
+  let v='—';
+  if(k==='return'||k==='deployedReturn'){
+   if(!e.uncertain&&!partial.has('capital')&&base>0&&Number.isFinite(e.net))v=(100*e.net/base).toFixed(4)+'%';
+  }else if(partial.has(k))v=e[k]?amount(e[k])+' known':'—';
+  else if(Number.isFinite(e[k])&&!(e.uncertain&&['net','cost'].includes(k)))v=amount(e[k]);
   return `<div><small>${label}${explain(label)}</small><b>${v}</b></div>`
  }).join('');
- const rows=e.history,first=rows[0]?.[0],last=rows.at(-1)?.[0];
- const max=Math.max(1,...rows.flatMap(r=>r.slice(1).map(Math.abs)));
+ const estimated=e.uncertain&&!partial.has('revenue')&&e.known?.length;
+ const rows=partial.has('revenue')?[]:estimated?e.known:e.history,first=rows[0]?.[0],last=rows.at(-1)?.[0];
+ const max=Math.max(1,...rows.flatMap(r=>r.slice(1,e.uncertain&&!estimated?2:4).map(Math.abs)));
  const unit=Math.max(1,10**Math.floor(Math.log10(max/2)));
  const step=Math.ceil(max/(2*unit))*unit;
  const ticks=[2,1,0,-1,-2];
  const scale=ticks.map(n=>`<span>${amount(n*step)}</span>`).join('');
  const grid=ticks.map(n=>`<path d="M0 ${60-n*26}H800" stroke="${n?'var(--chart-grid,#dfebe6)':'var(--chart-zero,#b9cec6)'}"/>`).join('');
  const series=[['Revenue','var(--chart-revenue,#128362)'],['Costs','var(--chart-cost,#cc8730)'],['Net earnings','var(--chart-net,#477fc7)']];
+ if(estimated){
+  series[1][0]='Known costs';series[2][0]='Estimated net from known costs';
+ }else if(e.uncertain)series.length=1;
  const legend=series.map(([label,color])=>`<span><i class="marker" style="background:${color}"></i>${label}</span>`).join('');
  const lines=series.map(([,color],j)=>{
   let d='M 0 60';
   for(const row of rows)d+=' H '+(10+780*(row[0]-first)/Math.max(1,last-first))+' V '+(60-row[j+1]*26/step);
   return `<path d="${d} H 800" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/>`
  }).join('');
- return `<div class="panel activity earnings"><h3>Lightning earnings</h3><div class="metrics">${stats}</div>
- ${e.uncertain?'<p>Some fees could not be attributed. Totals unavailable.</p>':rows.length?`<div class="earningsPlot"><div class="scale">${scale}</div><svg role="img" aria-label="Cumulative Lightning earnings" viewBox="0 0 800 120" preserveAspectRatio="none">${grid}${lines}</svg></div>
+ return `<div class="panel activity earnings"><div class="line"><h3>Lightning earnings</h3><button class="small" id="earningsPeriod">${e.since?'Since '+new Date(e.since*1000).toISOString().slice(0,10)+' UTC':'All retained history'} ▾</button></div><div class="metrics">${stats}</div>
+ ${e.uncertain?'<p>Partial history. Known amounts are subtotals. Net earnings and returns require complete revenue and fee records.</p>':''}
+ ${e.bookkeeperUnavailable?'<p>CLN Bookkeeper income unavailable.</p>':''}
+ ${e.bookkeeperUnavailable?`<details><summary>${e.missing?.length?esc(e.missing.join(' and '))+' unavailable':'Check accounting plugins'} · How to restore fee history</summary><p>For full fee reporting, enable the bundled SQL and Bookkeeper plugins in the active CLN configuration. Remove their disable-plugin entries if present, then restart CLN during a maintenance window. Check pending payments first. No separate database server is required. Zeus leaves these settings unchanged. Missing historical records may remain unavailable.</p></details>`:''}
+ ${e.recovered?`<p>Bookkeeper verified ${num(e.recovered)} self-payments without retained paid invoices.</p>`:''}
+ ${e.unmatched?`<p>${num(e.unmatched)} self-payments lack invoice or amount evidence. Choose a later start date to check a shorter period.</p>`:''}
+ ${estimated?`<p>Known costs · ${amount(rows.at(-1)?.[2]??e.known.at(-1)[2])} · Estimated net · ${amount(e.known.at(-1)[3])}. Missing expenses can overstate earnings.</p>`:''}
+ ${rows.length?`<div class="earningsPlot"><div class="scale">${scale}</div><svg role="img" aria-label="Cumulative Lightning earnings" viewBox="0 0 800 120" preserveAspectRatio="none">${grid}${lines}</svg></div>
  <div class="line"><small>${new Date(first*1000).toLocaleString()}</small><small>${new Date(last*1000).toLocaleString()}</small></div>
  <p class="series">${legend}</p>`:''}
- <small>Retained node history · Net earnings divided by ${amount(e.capital)} locally funded at opening · Not annualized</small></div>`
+ <small>${e.since?"Period earnings · Opening capital is cumulative · Average deployed covers the selected period":"Retained node history"} · Returns exclude wallet balances and peer contributions · Not annualized · — means unavailable</small></div>`
 }
 const editableOption=x=>!x.locked&&['Live','Startup'].includes(x.mode);
 const pendingOption=x=>['Live','Startup'].includes(x.mode)&&x.current!==x.saved;
@@ -2426,11 +2723,11 @@ function renderBundles(group,filter){
 }
 function bundleButton(name){
  const p=data.bundled?.find(v=>v.name===name);
- return p?`<button data-bundle="${esc(name)}" ${data.safe||p.conflict||block()||data.activating||(!p.available&&!p.enabled)?'disabled':''}>Configure</button>`:'';
+ return p?`<button data-bundle="${esc(name)}" ${data.safe||p.conflict||settingsBlocked()||(!p.available&&!p.enabled)?'disabled':''}>Configure</button>`:'';
 }
 function editBundle(name){
  const p=data.bundled?.find(v=>v.name===name);
- if(!p||data.safe||block()||data.activating)return;
+ if(!p||data.safe||settingsBlocked())return;
  const fields=Object.entries(p.fields);
  const input=(key,spec)=>{
   const id='bundle-'+key,v=p.values[key],label=esc(bundleLabels[key]||key);
@@ -2461,7 +2758,7 @@ function editBundle(name){
   $('bundle-funder-policy-mod').max={match:200,fixed:2100000000000000,available:100}[policy];
   $('bundleHint').textContent=$('bundle-experimental-dual-fund').value==='false'?'Matching requires dual funding.':
    $('bundle-funder-lease-requests-only').value==='true'?'Ordinary opens are excluded. Set Only fund lease requests to false to include them.':
-   'Dual funding disables unilateral channel opens in Zeus. Automatic contributions use your wallet.';
+   'CLN negotiates funding per peer. Automatic contributions use your wallet.';
  };
  $('bundleEnabled').onchange=update;
  $('bundleFields').onchange=update;
@@ -2478,13 +2775,9 @@ function editBundle(name){
 $('bundleList').onclick=e=>editBundle(e.target.dataset.bundle);
 
 function preferences(){
- if(data?.caps?.lnd){
-  $('filter').closest('.toolbar').hidden=true;
-  $('subtitle').textContent='Lightning Fork · '+data.version;
-  $('settingsHint').textContent='Node settings are managed in lnd.conf. Restart Lightning Fork separately after configuration changes.';
-  $('options').textContent='CLN plugins and startup settings are unavailable on LND.';
-  return;
- }
+ const lnd=data?.caps?.lnd;
+ $('restart').textContent=lnd?'Restart LND':'Restart CLN';
+ $('filter').closest('.toolbar').hidden=false;
  const opts=data.settings,filter=$('filter').value.toLowerCase(),group=$('group').value;
  const changes=opts.filter(pendingOption);
  const pluginChanges=(data.bundled||[]).filter(p=>p.pending).length;
@@ -2493,6 +2786,9 @@ function preferences(){
  const list=opts.filter(x=>(x.key+' '+x.help+' '+x.section+' '+(x.reason||'')).toLowerCase().includes(filter)&&
  (group==='All settings'||group===x.mode||group==='Editable'&&editableOption(x)||group==='Safe Mode locked'&&x.locked||group==='Pending'&&pendingOption(x)||group==='Advanced'&&(x.advanced||[4,5,9,12].includes(x.position)||x.key.startsWith('experimental-'))||group==='Read only'&&!editableOption(x)));
  $('settingsHint').textContent=!data.manage_options?'Read-only installation. CLN configuration is externally managed.':list.length+' options · '+bundles+' plugins · Startup changes apply after restart. Advanced settings require Safe Mode off. Sensitive values are hidden.';
+ if(lnd)$('settingsHint').textContent=data.manage_options?'Edit the public alias and incoming channel limits here. Restart to apply saved settings. Other LND options remain in lnd.conf.':'LND settings are externally managed in lnd.conf.';
+ if(!data.can_restart)$('settingsHint').textContent+=' Restart through the node host. No verified restart service is linked.';
+ else if(!data.safe)$('settingsHint').textContent+=' Pending payments do not prevent restart. Interruptions may trigger on-chain closes.';
  const sections=new Map();
  for(const x of list.sort((a,b)=>(a.position||99)-(b.position||99))){
   const title=x.section||'Other options';
@@ -2501,7 +2797,7 @@ function preferences(){
  }
  const card=x=>`<article><div><b>${esc(x.key)}</b>${x.help?guide(x.key,x.help):''} <small>${esc(x.mode)}${x.locked?' · Locked':x.advanced?' · Advanced':''}${pendingOption(x)?' · Saved differs':''}</small><p>${esc(x.help)}</p>${x.reason?'<small>'+esc(x.reason)+'</small>':''}</div>
  <div><small>Current${explain('Current')}</small>${display(x.current)}</div><div><small>Default${explain('Default')}</small>${display(x.default)}</div><div><small>Saved${explain('Saved')}</small>${display(x.saved)}</div>
- <div>${x.managed?bundleButton(x.managed):editableOption(x)?`<button data-edit="${esc(x.key)}" ${block()||data.activating?'disabled':''}>Edit</button>`:''}</div></article>`;
+ <div>${x.managed?bundleButton(x.managed):editableOption(x)?`<button data-edit="${esc(x.key)}" ${settingsBlocked()?'disabled':''}>Edit</button>`:''}</div></article>`;
  const filtered=filter||group!=='All settings';
  $('options').innerHTML=[...sections].map(([title,items])=>{
   const count=mode=>items.filter(x=>x.mode===mode).length;
@@ -2521,7 +2817,7 @@ $('group').onchange=preferences;
 $('options').onclick=e=>{
  if(e.target.dataset.bundle)return editBundle(e.target.dataset.bundle);
  const x=data.settings.find(row=>row.key===e.target.dataset.edit);
- if(!x||!editableOption(x)||block()||data.activating)return;
+ if(!x||!editableOption(x)||settingsBlocked())return;
  const wide=typeof x.bounds?.[1]==='string';
  const choices=x.choices||['true','false'];
  const control=x.choices||(!x.text&&!x.bounds)?
@@ -2545,6 +2841,7 @@ $('options').onclick=e=>{
  }
  const edit=reset=>configure('setting',{key:x.key,reset,value:reset?x.default:
   x.text||wide?input.value:x.bounds?val('settingValue'):input.value==='true'});
+ $('resetOption').hidden=!!data.caps?.lnd;
  $('resetOption').onclick=()=>edit(true);
  configAction=()=>edit(false);
 };
@@ -2560,7 +2857,7 @@ async function changeSafety(enabled,id){
    modal('Turn Safe Mode off?', '<p>This affects every dashboard session on this node until switched back on.</p>'+
     '<p>After funding is confirmed and verified, you can open independent channels, edit eligible fees before lock-in and rebalance operational channels. While only lock-in is pending, you can batch splice in to unrelated eligible channels.</p>'+
     '<p>Advanced settings become editable. Turning Safe Mode back on does not undo saved changes.</p>'+
-    '<p>Uncertain transactions still block operations. Reviews, wallet checks and restart safeguards remain in effect. Switching modes cancels outstanding reviews.</p>',()=>{},'Turn off');
+    '<p>Uncertain transactions still block operations. Reviewed settings and restarts can proceed despite pending payments. You accept interruption and force-close risks. Switching modes cancels outstanding reviews.</p>',()=>{},'Turn off');
    configAction=()=>changeSafety(false,result.id);
    return;
   }
@@ -2584,15 +2881,16 @@ async function configure(action,args){
   const t=r.terms;
   const pluginPolicy=t.fields?.['funder-policy'];
   const pluginLabel=k=>k==='funder-policy-mod'?(pluginPolicy==='match'?'Peer match (%)':pluginPolicy==='available'?'Available funds (%)':'Fixed amount (sat)'):bundleLabels[k]||k;
-  const alert=t.key==='experimental-dual-fund'?'Dual funding disables Control unilateral openings. ':t.key?.startsWith('autoclean-')?'Cleanup can permanently remove history. ':'';
-  modal(restart?'Restart CLN?':'Review setting',restart?
-  '<p>All channels will disconnect temporarily. Pending startup settings will take effect.</p>'+line('Changes',esc(t.changes.join(', ')||'None'))+
+  const alert=t.key==='experimental-dual-fund'?'CLN negotiates funding per peer. ':t.key?.startsWith('autoclean-')?'Cleanup can permanently remove history. ':'';
+  const restartLabel=data.caps?.lnd?'Restart LND':'Restart CLN';
+  modal(restart?restartLabel+'?':'Review setting',restart?
+  '<p>All channels will disconnect temporarily. Pending startup settings will take effect. In-flight payments may time out or trigger an on-chain close. LND may require wallet unlock.</p>'+line('Changes',esc(t.changes.join(', ')||'None'))+
   '<label class="field">Type RESTART<input id="confirmRestart" required pattern="RESTART" autocomplete="off"></label>':
   (t.action==='plugin'?line('Plugin',esc(t.key))+line('Next start',t.enabled?'Enabled':'Disabled')+
    Object.entries(t.fields).filter(([k,v])=>v!==null&&v!=='').map(([k,v])=>line(esc(pluginLabel(k)),display(v))).join(''):
    line('Setting',esc(t.key))+line('Current',display(t.current))+line('New',display(t.value)))+'<p>'+alert+esc(t.warning)+' '+(t.mode==='Live'?'Apply immediately and save.':'Save for next restart.')+'</p>'+
   (t.risky?'<label class="field">Type ENABLE to accept this risk<input id="confirmRisk" required pattern="ENABLE" autocomplete="off"></label>':''),
-  ()=>{},restart?'Restart CLN':'Save');
+  ()=>{},restart?restartLabel:'Save');
   configAction=()=>configure(action,{...args,id:r.id,confirm:restart?$('confirmRestart').value:t.risky?$('confirmRisk').value:undefined});
  }catch(e){
   if(!$('dialog').open||args.id)modal('Node Settings','<p>'+esc(e.message)+'</p>',null);
