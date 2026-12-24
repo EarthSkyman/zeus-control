@@ -1,5 +1,7 @@
 # Zeus Control — Beta 6.2 (CLN + LND)
 
+[![Download Beta 6.2 (CLN + LND)](docs/download-beta6.2-cln-lnd.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.6.2-beta)
+
 Beta 6.2 keeps unrelated channels available during verified local CLN force closes with a pending rebalance. Setup explains when to pause schedules and how to confirm installation.
 
 **Zeus Control supports both XBT Core Lightning (CLN) and XBT Lightning Fork (LND).** One dashboard and one installer for Debian 13 and Ubuntu 24.04 LTS on amd64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. This experimental beta is for isolated testing. Keep your current installation until you choose to update. [Beta 5](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.5.0-beta) remains available.
