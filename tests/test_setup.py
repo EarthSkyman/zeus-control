@@ -55,14 +55,14 @@ class Setup(unittest.TestCase):
             dict(tag_name=t, draft=d)
             for t, d in [
                 ("v0.2.0-beta", False),
-                ("v1.0.0", True),
-                ("v0.10.0-beta", False),
-                ("v0.9.0-beta", False),
+                ("v2.0.0", True),
+                ("v1.10.0-beta", False),
+                ("v1.9.0-beta", False),
                 ("bad", False),
             ]
         ]
         with patch.object(updater, "download", return_value=json.dumps(data)):
-            self.assertEqual(updater.latest()["version"], "0.10.0-beta")
+            self.assertEqual(updater.latest()["version"], "1.10.0-beta")
         with self.assertRaises(ValueError):
             updater.version("0.4.0/../../bin")
 

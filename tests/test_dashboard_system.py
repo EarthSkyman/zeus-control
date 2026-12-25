@@ -40,9 +40,9 @@ class System(unittest.TestCase):
         self.replace(u,"trusted",lambda:True)
         self.replace(u,"listening",lambda:True)
         self.replace(u,"running",lambda:True)
-        self.replace(u,"installed",lambda: control.VERSION if control.release("current")=="release-old" else "1.0.0")
-        self.replace(u,"download",lambda *_:json.dumps([dict(tag_name="v1.0.0",draft=False)]))
-        self.target="1.0.0"
+        self.replace(u,"installed",lambda: control.VERSION if control.release("current")=="release-old" else "1.0.1")
+        self.replace(u,"download",lambda *_:json.dumps([dict(tag_name="v1.0.1",draft=False)]))
+        self.target="1.0.1"
         self.cfg={"node":"Z"}
 
     def send(self,op,**kwargs):
@@ -95,7 +95,7 @@ class System(unittest.TestCase):
         provision.run("openssl","pkey","-in",key,"-pubout","-out",pub)
         self.replace(u,"KEY",pub)
         with tarfile.open(archive,"w:gz") as tar:
-            f=tarfile.TarInfo("zeus-control-1.0.0/control.py")
+            f=tarfile.TarInfo("zeus-control-1.0.1/control.py")
             body=b"UPDATE_FORMAT = 1\n"
             f.size=len(body)
             tar.addfile(f,io.BytesIO(body))
