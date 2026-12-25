@@ -63,6 +63,8 @@ def exercise(browser, root):
     find('#mobileAll input').check()
     find('#batch').click()
     find('#batchKind').select_option('in')
+    assert find('#spliceBeta').is_visible()
+    assert 'Beta' in find('#batchKind option[value=in]').text_content()
     assert find('#partialSplice').is_checked()
     assert 'Ineligible · 1' in find('#spliceIssues').inner_text()
     assert '2 of 3 eligible' in find('#batchHint').inner_text()

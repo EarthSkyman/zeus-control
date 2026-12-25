@@ -221,6 +221,19 @@ class Commands(unittest.TestCase):
             raise TimeoutError()
         self.fail(method)
 
+    def test_live_traffic(self):
+        import time
+        now=time.time()
+        f=dict(status="settled",received_time=now-2,in_channel="a",out_channel="b",out_msat=1000,fee_msat=2)
+        self.s.forward_history=[f,dict(f,status="failed"),dict(f,in_htlc_id=2),dict(f,received_time=now-7200)]
+        self.assertNotIn("liveTraffic",self.m.handle(dict(action="view")))
+        req=dict(action="view",liveTraffic=True)
+        feed=self.m.handle(req)["liveTraffic"]
+        self.assertEqual(len(feed["rows"]),2)
+        self.assertEqual(feed,self.m.handle(req)["liveTraffic"])
+        self.assertEqual(feed["rows"][0]["path"],["a","b"])
+        self.assertFalse(self.sent)
+
     def test_receive_recovers_lost_response_without_reissuing(self):
         request = dict(action="receive", id="a" * 32, sat=123, description="order")
         records = []
@@ -2282,6 +2295,30 @@ class SettingsTests(unittest.TestCase):
         run.assert_not_called()
         show.return_value = b"123"
         self.change(action="restart", safe=False, id=token, confirm="RESTART")
+        run.assert_called_once()
+
+    @patch("settings.subprocess.run")
+    @patch("settings.subprocess.check_output", return_value=b"123")
+    def test_close_in_progress_restart_warning(self, show, run):
+        self.settings.service, self.settings.pid = "lightningd.service", 123
+        self.s.channels = {"abc": dict(state="CLOSINGD_SIGEXCHANGE", alias="Peer", htlcs=0)}
+        rpc = self.settings.rpc
+        self.settings.rpc = lambda method, **kw: (
+            dict(channels=[dict(channel_id="abc", state="CLOSINGD_SIGEXCHANGE")])
+            if method == "listpeerchannels" else rpc(method, **kw))
+        with self.assertRaisesRegex(ValueError, "CLOSINGD_SIGEXCHANGE"):
+            self.change(action="restart")
+        args = dict(action="restart", safe=False)
+        review = self.change(**args)
+        self.assertEqual(review["terms"]["channel_warnings"][0]["state"], "CLOSINGD_SIGEXCHANGE")
+        with self.assertRaises(ValueError):
+            self.change(**args, id=review["id"], confirm="wrong")
+        token = self.change(**args)["id"]
+        self.s.channels["abc"]["htlcs"] = 1
+        with self.assertRaises(ValueError):
+            self.change(**args, id=token, confirm="RESTART")
+        run.assert_not_called()
+        self.change(**args, id=self.change(**args)["id"], confirm="RESTART")
         run.assert_called_once()
 
     def test_income(self):

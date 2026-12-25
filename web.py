@@ -1,6 +1,7 @@
 """Single-operator loopback dashboard."""
 
 import access
+import operator_api
 import http.server
 import json
 import secrets
@@ -10,7 +11,7 @@ import economics
 import subprocess
 import threading
 import time
-from manager import monitor_rebalance, TICK
+from manager import monitor_rebalance, monitor_fees, TICK
 from pathlib import Path
 
 from bridge import site
@@ -19,6 +20,7 @@ from native import need
 ROOT = Path(__file__).resolve().parent
 ASSETS = {
     "/": ("index.html", "text/html"),
+    "/zeus_mcp.py": ("zeus_mcp.py", "text/plain"),
     "/app.js": ("app.js", "application/javascript"),
     "/app.css": ("app.css", "text/css"),
 }
@@ -39,7 +41,7 @@ class UI(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'self'; connect-src 'self' https://raw.githubusercontent.com/EarthSkyman/zeus-control-plugins/main/catalog.json; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         )
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -47,6 +49,8 @@ class UI(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith(operator_api.PREFIX):
+            return operator_api.endpoint(self)
         if self.headers.get("Host") != self.server.host or self.path not in ASSETS:
             return self.send(code=404)
         name, mime = ASSETS[self.path]
@@ -54,6 +58,8 @@ class UI(http.server.BaseHTTPRequestHandler):
         self.send(body, mime)
 
     def do_POST(self):
+        if self.path.startswith(operator_api.PREFIX):
+            return operator_api.endpoint(self)
         login=self.path=="/login" and hasattr(self.server,"sessions")
         auth=self.headers.get("Authorization","").encode()
         if (
@@ -74,7 +80,12 @@ class UI(http.server.BaseHTTPRequestHandler):
                 raise ValueError
             if login:
                 try:
-                    value=self.server.sessions.login(json.loads(raw)["password"])
+                    request = json.loads(raw)
+                    need(isinstance(request, dict), "Invalid sign-in.")
+                    if "logout" in request:
+                        self.server.sessions.logout(request["logout"], request.get("everywhere", False))
+                        return self.send(b"{}", "application/json")
+                    value = self.server.sessions.login(request["password"], request.get("remember", False))
                 except (KeyError,ValueError,TypeError,OSError):
                     return self.send(code=403)
                 return self.send(json.dumps(dict(token=value)).encode(),"application/json")
@@ -122,27 +133,35 @@ def invoke(home, cfg, raw):
     try:
         request = json.loads(raw)
         need(type(request) is dict, "Invalid request.")
-        if request.get("action") == "review" and request["args"].get("kind") in ("balance", "shift"):
-            need(request["args"].get("adaptive") is True, "Reload to review adaptive routing limits.")
-        manager = site(cfg, home)
-        answer = manager.handle(request)
-        if request.get("action") == "view":
-            answer["recovery_configured"] = bool(manager.verify_timeout)
-            if Path("/usr/bin/zeus-setup").is_file():
-                root=home.parent/"zeus-system"
-                answer["system"]={"backup":"No recent backup check","update":None}
-                try:
-                    record=json.loads((root/"backup-health.json").read_text())
-                    if record.get("node")==cfg["node"] and 0<=time.time()-record["checked"]<180:
-                        answer["system"]["backup"]="Recovery kit verified on disk"
-                except (OSError,ValueError,TypeError,KeyError,AttributeError):
-                    pass
-                try:
-                    answer["system"]["update"]=json.loads((root/"latest.json").read_text()).get("version")
-                except (OSError,ValueError,TypeError,AttributeError):
-                    pass
-            answer.setdefault("can_restart", bool(cfg.get("service")))
-            answer.setdefault("manage_options", bool(cfg.get("manage_options")))
+        def run(request, query):
+            if request.get("action") == "review" and request["args"].get("kind") in ("balance", "shift"):
+                need(request["args"].get("adaptive") is True, "Reload to review adaptive routing limits.")
+            if request.get("action") == "system":
+                import updater
+                return updater.dashboard(home, cfg, request)
+            manager = site(cfg, home)
+            manager.api_query = query
+            answer = manager.handle(request)
+            if request.get("action") == "view":
+                answer["recovery_configured"] = bool(manager.verify_timeout)
+                if Path("/usr/bin/zeus-setup").is_file():
+                    root=home.parent/"zeus-system"
+                    answer["system"]={"backup":"No recent backup check","update":None}
+                    try:
+                        record=json.loads((root/"backup-health.json").read_text())
+                        if record.get("node")==cfg["node"] and 0<=time.time()-record["checked"]<180:
+                            answer["system"]["backup"]="Recovery kit verified on disk"
+                    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                        pass
+                    try:
+                        answer["system"]["update"]=json.loads((root/"latest.json").read_text()).get("version")
+                    except (OSError,ValueError,TypeError,AttributeError):
+                        pass
+                answer.setdefault("can_restart", bool(cfg.get("service")))
+                answer.setdefault("manage_options", bool(cfg.get("manage_options")))
+            return answer
+
+        answer = operator_api.dispatch(home, cfg.get("node",""), request, run)
     except ValueError as exc:
         answer = {"error": str(exc)[:240]}
     except (KeyError, AttributeError, IndexError, TypeError):
@@ -158,7 +177,7 @@ def setup(home, cfg, port):
     server = Server(("127.0.0.1", port), UI)
     server.host = "127.0.0.1:" + str(server.server_port)
     server.token = token
-    server.sessions=access.Sessions(home/"password")
+    server.sessions=access.Sessions(home/"password", cfg.get("node", ""))
     server.invoke = lambda raw: invoke(home, cfg, raw)
     def check():
         try:
@@ -171,6 +190,10 @@ def setup(home, cfg, port):
                     db.close()
                 if queued:
                     site(cfg, home).handle(dict(action=TICK))
+        except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            pass
+        try:
+            monitor_fees(home, cfg["node"], lambda: site(cfg, home))
         except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
             pass
         try:

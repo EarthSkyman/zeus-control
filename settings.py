@@ -450,6 +450,12 @@ class Settings:
             terms = dict(
                 action="restart",
                 node=s.owner,
+                channel_warnings=[] if safe else [
+                    dict(id=k, name=c.get("alias") or k[:12], state=c["state"],
+                         htlcs=c.get("htlcs", 0), funding=bool(c.get("inflight")))
+                    for k,c in sorted(s.channels.items())
+                    if c["state"]!="CHANNELD_NORMAL" or c.get("htlcs") or c.get("inflight")
+                ],
                 options=self.saved(), file=bundled.fingerprint(self.path.read_text() if self.path else ""), service=self.service, pid=self.pid,
                 changes=[x["key"] for x in rows if x["mode"] == "Startup" and x["current"] != x["saved"]]+pending,
             )

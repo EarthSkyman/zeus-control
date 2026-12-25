@@ -17,9 +17,13 @@ The runner boots a temporary root filesystem twice using QEMU, without a NIC. Th
 
 ## Beta 5 and 6 to Beta 6.2
 
-Run `tests/vm/beta5_upgrade.sh /path/to/verified-beta5.deb /path/to/zeus-control-0.6.2-beta.tar.gz zeus-guest` for both guest images. Verify the Beta 5 package signature first. Each container runs the old updater with a temporary test key and simulated GitHub responses. It uses synthetic CLN Unix RPC or LND HTTPS data, a subprocess in place of systemd, a forced health failure, rollback and successful activation. Require both success lines. No production key or network is needed.
+Run `tests/vm/beta5_upgrade.sh /path/to/verified-beta5.deb /path/to/zeus-control-1.0.0.tar.gz zeus-guest` for both guest images. Verify the Beta 5 package signature first. Each container runs the old updater with a temporary test key and simulated GitHub responses. It uses synthetic CLN Unix RPC or LND HTTPS data, a subprocess in place of systemd, a forced health failure, rollback and successful activation. Require both success lines. No production key or network is needed.
 
 Repeat with the verified Beta 6 package. Run `tests/vm/migration.sh /path/to/old.deb /path/to/candidate-directory zeus-guest` for both packages and guest images. Require tampering rejection and both migration passes. The temporary supervisor inside the network-disabled test container starts the real dashboard. The RPC fixtures supply a pending CLN self-payment or a confirmed LND splice. Neither involves real funds.
+
+## Pre-release rehearsal from Beta 6.2
+
+Verify the installed Beta 6.2 package against the pinned public key first. Use a disposable, strictly newer candidate version in the lab. Run `beta5_upgrade.sh` with the old package, candidate source archive and guest image. For pending operations run `migration.sh` with the old package, directory containing that archive and the matching `migrate-1.0.0.sh` laboratory wrapper, guest image and candidate version as argument four. Set the wrapper’s archive name to the same candidate version. Only the disposable container creates a signing key. Require both backends to reject unverified funding and changed reviews, then preserve the exact journal after acknowledged, verified migration. Use the same immutable package for both boot tests.
 
 ## Backend and signed-update checks
 

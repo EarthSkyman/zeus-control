@@ -54,6 +54,17 @@ class Beta4(unittest.TestCase):
         key = json.loads(raw)["token"]
         self.assertNotEqual(key, fixture.token)
         self.assertEqual(post("/api", dict(action="view"), key)[0], 200)
+        code, raw = post("/login", dict(password=password, remember=True))
+        self.assertEqual(code, 200)
+        device = json.loads(raw)["token"]
+        logout = dict(logout=device, everywhere=True)
+        self.assertEqual(post("/login", logout, origin="http://example.invalid")[0], 403)
+        self.assertEqual(post("/api", dict(action="view"), device)[0], 200)
+        self.assertEqual(post("/login", logout)[0], 200)
+        self.assertEqual(post("/api", dict(action="view"), device)[0], 403)
+        self.assertEqual(post("/api", dict(action="view"), key)[0], 403)
+        self.assertEqual(post("/api", dict(action="view"), fixture.token)[0], 200)
+        key = json.loads(post("/login", dict(password=password))[1])["token"]
         p.write_bytes(access.record(password, password))
         self.assertEqual(post("/api", dict(action="view"), key)[0], 403)
         self.assertEqual(post("/login", dict(password=password + "x"))[0], 403)

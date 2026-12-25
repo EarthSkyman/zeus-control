@@ -17,6 +17,9 @@ import tarfile
 import tempfile
 import time
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import readiness
 import control
 import instances
@@ -29,6 +32,7 @@ KEY = Path("/etc/zeus-control/release.pem")
 if not KEY.exists() and not KEY.is_symlink():
     KEY = Path("/usr/lib/zeus-control/release.pem")
 DASH = "zeus-dashboard.service"
+LAUNCHER = Path("/usr/bin/zeus-setup")
 
 
 def version(value):
@@ -250,3 +254,94 @@ def apply(release, accepted=None):
     else:
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             activate(signed_source(Path(folder), release), release, accepted)
+
+
+def _record(name):
+    try:
+        value = json.loads((ROOT / name).read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _progress(target, state):
+    save(ROOT / "dashboard-update.json", json.dumps(dict(
+        target=target, state=state, at=int(time.time()))).encode())
+
+
+def dashboard_worker(target, digest):
+    """Run outside the dashboard unit so restart and rollback can complete."""
+    try:
+        need(version(target) > version(control.VERSION) and
+             re.fullmatch("[0-9a-f]{64}", digest), "Invalid review.")
+        need(control.BASE == (HOME / "current").resolve(), "Dashboard changed.")
+        _progress(target, "verifying")
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            source = signed_source(Path(folder), target)
+            _progress(target, "installing")
+            activate(source, target, digest)
+    except Exception:
+        _progress(target, "failed")
+        raise
+    _progress(target, "installed")
+
+
+def dashboard(home, cfg, request):
+    """Authenticated dashboard actions. No client-controlled files or URLs."""
+    import vault
+    action = request.get("operation")
+    managed = (home == HOME and ROOT.is_dir() and
+               (HOME / "current").resolve() == control.BASE and
+               LAUNCHER.is_file())
+    ready = managed and trusted()
+    backup = managed and vault.POLICY.is_file()
+    if action == "status":
+        return dict(version=control.VERSION, managed=managed, trusted=ready,
+                    backup=backup, latest=_record("latest.json") if managed else {},
+                    progress=_record("dashboard-update.json") if managed else {})
+    need(managed, "Open Setup on the host that runs this dashboard.")
+    if action in ("verifyBackup", "createBackup"):
+        need(backup and _record("backup.json").get("node") == cfg["node"],
+             "Configure backups for this node in local Setup first.")
+        create = action == "createBackup"
+        need(not create or request.get("confirm") is True, "Confirm backup creation.")
+        result = vault.check(refresh=create, force=create)
+        return dict(current=result["current"], saved=result["saved"])
+    need(ready, "Signed updates require the installed release verification key.")
+    if action == "check":
+        try:
+            return latest()
+        except (OSError, ValueError, KeyError, TypeError):
+            raise ValueError("GitHub check failed. Check connectivity and try again.") from None
+    need(action in ("review", "pause", "install"), "Unknown System action.")
+    target = request.get("version")
+    cache = _record("latest.json")
+    need(isinstance(target, str) and target == cache.get("version")
+         and 0 <= time.time() - cache.get("checked", 0) < 86400
+         and version(target) > version(control.VERSION), "Check GitHub again.")
+    need(listening(), "Check the dashboard service in local Setup.")
+    report = review(target)
+    need(report["node"] == cfg["node"], "Node identity changed.")
+    if action == "review":
+        return report
+    digest = report["digest"]
+    need(request.get("confirm") is True and request.get("digest") == digest,
+         "Review the current update and confirm again.")
+    if action == "pause":
+        need(report["schedules"], "Schedules changed. Review again.")
+        readiness.pause(home, cfg["node"])
+        return review(target)
+    readiness.require(report, digest if request.get("acceptRisk") is True else None)
+    # A fixed transient unit serializes installs for this Linux account.
+    try:
+        run("/usr/bin/systemd-run", "--user", "--collect", "--quiet",
+            "--unit=zeus-dashboard-update", "--property=UMask=0077",
+            "--property=NoNewPrivileges=yes", "--", sys.executable, "-IBS",
+            str(Path(__file__).resolve()), target, digest)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ValueError("Cannot start the updater. Check update status or use local Setup.") from None
+    return dict(started=True)
+
+
+if __name__ == "__main__":
+    dashboard_worker(*sys.argv[1:])

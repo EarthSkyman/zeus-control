@@ -6,16 +6,27 @@
 <div id="guideBubble" role="tooltip" hidden></div>
 <dialog id="login"><form method="dialog" id="auth"><h2>Zeus Control</h2><small>Supports XBT CLN and LND</small>
 <label class="field">Dashboard password or access token<input id="access" type="password" autocomplete="current-password" required maxlength="256" minlength="12"></label>
+<label class="rememberDevice"><input type="checkbox" id="remember" autocomplete="off"> Remember this device for 30 days</label>
+<small>Use only on a trusted device. Anyone using this browser profile can access your funds.</small>
 <p id="authHint">Use your setup password. Existing installations can still use their private token.</p>
 <button type="submit">Sign in</button></form></dialog>
 <header><div class="wrap top">
+<div class="brandGroup">
 <button id="mode" class="brand" type="button" title="Switch to Zeus Advanced"><svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#074c40"/><path d="M12 9h18l-9 10h7L12 33l6-11h-7l10-10H11z" fill="#98f1c2"/></svg> Zeus <span id="modeName">Control</span><svg aria-hidden="true" width="15" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button>
+<button type="button" id="donate" aria-haspopup="dialog" aria-controls="donation"><span aria-hidden="true">♡</span> Donate to poor pleb</button>
+</div>
 <button type="button" id="menuOpen" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="drawer"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
 <div id="rail">
 
 <div class="railTitle">Navigation</div><nav aria-label="Main"><button data-tab="treasury" class="selected"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6H5a2 2 0 0 1 0-4h13v4M3 4v14a2 2 0 0 0 2 2h15v-5M21 10h-5a2.5 2.5 0 0 0 0 5h5z"/></svg>Treasury</button><details id="networkNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V5m-6 11 4-4m4 0 4 4M9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></svg>Lightning</summary><button data-tab="channels">Our channels</button><button data-tab="nodes">Available nodes</button><button data-tab="map">Network Map</button><button data-tab="problems">Problems</button></details>
-<details id="automationNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5M13 8l-3 5h4l-3 4"/></svg>Automations</summary><button data-tab="automation">Auto Rebalance</button><button data-tab="statistics">Statistics</button></details>
-<button data-tab="settings"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M7 3h4v6H7zM13 15h4v6h-4z"/></svg>Node Settings</button></nav>
+<details id="automationNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5M13 8l-3 5h4l-3 4"/></svg>Automations</summary><button data-tab="automation">Auto Rebalance</button><button data-tab="autoFees">Auto Fees</button><button data-tab="statistics">Statistics</button></details>
+<button data-tab="records" id="dataNav"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>Data</button>
+<div id="settingsNav">
+<button type="button" id="settingsToggle" aria-expanded="false" aria-controls="settingsLinks">Settings</button>
+<div id="settingsLinks">
+<button data-tab="settings"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M7 3h4v6H7zM13 15h4v6h-4z"/></svg>Node Settings</button>
+<button data-tab="system"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4m-5 0h10"/></svg>System<span class="simpleSuffix"> Settings</span></button>
+</div></div></nav>
 <div class="railTitle preferences">Preferences</div>
 <div id="units" role="group" aria-label="Amount unit"><button data-unit="sat" aria-pressed="true">sat</button><button data-unit="XBT" aria-pressed="false">XBT</button></div>
 <button type="button" id="theme" role="switch" aria-label="Dark mode" aria-checked="false" title="Dark mode"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg><span>Dark mode</span></button>
@@ -27,13 +38,89 @@
 <main class="wrap">
 <div class="heading"><div><h1 id="title">Treasury</h1><p id="subtitle">Loading native wallet and channels…</p></div>
 <div class="refresh"><small id="updated"></small><button id="refresh" title="Refresh now" aria-label="Refresh now">↻</button></div></div>
-<div id="runNotice" hidden><span>Auto rebalance in progress · Manual channel changes temporarily unavailable</span><button type="button" class="small" id="viewRun">View progress</button></div>
+<div id="runNotice" role="status" hidden><span>Auto Rebalance in progress · Manual channel changes temporarily unavailable</span><button type="button" class="small" id="viewRun">View progress</button></div>
 <div id="alert" role="status" hidden></div>
+<section id="systemPage" hidden>
+<div class="sysTabs" role="group" aria-label="System tools">
+<button data-system="updates" aria-pressed="true">Updates</button>
+<button data-system="plugins" aria-pressed="false">Plugins</button>
+<button data-system="backups" aria-pressed="false">Backups</button>
+<button data-system="recovery" aria-pressed="false">Recovery</button>
+<button data-system="api" aria-pressed="false">API &amp; MCP</button>
+<button data-system="about" aria-pressed="false">About Zeus</button>
+</div>
+<div class="panel sysCard" id="sysPlugins" hidden>
+<div class="pluginLine"><h2>Dashboard plugins · Beta</h2><button id="pluginRefresh">Refresh</button><button id="pluginCheck" class="solid">Check GitHub</button></div>
+<p>Optional read-only panels. Check GitHub manually or import a signed catalog. Installing or updating leaves the plugin disabled.</p>
+<p id="pluginRunner" role="status"></p>
+<details><summary>Import signed catalog</summary><input type="file" id="pluginFile" accept=".json"></details>
+<details><summary>Plugin settings backup</summary>
+<p>Export installed versions and settings separately from node backups. Restoring replaces matching settings and leaves restored plugins disabled.</p>
+<button type="button" id="pluginExport">Export settings</button> <label>Restore settings <input id="pluginRestore" type="file" accept=".json"></label></details>
+<p id="pluginNotice" role="status"></p><div id="pluginRows"></div>
+</div>
+<div class="panel sysCard" id="sysUpdates">
+<div class="sysRow"><div><h2>Software updates</h2><p id="sysInstalled"></p></div><button id="sysCheck" class="solid" disabled>Check GitHub</button></div>
+<p id="sysAvailable" role="status">Reading update status…</p>
+<p id="sysProgress" role="status" hidden></p>
+<button id="sysReview" hidden>Review update</button>
+<div id="sysFindings" hidden>
+<h3 id="sysReviewTitle"></h3><div id="sysIssues"></div>
+<p>Verify your recovery material first. Keep the node and chain backend online. Never resend an unresolved payment.</p>
+<label id="sysRiskLabel" hidden><input type="checkbox" id="sysRisk"> I understand that pending operations may settle or fail during the restart.</label>
+<button id="sysPause" hidden>Pause active schedules to continue</button>
+<button class="solid" id="sysInstall" hidden>Install update</button>
+<button id="sysCancel">Cancel</button>
+</div>
+<p class="sysNote">Checking is optional. Zeus verifies the release signature before installing the dashboard and Setup. Only the dashboard restarts. Node software and the Debian package stay unchanged.</p>
+</div>
+<div class="panel sysCard" id="sysBackups" hidden>
+<h2>Encrypted backups</h2><p id="sysBackupStatus"></p>
+<div class="sysRow"><button id="sysVerify" disabled>Verify backup</button><button id="sysCreate" disabled>Create backup now</button></div>
+<p>Use local Setup on the host to choose a backup destination and a separate recovery key location. Keep both safe.</p>
+</div>
+<div class="panel sysCard" id="sysRecovery" hidden>
+<h2>Recovery</h2><p id="sysRecoveryText"></p>
+<p>On a trusted offline machine, open Zeus Control → Recovery. Select the encrypted archive, its separate key and an empty output directory. Verify the node identity before proceeding.</p>
+<p>Never run two copies of the same node or restore a stale channel database. Never enter recovery keys in this dashboard.</p>
+</div>
+<div class="panel sysCard" id="sysApi" hidden>
+<div class="sysRow"><h2>API keys · Beta</h2><button id="apiSchema">Download OpenAPI</button></div>
+<p>Read-only keys can inspect private node data and preview changes. Full control can spend funds and change settings. Revoke a key here to block new requests.</p>
+<div class="sysRow apiControls">
+<label class="field">Key name<input id="apiLabel" maxlength="60" placeholder="Integration name" autocomplete="off"></label>
+<label class="field">Access<select id="apiMode"><option value="read">Read-only</option><option value="full">Full control</option></select></label>
+<button id="apiCreate" class="solid">Create key</button>
+</div>
+<p id="apiMessage" role="status"></p>
+<div id="apiOnce" hidden>
+<strong>Save this key now. It is shown only once.</strong>
+<code id="apiSecret"></code>
+<button id="apiSecretCopy">Copy key</button> <button id="apiDismiss">Hide key</button>
+</div>
+<div id="apiList"></div>
+<div class="sysNote">
+<div class="sysRow"><h2>Local API</h2><button id="apiUrlCopy">Copy URL</button></div>
+<code id="apiUrl"></code>
+<p>Use a Bearer key with GET openapi.json for available operations. Send JSON by POST to an operation on this URL.</p>
+</div>
+<div class="sysNote">
+<div class="sysRow"><h2>MCP server</h2><a href="/zeus_mcp.py" download="zeus_mcp.py">Download Python server</a></div>
+<p>Save the key in a private file readable only by you (chmod 600 on Linux). Replace both paths in this stdio configuration and add it to your MCP client. Keep the local connection open. The browser can close.</p>
+<details><summary>Client configuration</summary><pre id="apiConfig"></pre><button id="apiConfigCopy">Copy configuration</button></details>
+</div>
+</div>
+<div class="panel sysCard" id="sysAbout" hidden>
+<h2>Zeus Control</h2><p id="sysBuild"></p><p id="sysNode"></p>
+<a href="https://github.com/EarthSkyman/zeus-control/releases" rel="noopener noreferrer" target="_blank">Release history ↗</a>
+</div>
+<p id="sysMessage" role="alert" hidden></p>
+<p class="sysNote" id="sysLocal">Setup runs on the computer hosting Zeus. Remote users can open it over an SSH tunnel. <a href="zeus-control://setup">Open local setup ↗</a></p>
+</section>
 <section id="settings" hidden>
-<div class="panel prefs" hidden id="systemPanel">
-<h2>System</h2><p id="systemHealth"></p>
-<p>Open Zeus Control from the Debian application menu to manage backups and updates on this machine.</p>
-<a href="zeus-control://setup">Open local setup ↗</a></div>
+<div class="panel prefs"><h2>Dashboard access</h2>
+<p id="sessionInfo" role="status"></p>
+<div class="tools"><button id="signOut">Sign out</button><button id="signOutAll">Sign out all devices</button></div></div>
 <div class="panel prefs">
 <div class="toolbar"><input id="filter" type="search" placeholder="Search settings" aria-label="Search settings"><select id="group" aria-label="Filter settings"><option>All settings</option><option>Editable</option><option>Live</option><option>Startup</option><option>Advanced</option><option>Bundled plugins</option><option>Pending</option><option>Read only</option><option>Safe Mode locked</option><option>Plugin unavailable</option><option>Developer</option><option>Maintenance</option><option>Protected</option></select><button id="restart">Restart CLN</button></div>
 <p id="settingsHint"></p><div id="bundleList"></div><div id="options"></div></div></section>
@@ -46,6 +133,7 @@
   <option value="capacity">Capacity</option><option value="centrality">Centrality</option><option value="connectivity">Connectivity</option><option value="profit">Profitability</option><option value="force">Force-directed</option>
  </select></div>
  <div id="mapCenterLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapCenter" checked>Center my node</label></div>
+ <div id="mapEmphasizeLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapEmphasize" autocomplete="off" checked>Emphasize me</label></div>
  <div id="map3DLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="map3D" autocomplete="off">3D</label></div>
  <div id="mapChannelsLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapChannels" autocomplete="off" checked>Channels</label></div>
  <div id="mapHideLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapHide" autocomplete="off" checked>Hide names</label></div>
@@ -53,7 +141,13 @@
  <div id="mapDates" hidden><select id="mapDay" aria-label="Snapshot day"></select><select id="mapTime" aria-label="Snapshot time"></select></div>
   <form id="mapSearch"><input type="search" aria-label="Find node by name or key" list="mapNames" placeholder="Find alias or public key" autocomplete="off" required><datalist id="mapNames"></datalist><button>Find</button></form>
   <button id="mapFull" aria-pressed="false">Full screen</button>
+  <button id="mapEffects" aria-expanded="false" aria-controls="mapDepth" hidden>3D effects</button>
   <button id="mapPrefs" aria-expanded="false" aria-controls="mapOptions">Map settings</button>
+ </div>
+ <div id="mapDepth" class="mapToolbar" hidden>
+ <div id="mapPerspectiveLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapPerspective" autocomplete="off">Stronger perspective</label></div>
+ <div id="mapFadeLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapFade" autocomplete="off">Fade distant objects</label></div>
+ <div id="mapBackdropLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="mapBackdrop" autocomplete="off">Shaded background</label></div>
  </div>
  <form id="mapOptions" hidden>
   <label>Refresh interval (minutes)<input id="mapMinutes" type="number" min="15" max="1440" required></label>
@@ -64,6 +158,9 @@
  <div class="mapLayout">
   <div id="mapStage">
    <canvas id="mapCanvas" aria-label="Network graph. Search or use the peer list to select nodes. Arrow keys pan, plus and minus zoom." tabindex="0"></canvas>
+   <div id="mapPickNotice" role="status" hidden></div>
+   <canvas id="trafficLight" hidden aria-hidden="true"></canvas>
+   <div id="trafficHud" hidden><span></span><button id="trafficStop">Stop</button></div>
    <div class="mapZoom"><button id="mapPlus" aria-label="Zoom in">+</button><button id="mapMinus" aria-label="Zoom out">−</button><button id="mapFit">Fit</button><button id="mapHome">My node</button><button id="mapReset" title="Clear manually dragged positions for this layout">Reset layout</button></div>
    <div id="mapLegend"></div>
   </div>
@@ -71,6 +168,136 @@
  </div>
  <div class="mapFoot"><span id="mapStamp"></span><span id="mapCriterion"></span><span id="mapGesture">Middle-drag anywhere to pan · Scroll to zoom · Select a node to explore</span></div>
 </div>
+<section class="panel" id="replayPanel">
+ <div class="trafficBar">
+  <button id="trafficToggle" aria-expanded="false" aria-controls="trafficLists">Replay</button>
+  <div id="trafficLiveLabel"><label class="autoSwitch"><input type="checkbox" role="switch" id="trafficLive" autocomplete="off">Live traffic</label></div>
+  <label>From <input type="date" id="trafficFrom"></label>
+  <label>Through <input type="date" id="trafficTo"></label>
+  <label>Seconds per transaction <select id="trafficSpeed"></select></label>
+  <button class="solid" id="trafficAll">Replay traffic</button>
+ </div>
+ <small id="trafficStatus" role="status"></small>
+ <div id="trafficLists" hidden>
+  <section><div class="trafficBar"><h3>Successful rebalance history</h3><button data-play="rebalance">Replay all</button></div><div id="trafficRebalances"></div></section>
+  <section><div class="trafficBar"><h3>Routed transactions</h3><button data-play="forward">Replay all</button></div><div id="trafficForwards"></div></section>
+ </div>
+</section>
+<section class="panel" id="mapChannelsPanel">
+ <div class="trafficBar">
+  <button id="mapOpenToggle" aria-expanded="false" aria-controls="mapOpenBody">Open Channels</button>
+  <small id="mapOpenCount" aria-live="polite"></small>
+  <button id="mapOpenClear" disabled>Clear all</button>
+ </div>
+ <div id="mapOpenBody" hidden>
+  <small>Double-click an available node to add it. Uncheck a row to leave it out of the review.</small>
+ </div>
+</section>
+</section>
+<section id="autoFees" hidden>
+ <section class="panel">
+  <div class="kicker"><h3>Market overview</h3><small id="feeStamp"></small></div>
+  <div class="forwardMetrics" id="feeTotals"></div>
+ </section>
+ <section class="panel">
+  <div class="autoHead">
+   <h2><button id="feesFold" aria-expanded="true" aria-controls="feesBody">Simple Fees</button></h2>
+   <label class="autoSwitch" id="feeSwitchLabel"><input id="feeSwitch" type="checkbox" role="switch" aria-label="Simple Fees" disabled><span id="feeMode">Off</span></label>
+  </div>
+  <div id="feesBody">
+   <form id="feeControls">
+    <div class="feesGrid">
+     <div>
+      <label class="field">Review interval (hours)<input id="feeInterval" type="number" min="1" max="8760" value="24" required></label>
+      <label class="autoSwitch"><input type="checkbox" role="switch" id="feeSpeed">Limit adjustment speed</label>
+      <fieldset id="feeSteps" hidden disabled>
+       <div class="feePair">
+        <label class="field">Adjustment window (hours)<input id="feeWindow" type="number" min="1" max="8760" value="24" required></label>
+        <label class="field">Movement per window (%)<input id="feePercent" type="number" min="0" max="100" value="25" required></label>
+       </div>
+       <div class="feePair">
+        <label class="field">Minimum base movement allowance (msat)<input id="feeBaseStep" type="number" min="1" max="4294967295" value="50" required></label>
+        <label class="field">Minimum rate movement allowance (ppm)<input id="feePpmStep" type="number" min="1" max="5000" value="2" required></label>
+       </div>
+       <p class="feeNote">Each fee can move by the larger of its percentage or minimum allowance across all reviews in a window. New allowances start with the next window. Bounds and P0 take priority.</p>
+      </fieldset>
+      <p class="feeNote" id="feeDirect">Apply the calculated fees in one step within your bounds. With automation on, saving a switch to this mode starts a review immediately. With automation off, use Force fees now.</p>
+      <label class="autoSwitch"><input type="checkbox" role="switch" id="feeCompensate">Compensate for fee limits</label>
+      <p class="feeNote" id="feeCompensationNote"></p>
+      <label class="field">Target percentile · 0–100<input id="feeTarget" type="number" min="0" max="100" step="any" value="50" required></label>
+      <div class="feePair">
+       <label class="field">Minimum ppm<input id="feeFloor" type="number" min="0" max="5000" value="10" required></label>
+       <label class="field">Maximum ppm<input id="feeLimit" type="number" min="0" max="5000" value="100" required></label>
+      </div>
+      <div class="feePair">
+       <label class="field">Minimum base (msat)<input id="baseMin" type="number" min="0" max="4294967295" value="200" required></label>
+       <label class="field">Maximum base (msat)<input id="baseMax" type="number" min="0" max="4294967295" value="500" required></label>
+      </div>
+     </div>
+     <div class="feeEstimate">
+      <h3>Saved policy</h3><div id="feeSaved"></div>
+      <p class="feeNote">P0 targets zero before minimums. P100 targets 1 ppm above the highest competing offer at each size. A single policy may only approximate these targets. Limits take priority.</p>
+      <button type="button" id="feeForce" disabled>Force fees now</button>
+      <button type="button" id="feeCancel" hidden>Cancel remaining</button>
+      <small id="forceResult" role="status"></small>
+     </div>
+    </div>
+    <div class="autoActions"><button type="submit" id="feePreview">Preview fees</button><button type="button" id="feeReset">Discard edits</button><small id="feeMessage" role="status"></small><button type="button" class="solid" id="feeSave" disabled>Save changes</button></div>
+   </form>
+   <p class="feeNote">Estimates use 0.1%, 1% and 10% of channel capacity. Confidence reflects the number and concentration of competitors. Below 3 nodes or 2 effective competitors, a size is skipped. Two sizes must qualify.</p>
+   <p class="feeNote">Exclusions save immediately. Exclude peer covers current and future channels. Zero base with zero ppm stays protected.</p>
+   <div class="ecoScroll"><table id="feeTable" aria-label="Simple Fees preview"><thead><tr><th>Channel</th><th>Exclude peer</th><th>Exclude channel</th><th>Capacity · sat</th><th>Base · msat</th><th>Variable · ppm</th><th>Market targets · sat → ppm</th><th>Confidence</th><th>Status</th></tr></thead><tbody id="feeRows"></tbody></table></div>
+  </div>
+ </section>
+</section>
+<section id="records" hidden>
+ <div class="recordTools">
+  <button id="forwardTab" aria-pressed="true">Routed transactions</button>
+  <button id="rebalanceTab" aria-pressed="false">Successful rebalance history</button>
+  <button id="failureTab" aria-pressed="false">Failures</button>
+  <button id="archiveTab" aria-pressed="false">Snapshots</button>
+  <label class="period">Period <select id="recordDays"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="180" selected>Last 180 days</option></select></label>
+ </div>
+ <div class="panel">
+  <div id="failureTools" class="recordTools" hidden><label>Activity <select id="failureKind"><option value="failures">Failed forwards</option><option value="failed_rebalance">Failed rebalance attempts</option></select></label></div>
+  <div id="archiveTools" class="recordTools" hidden>
+   <label>Series <select id="recordSeries"><option value="prices">Peer and channel fees</option><option value="network">Network benchmark</option><option value="balances">Channel liquidity</option><option value="forecasts">Advanced forecasts</option><option value="maps">Network maps</option></select></label>
+   <label id="recordScopeLabel">Channel <select id="recordScope"><option value="">All peers</option></select></label>
+  </div>
+  <div id="recordTotals"></div>
+  <small id="exclusionSummary" hidden></small>
+  <p id="recordNote" class="feeNote" role="status"></p>
+  <div class="ecoScroll" id="recordScroll"><table aria-label="Transaction history"><thead id="recordHead"></thead><tbody id="recordRows"></tbody></table></div>
+  <div class="pager" id="recordPager"><button id="recordPrev">Previous</button><span id="recordPage"></span><button id="recordNext">Next</button></div>
+  <section id="historyChart" hidden>
+   <div class="recordTools">
+    <h3>History</h3>
+    <label>Last <input id="historyDays" type="number" min="1" max="180" required value="180"> days</label>
+    <label>Metric <select id="historyMetric"></select></label>
+    <label id="historySizeLabel" hidden>Payment <select id="historySize"></select></label>
+    <label>Interval <select id="historyHours"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6">6 hours</option><option value="12">12 hours</option><option value="24" selected>1 day</option><option value="168">1 week</option></select></label>
+   </div>
+   <output id="historyValue"></output>
+   <div class="historyFrame">
+    <div><small id="historyHigh"></small><small id="historyMiddle"></small><small id="historyLow"></small></div>
+    <div id="historyPlot" role="slider" aria-valuemin="0" tabindex="0"></div>
+   </div>
+   <div class="historyDates"><small id="historyStart"></small><small id="historyMidDate"></small><small id="historyEnd"></small></div>
+   <p class="feeNote" id="historyHelp"></p>
+  </section>
+  <section id="dataExclusions" hidden>
+   <h3>Data exclusions</h3>
+   <p class="feeNote">Hide activity involving selected peers across all their known channels. This applies to forwards, rebalances and failures in Data, including past records and new channels. Records with no identifiable match stay visible.</p>
+   <p class="feeNote">Saved for this node across devices. Original records, snapshots, Statistics and automation stay unchanged.</p>
+   <div class="recordTools">
+    <input id="exclusionSearch" type="search" placeholder="Search alias or paste a peer public key" aria-label="Search data exclusions" autocomplete="off">
+    <label><input id="onlyExcluded" type="checkbox"> Selected only</label>
+    <small id="exclusionCount"></small>
+   </div>
+   <div id="exclusionPeers"></div>
+   <div class="autoActions"><small role="status" id="exclusionStatus"></small><button id="resetExclusions" disabled>Discard edits</button><button class="solid" id="saveExclusions" disabled>Save exclusions</button></div>
+  </section>
+ </div>
 </section>
 <section id="market" hidden>
 <section class="panel">
@@ -112,6 +339,8 @@
 <small>Wait after each run finishes.</small><small>Keep fixed times and skip missed runs.</small></fieldset></div>
 <p class="scheduleNote">When on, Zeus attempts circular payments on all eligible channels, even with the dashboard closed. Fee limits apply per run. Switching off stops new attempts.</p>
 <div class="scheduleNext">Next scheduled execution <strong id="nextExecution" role="status">—</strong></div>
+<div class="runOnce"><button type="button" id="forceRebalance" disabled>Force rebalance now</button>
+<small id="forceRebalanceNote" role="status"></small></div>
 <p id="lastCheck"></p><div id="autoFields"></div>
 <div class="autoActions"><small id="saveNote" role="status"></small><button type="submit" class="solid" id="saveProfile">Save settings</button></div>
 </div></form>
@@ -148,7 +377,7 @@
 <section id="treasury"></section>
 <section id="tablePage" hidden>
 <section id="forwarding" class="panel" aria-label="Forwarding statistics" hidden></section>
-<div class="panel">
+<div class="panel" id="nodeTable">
 <div class="toolbar">
 <label class="search"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg><input id="search" type="search" aria-label="Search alias or key" placeholder="Search alias or key"></label>
 <div class="tools"><button id="balance">Rebalance all</button><button id="subset">Rebalance selected</button><button id="policy">Edit fees</button>
@@ -159,13 +388,29 @@
 <label class="field">Per peer (1–20 seconds)<input id="connectSeconds" type="number" min="1" max="20" required value="5"></label>
 <label class="field">Total window (10–150 seconds)<input id="windowSeconds" type="number" min="10" max="150" required value="100"></label></details>
 <button class="solid" id="batch">Review batch</button></div></div>
+<small id="selectionHint"></small>
 <div id="toolsError" role="status"></div>
 <div class="sort"><span id="results"></span><label>Sort by <select id="sort"></select></label><button id="order" aria-label="Reverse order">↓</button></div>
 <div id="grid"></div>
 <div class="pager"><span id="legend"></span><div><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></div></div></div>
 <div id="activity"></div></section>
+<div id="pluginPanels" hidden></div>
 <footer><span id="version"></span><span id="identity"></span></footer>
 </main>
+<dialog id="donation" aria-labelledby="donationTitle">
+<form method="dialog">
+<div class="donationLine"><h2 id="donationTitle">Donate to poor pleb</h2><button aria-label="Close donation details" autofocus>×</button></div>
+<p>Poor pleb needs your help. His liquidity is low and jobs are hard to find for him in Croatia. Profitable or not, he’ll keep building Zeus. Pleb believes free money matters for society and, ultimately, for pleb himself.</p>
+<h3>Zeus Eksperimental (CsHaxer)</h3>
+<p>Use an XBT mainnet wallet. Lightning requires XBT BOLT12 support.</p>
+<div class="donationLine"><strong>XBT Lightning · BOLT12 offer</strong><button type="button" id="copyDonationOffer">Copy offer</button></div>
+<code id="donationOffer">lno1pgg5c6t8dp6xu6twvus8qcted4jkuaqvgyqsqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqtzzquchf5yes44e3dzngqy0wrxxlxsu4uparclavkdrasxjjcyqf2qjc</code>
+<details><summary>Show BOLT12 offer QR</summary><canvas id="donationOfferQR" aria-label="XBT BOLT12 offer QR code"></canvas></details>
+<div class="donationLine"><strong>XBT · On-chain</strong><button type="button" id="copyDonationAddress">Copy address</button></div>
+<code id="donationAddress">bc1q0jjyyal7dfx5agjq79ycgl36wc3cuqw484768n</code>
+<details><summary>Show address QR</summary><canvas id="donationAddressQR" aria-label="XBT address QR code"></canvas></details>
+</form>
+</dialog>
 <dialog id="dialog"><form id="form"><h2 id="modalTitle"></h2><div id="body"></div><p class="error" id="error" role="alert"></p>
 <div class="actions"><button type="button" id="cancel">Cancel</button><button class="solid" id="accept">Review</button></div></form></dialog>
 </body></html>

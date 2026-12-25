@@ -112,6 +112,34 @@ class LightningFork(unittest.TestCase):
         self.x = Fixture()
         self.m = lnd.LightningManager(self.x, self.home, "local")
 
+    def test_data_history(self):
+        original=self.x.call
+        def call(path,*args,**kw):
+            if path=="/v1/switch":
+                return dict(forwarding_events=[dict(chan_id_in=lnd.numeric("980000x1x1"),chan_id_out=lnd.numeric("4x5x6"),
+                    amt_in_msat="5001",amt_out_msat="5000",fee_msat="1",timestamp_ns=str(time.time_ns()-5000000000))])
+            return original(path,*args,**kw)
+        self.x.call=call
+        log=self.m.handle(dict(action="transaction_history",node=A,kind="forward"))
+        self.assertEqual(log["rows"][0]["path"],["980000x1x1","4x5x6"])
+        self.assertEqual((log["fees"],log["volume"]),(1,5000))
+        live=dict(action="view",liveTraffic=True)
+        self.assertEqual(self.m.handle(live)["liveTraffic"]["rows"][0]["path"],log["rows"][0]["path"])
+        self.m.handle(dict(action="save_data_exclusions",node=A,revision=0,peers=[B]))
+        filtered=self.m.handle(dict(action="transaction_history",node=A,kind="forward",until=log["until"]))
+        self.assertEqual((filtered["hidden"],filtered["count"]),(1,0))
+        self.assertFalse(self.m.handle(live)["liveTraffic"]["rows"])
+        self.assertFalse(self.x.sent)
+
+    def test_fee_sizes(self):
+        self.m.handle(dict(action="fee_size", node=A, sat=25000))
+        self.m.handle(dict(action="fee_size", node=A, sat=50000))
+        market = self.m.handle(dict(action="market_statistics", node=A, days=1, mode="all"))["market"]
+        self.assertEqual(market["custom"],[25000,50000])
+        self.assertIsNotNone(market["total"]["ourRate25000"])
+        self.assertIsNotNone(market["total"]["fixedinbound"])
+        self.assertEqual(self.x.sent, [])
+
     def test_view_and_map(self):
         v = self.m.handle(dict(action="view"))
         self.assertTrue(v["safe"])

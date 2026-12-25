@@ -1,14 +1,14 @@
-# Zeus Control Beta 6.2 · Linux setup (CLN + LND)
+# Zeus Control 1.0.0 · Linux setup (CLN + LND)
 
-Zeus Control Beta 6.2 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control 1.0.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
-This beta targets Debian 13 or Ubuntu 24.04 LTS on amd64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
+Zeus Control targets Debian 13 or Ubuntu 24.04 LTS on amd64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
 
 ## Start
 
-1. Verify the origin and digest of the package before installation. Open it with a Debian package manager or run `sudo apt install ./zeus-control_0.6.2-beta6.2_amd64.deb` in the download folder. APT resolves dependencies including Tor and age. Installing the package alone does not create a wallet.
+1. Verify the origin and digest of the package before installation. Open it with a Debian package manager or run `sudo apt install ./zeus-control_1.0.0_amd64.deb` in the download folder. APT resolves dependencies including Tor and age. Installing the package alone does not create a wallet.
 2. Launch **Zeus Control** from the desktop as the operator. Alternatively run `zeus-setup`. On a headless server use `zeus-setup --no-browser` and forward loopback ports 8791 and 8790 over SSH. Open the printed private URL only in a trusted browser. Never publish either port or share the URL.
-3. Choose an existing or new node. The setup URL expires after 30 minutes. Reopen the launcher to resume. Set a unique dashboard password of 12–256 characters in final review. Password sessions expire after eight hours. Change or reset it under **Overview** with the trusted local launcher. This invalidates password sessions. The independent recovery token in `~/.local/share/zeus-control/token` still grants full access.
+3. Choose an existing or new node. The setup URL expires after 30 minutes. Reopen the launcher to resume. Set a unique dashboard password of 12–256 characters in final review. By default a password session lasts up to eight hours in the current tab. Change or reset it under **Overview** with the trusted local launcher. This invalidates password sessions. The independent recovery token in `~/.local/share/zeus-control/token` still grants full access.
 4. Services run under the logged-in user. For unattended startup turn on **Start user services before login** in Overview. Zeus requests lingering through systemd and polkit. An administrator may need to approve this under local policy. Check that the home and any replica disk are mounted at boot. This also keeps other user services running after logout.
 
 ## Lightning Fork (LND)
@@ -56,18 +56,40 @@ Check the full chain's current storage requirement separately. The wizard checks
 
 ## Updates and trust
 
-### From the Beta 5 or 6 desktop or SSH setup
+### Dashboard System section
+
+In Simple, open **Settings → System Settings**. In Advanced, open **System**. Select **Updates → Check GitHub** from a signed-in dashboard, including over a private tunnel. On a managed installation, choose **Review** for a newer release. Verify your recovery material and the displayed node. Resolve blockers and pause schedules when prompted. Acknowledge pending-operation risks if present. Select **Install** and confirm the restart. Checking, reviewing and pausing never install software. After 24 hours, check GitHub again before installing.
+
+The updater runs under the same Linux account in a separate user service. It verifies the signature and checks readiness again before switching code. It restarts only the dashboard and checks its health. Reopen System after reconnecting to verify the version and node before resuming automation. If a browser loses contact, check the installed version before retrying. Use local Setup if the dashboard is unavailable.
+
+**System → Backups** checks a configured encrypted archive against the current recovery material or creates a new encrypted copy after confirmation. A checksum check cannot replace a recovery drill. Use local Setup for initial configuration and offline recovery. **About Zeus** lists the dashboard version and node identity.
+
+### From the Beta 5 through 6.2 desktop or SSH setup
 
 1. You can stay on your current version. Daily notifications start off and only check for releases. Verify your recovery kit, back up dashboard state with the dashboard stopped, disable both rebalance schedules and clear queued and pending work before updating. Keep CLN or LND and the chain backend online.
-2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 0.6.2-beta** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
+2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.0.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
 3. Refresh the dashboard and verify the node ID, settings, history and backup status before re-enabling schedules. If the check fails, keep automation off and inspect the error. Never erase pending work to get past a check.
 4. The running setup session still serves its original code. Exit that process or wait for its 30-minute session to end. Open **Zeus Control** from the desktop again. Over SSH run `~/.local/share/zeus-control/zeus-setup --no-browser` with the same tunnel. Use this path if a custom desktop entry overrides the shortcut. Keep session links private.
 
-The signed release changes the dashboard and setup wizard together for this login. The Beta 5 system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the Beta 6.2 Debian package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
+The signed release changes the dashboard and setup wizard together for this login. The Beta 5 system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the 1.0.0 Debian package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
+
+### When the dashboard cannot load the node
+
+If the page opens, use **Open System**. Update status and recovery instructions remain available on a failed first node refresh. Native checks still require the correct node, backend and synchronization. If the service itself is unreachable, use the original operator account and check the dashboard independently.
+
+```sh
+systemctl --user status zeus-dashboard.service
+journalctl --user -u zeus-dashboard.service -n 80 --no-pager
+~/.local/share/zeus-control/zeus-setup --no-browser --port 8891
+```
+
+Use `/usr/bin/zeus-setup` if the per-user launcher has not been installed. Forward the Setup port over SSH if needed. Keep the existing dashboard port. For a host-managed deployment use its own service and update procedure. Keep logs private.
+
+Check the node identity and the connection to the chain backend. Open **Updates** in Setup and review a newer verified version. If the installed version cannot recognize the operation, use a newer signed migration kit that explicitly supports your version. It runs the incoming review code outside the dashboard. Unverified payments or funding can still block installation. Keep the original data directory, journal and recovery material intact and seek an evidence-based repair. Never start a second copy of the node.
 
 ### Review an update with unresolved operations
 
-Beta 6.2 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause both schedules to install** stops future runs and refreshes the review. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
+1.0.0 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause active schedules** stops future runs and refreshes the review. This also cancels queued one-time rebalances and remaining manual fee changes. Cancel unsent splice groups separately. You can pause while reviewing a blocker. Submitted work still needs verification. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
 
 For an expired self-payment with a matching outgoing HTLC or a confirmed splice awaiting lock-in, Zeus may offer **Install anyway**. Check the node ID and operations, acknowledge the risk and confirm the restart. The dashboard briefly stops monitoring. Payments can still settle or fail and channels can go on chain. Keep the node and chain backend online. The journal and existing transaction guards remain in place. Check **Problems** after the restart. Never retry a pending payment. A changed operation requires a fresh review. Manual rollback still requires all work to clear.
 
@@ -76,15 +98,15 @@ For an expired self-payment with a matching outgoing HTLC or a confirmed splice 
 Managed nodes use the bundled chain client. For external nodes, the dashboard account needs a local `bitcoin-cli` in `/usr/local/bin` or `/usr/bin` with access to `gettxspendingprevout` on the same chain backend. Setup uses loopback and the client's default configuration unless you supply a private `~/.local/share/zeus-system/update-chain.conf` (mode 0600, absolute paths). Use a dedicated RPC account restricted to that read-only method. Never copy wallet keys. Without this access, wait for the pending operation to resolve. Older setup versions need the new signed migration utility to use this exception.
 
 
-### Optional migration from Beta 5 through 6.1
+### Optional migration from Beta 5 through 6.2
 
-Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-beta6.2.sh`, `zeus-control-0.6.2-beta.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
+Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-1.0.0.sh`, `zeus-control-1.0.0.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
 
 ```sh
 key=/usr/lib/zeus-control/release.pem
 if [ -e /etc/zeus-control/release.pem ]; then key=/etc/zeus-control/release.pem; fi
-openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-beta6.2.sh -sigfile migrate-beta6.2.sh.sig &&
-sh ./migrate-beta6.2.sh
+openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-1.0.0.sh -sigfile migrate-1.0.0.sh.sig &&
+sh ./migrate-1.0.0.sh
 ```
 
 For SSH append `--no-browser --port 8891` to the final command and forward that loopback port to your PC. Keep the current dashboard port unchanged. The utility checks the signed archive before opening a temporary update-only wizard. Review the correct node and choose whether to install. Close the temporary setup when done. After 30 minutes reopen setup with a fresh private link. Never share that link. This does not upgrade the Debian package or node software.
@@ -101,7 +123,7 @@ For maintainers, sign the exact tested source and Debian package with `packaging
 
 Use `systemctl --user status zeus-knots zeus-tunnel zeus-cln zeus-tor zeus-dashboard zeus-backup.timer` for the managed services. Inspect local logs with `journalctl --user -u zeus-cln`. Never post raw logs or wallet material. Before uninstalling, settle pending work and stop managed services in reverse dependency order. Keep the binaries and data until recovery and any migration are complete.
 
-From a clean reviewed checkout use `packaging/candidate.sh ../beta6.2-build` on Linux amd64 with Git, make, Go matching the pinned fork and dpkg. This builds the pinned source and creates an unsigned package, source archive and checksum file. For offline rebuilds set LND_BIN to a trusted directory containing lnd, lncli and LICENSE from that build. Use the same variable for tests/vm/run.sh. Keep signing separate from the build.
+From a clean reviewed checkout use `packaging/candidate.sh ../stable-build` on Linux amd64 with Git, make, Go matching the pinned fork and dpkg. This builds the pinned source and creates an unsigned package, source archive and checksum file. For offline rebuilds set LND_BIN to a trusted directory containing lnd, lncli and LICENSE from that build. Use the same variable for tests/vm/run.sh. Keep signing separate from the build.
 
 ## Multiple dashboards on one machine
 
@@ -124,3 +146,63 @@ Keep SSH open and open the printed private link on your PC. Verify the account, 
 The launcher saves the pair in `~/.local/share/zeus-system/ports.json`. Next time run `zeus-setup --no-browser`. For a third instance choose another pair such as 8991 and 8990. To move a dashboard, first check for pending operations, stop only that account’s dashboard with `systemctl --user stop zeus-dashboard.service`, then change the dashboard port in Overview and start it again. Update the SSH forwards too.
 
 These settings cover the web interfaces only. Check daemon listeners independently before starting another node. Existing LND requires local REST on 127.0.0.1 port 8080. Dashboard port selection does not change daemon configuration. Keep each pair reserved for its account even when a service is stopped.
+
+## Remember this device
+
+For a password login, **Remember this device for 30 days** is off by default. It applies to this browser profile and dashboard address, including the port. It survives ordinary browser and dashboard restarts. Private windows may clear it sooner. The 30 days start at sign-in and do not renew with use. The oldest remembered login expires when you add a seventeenth.
+
+Only select it on a trusted device with a private browser profile. Zeus saves a random access token in browser local storage. Anyone who can use the profile or copy that token can operate the dashboard. Use loopback or a trusted encrypted connection. The server stores a keyed digest and expiry. Neither the password nor the recovery token is saved by this option.
+
+In Simple, expand **Settings** first. In **Node Settings → Dashboard access**, choose **Sign out** to forget the current session. If a device is lost, sign in with your password elsewhere and choose **Sign out all devices**. Changing the password also invalidates all password sessions. The independent recovery token remains valid. Clearing site data removes the local copy only. Signing out leaves node services and scheduled work running.
+
+### Advertised market conditions
+
+In Advanced → Statistics, variable fees use ppm and base fees use msat. In covers active public policies into your peers. Out covers their policies toward other nodes. Both exclude your own directions. Effective fees combine both charges for each eligible policy before taking the median. Advertised limits do not guarantee liquidity. Your percentile compares your price with offers into the same peer, counting half of ties. The summary uses the median of channel percentiles.
+
+Expand Effective market fees to save up to 20 additional payment sizes per node in whole sats. The 10k, 100k and 1M benchmarks stay fixed. Saving changes only dashboard statistics. The live comparison updates immediately. Hourly snapshots retain each amount separately for 180 days. Removing a custom size stops future sampling for that size. Fee history shows hourly observations for up to seven days and the last observation per UTC day for longer periods. A dash means unavailable or unrecorded.
+
+### Auto Fees and competition history
+
+In Advanced → Automations → Auto Fees, edit the target percentile (0–100, default 50), variable limits (default 10–100 ppm) and base limits (default 200–500 msat). Preview fees recalculates the proposals. Discard edits reloads the saved policy. Save changes commits the settings for this node. When automation is on, saving changes requires confirmation. The saved policy continues to apply during previews.
+
+**Limit adjustment speed** defaults off for new profiles. Existing policies retain gradual adjustment. Turn it off to fit both fees directly within your saved limits. Saving this switch while automation is active schedules an immediate review. With automation off, save and select **Force fees now** to apply once. When limiting speed, set the percentage and minimum movement allowances in msat and ppm. The larger value applies to each fee. New allowances take effect at the next window.
+
+Review interval and adjustment window each accept 1–8,760 whole hours and default to 24. A review can change both fees. With **Limit adjustment speed** enabled, reviews share the remaining movement allowance until the window expires, measured from the first adjustment per channel. Changing the window recalculates expiry from that adjustment. Unused allowances do not accumulate.
+
+P0 uses both minimums. To target zero fees, set both minimums to zero. A zero policy stays protected until changed manually. P100 targets one ppm above the highest competing effective rate at each qualifying size. Adjustment windows, rounding, saved limits and fitting one policy across sizes can restrict the result. Fees outside the configured ranges may move directly to a boundary.
+
+**Exclude peer** preserves all current and future channels to the same node. **Exclude channel** applies only to that channel ID. Exclusions save immediately and leave rates unchanged. Channels already at zero base and zero ppm stay untouched. Switch Simple Fees on and confirm once for automatic changes, including newly eligible channels. The dashboard service must keep running. Pause before editing managed rates manually.
+
+Statistics → Market liquidity and competition shows incoming effective fee quartiles by advertised capacity and by estimated probability of carrying the selected size. Fee history → Effective ppm includes both sets alongside the unweighted series. For payment A and channel capacity C, an eligible direction gets probability weight 1 − A/C under a uniform directional balance assumption. Estimated liquidity sums (C² − A²)/(2C) over those directions, the expected balance on directions able to carry A. Advertised capacity may count both directions of links between peers. These are modeled competing offers, not observed balances or unique network capital. Percentile ties count half. Summary ranks use the median across comparable local channels. Earlier observations without weighted fields show a dash.
+
+
+Statistics groups Effective market fees and Market liquidity and competition under Derived from advertised market conditions. Network-wide benchmark covers the full active public graph visible to this node, independently of your peers. Expand Network-wide pricing to choose a payment size and see history. The median uses all eligible policies. Weighted quartiles use the same capacity and availability model as Simple Fees. Each direction counts separately. Network history starts at the next hourly observation and uses the same 180-day retention as peer history.
+
+## Data in Zeus Advanced
+
+Open **Data** to browse the last 24 hours, 7, 30, 90 or 180 days. Timestamps use the browser’s local time. Counts and fees cover the selected period across all pages. Refresh to include new records.
+
+- **Routed transactions** lists settled forwarding parts and earned fees. Show hops follows the incoming peer → your node → outgoing peer. It cannot reveal the sender, recipient or other hops.
+- **Successful rebalance history** lists individual successful manual, Simple and Advanced payments, including successes within partial runs. Show route follows logged channels. An approximate timestamp uses the run start when the attempt time is unavailable.
+- **Failures** keeps failed forwards and failed rebalance attempts separate from settled amounts.
+- **Snapshots** includes peer and channel pricing, the weighted network benchmark, Advanced liquidity samples and forecasts, and historical network maps. Advanced samples require prior evaluations.
+
+History depends on retained node and local records. The seven-day Simple execution logs remain available under Auto Rebalance. Data does not start automation.
+
+### Data charts and sorting
+
+Select a period above the table or enter 1–180 days below it. Choose an interval from 1 hour to 1 week and a metric. The network benchmark chart uses one payment size at a time. Hover, tap or focus the chart and use the arrow keys to inspect intervals. Click a data heading twice to reverse sorting across the full period. Map and channel detail buttons stay with their records.
+
+Events are counted or summed in each interval. Effective ppm uses total fees and total volume. Empty intervals mean no matching records and have no effective rate. Snapshot charts use the latest observation per interval and leave gaps when data is missing. The map chart counts saved snapshots.
+
+### Data exclusions
+
+In Zeus Advanced, open **Data → Routed transactions**, scroll below the chart and search by alias or public key. Tick the peer and select **Save exclusions**. Use **Selected only** to review selections. Untick a peer and save to restore its records. The same list applies to successful rebalances and failures on this local node across devices.
+
+Forwards show adjacent peers only. Rebalances can also match recorded intermediate hops. Closed channels can be recognized when saved maps identify them. A transaction that cannot be linked to an excluded peer stays visible. Data exclusions leave original records, snapshots, Statistics, accounting and automation unchanged.
+
+## Plugin worker prerequisites
+
+The Debian package includes the probe and depends on libseccomp2. Existing installations get plugin_runner.py in the regular dashboard update alongside plugins.py. No extra service, socket, system account, or node restart is needed. The updater does not change APT dependencies.
+
+On Linux amd64, open System → Plugins to check isolation. If libseccomp2 is missing, install that distribution package and refresh the plugin list. If the check still fails, keep executable support disabled and inspect host policy. Do not relax systemd or kernel restrictions. Declarative panels remain available. No executable plugin can run in this version.

@@ -20,10 +20,11 @@ import integration
 from native import need
 from web import setup
 
-VERSION = "0.6.2-beta"
+# Daniel 12:1
+VERSION = "1.0.0"
 UPDATE_FORMAT = 1
 HOME = Path.home() / ".local/share/zeus-control"
-FILES = """lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py native.py options.json
+FILES = """plugin_runner.py plugins.py operator_api.py static/zeus_mcp.py API.md lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py strategies.py formulas.py native.py options.json
 readiness.py settings.py web.py wizard.py setup_launcher.py instances.py updater.py provision.py backend.py preferences.py vault.py
 static/wizard.html static/wizard.css static/wizard.js static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md SETUP.md""".split()
 
@@ -168,9 +169,17 @@ def check_rollback():
             need(not db.execute("""SELECT 1 FROM jobs WHERE json_extract(body,'$.queue') IS NOT NULL
                  OR json_extract(body,'$.status')='pending' LIMIT 1""").fetchone(),
                  "Cancel unsent groups and resolve pending operations before rollback.")
+        if "rebalance_once" in tables:
+            need(not db.execute("SELECT 1 FROM rebalance_once").fetchone(),"Cancel the queued rebalance first.")
         if "rebalance_profiles" in tables:
             need(not db.execute("SELECT 1 FROM rebalance_profiles WHERE json_extract(profile,'$.enabled')").fetchone(),
                  "Turn off Simple rebalance before rollback.")
+        if "strategies" in tables:
+            need(not db.execute("SELECT 1 FROM strategies WHERE enabled OR due IS NOT NULL").fetchone(),"Pause custom strategies first.")
+        if "fee_batches" in tables:
+            need(not db.execute("SELECT 1 FROM fee_batches WHERE active").fetchone(),"Cancel the manual fee batch first.")
+        if "simple_fees" in tables:
+            need(not db.execute("SELECT 1 FROM simple_fees WHERE enabled").fetchone(), "Pause Simple Fees first.")
         if "economic_settings" in tables:
             need(not db.execute("SELECT 1 FROM economic_settings WHERE enabled").fetchone(),
                  "Turn off Advanced rebalance before rollback.")

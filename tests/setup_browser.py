@@ -70,7 +70,7 @@ try:
                                     warnings=["peer <script>"], offline=["offline"],schedules=["Advanced"] if len(calls)==1 else []))
         page.route("**/api",review)
         page.click("#apply")
-        page.get_by_role("button", name="Pause both schedules to install").wait_for()
+        page.get_by_role("button", name="Pause active schedules to install").wait_for()
         assert not page.is_visible("#installUpdate")
         page.once("dialog",lambda dialog:dialog.dismiss())
         page.click("#pause")

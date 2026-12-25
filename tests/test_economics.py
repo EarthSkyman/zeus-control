@@ -32,6 +32,143 @@ class Forecast(unittest.TestCase):
         return self.m.handle(dict(action="economic_save", node="Z", revision=revision, enabled=enabled,
                                   options=dict(eco.DEFAULTS, **options)))
 
+    def test_data_exclusions(self):
+        import zlib
+        peer="03"+"a"*64
+        self.s.channels["a"].update(peer=peer,alias="Second node")
+        def read(kind="forward"):
+            return self.m.handle(dict(action="transaction_history",node="Z",kind=kind))
+        save=dict(action="save_data_exclusions",node="Z",revision=0,peers=[peer])
+        self.assertEqual(read()["count"],5)
+        for bad in (dict(node="other"),dict(peers=["invalid"]),dict(revision=True)):
+            with self.assertRaises(ValueError):
+                self.m.handle(dict(save,**bad))
+        self.m.handle(save)
+        with self.assertRaises(ValueError):
+            self.m.handle(save)
+        event=self.s.forward_history[0]
+        self.s.forward_history.extend([dict(event,in_channel="0b",out_channel="new"),
+            dict(event,in_channel="old",out_channel="0b"),dict(event,in_channel="unknown",out_channel="0b"),
+            dict(event,status="failed")])
+        self.s.channels["new"]=dict(self.s.channels["a"],scid="new")
+        with sqlite3.connect(self.m.home/"control.sqlite") as db:
+            self.assertEqual(eco.data_filter(db,"Z")["peers"],[peer])
+            self.assertEqual(eco.data_filter(db,"other")["peers"],[])
+            graph=dict(edges={"old":[peer,"Z",1000]},nodes={peer:dict(alias="Old alias")})
+            db.execute("INSERT INTO network_maps VALUES(?,?,?)",("Z",self.now-500,zlib.compress(json.dumps(graph).encode())))
+            part=dict(result="settled",amount=1500,fee=5,route=[dict(id=peer,channel="elsewhere")])
+            job=dict(node="Z",kind="balance",status="partial",created=self.now-10,
+                     attempts=[part,dict(part,result="failed")])
+            db.execute("INSERT INTO jobs VALUES (?,?)",("one",json.dumps(job)))
+        log=read()
+        self.assertEqual((log["hidden"],log["count"],log["fees"]),(7,1,25000))
+        self.assertEqual(sum(p.get("events",0) for p in log["chart"]["points"]),1)
+        for kind in ("failures","rebalance","failed_rebalance"):
+            self.assertEqual(read(kind)["hidden"],1)
+        self.assertIsNone(read("maps")["exclusions"])
+        with sqlite3.connect(self.m.home/"control.sqlite") as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM economic_events").fetchone()[0],8)
+        self.m.handle(dict(save,revision=1,peers=[]))
+        self.assertEqual(read()["count"],8)
+        self.assertEqual(read("rebalance")["count"],1)
+
+    def test_history_archives(self):
+        def read(kind,**extra):
+            return self.m.handle(dict(action="transaction_history",node="Z",kind=kind,**extra))
+        self.simulate()
+        self.assertIn("0a",read("balances")["rows"][0]["values"])
+        self.assertIn("volume",read("forecasts")["rows"][0]["values"])
+        self.assertFalse(read("maps")["rows"])
+        self.s.forward_history.append(dict(status="failed",received_time=self.now-10,in_channel="0a",out_channel="0b"))
+        self.assertEqual(read("failures")["count"],1)
+        with sqlite3.connect(self.m.home/"control.sqlite") as db:
+            eco.record_fees(db,"Z",eco.fee_market(self.s),self.now-10)
+            db.execute("INSERT INTO network_maps VALUES(?,?,?)",("Z",self.now-2,b"private"))
+        self.assertEqual(read("maps")["rows"],[dict(at=self.now-2,values={})])
+        self.assertEqual(read("prices",channel="a")["rows"][0]["values"]["scid"],"0a")
+        self.assertIn("10000",read("network")["rows"][0]["values"])
+
+    def test_chart_and_global_sort(self):
+        def read(**args):
+            return self.m.handle(dict(dict(action="transaction_history",node="Z",kind="forward",days=7,hours=1),**args))
+        self.s.forward_history=[dict(self.s.forward_history[0],in_htlc_id=i,received_time=self.now-300-i,
+             fee_msat=i,out_msat=1000+i,in_channel="0a" if i else "0b") for i in range(45)]
+        self.s.forward_history.append(dict(self.s.forward_history[0],received_time=self.now-3700,fee_msat=91))
+        log=read(sort="fee")
+        self.assertEqual(log["rows"][0]["fee"],91)
+        self.assertEqual(read(sort="fee",desc=False)["rows"][0]["fee"],0)
+        self.assertEqual(read(sort="fee",page=2)["rows"][0]["fee"],15)
+        self.assertEqual(read(sort="incoming",aliases={"0a":"Alpha","0b":"Zulu"})["rows"][0]["path"][0],"0b")
+        points=log["chart"]["points"]
+        self.assertEqual(len(points),168)
+        self.assertEqual(points[-1]["events"],45)
+        self.assertEqual(points[-2]["fee"],91)
+        self.assertAlmostEqual(points[-1]["ppm"],990*1000000/45990)
+        self.assertEqual(read(sort="amount",page=2,until=log["until"])["chart"],log["chart"])
+        for bad in (dict(sort="hash"),dict(hours=0),dict(days=181),dict(desc=1)):
+            with self.assertRaises(ValueError):
+                read(**bad)
+
+    def test_chart_snapshots(self):
+        self.m.handle(dict(action="transaction_history",node="Z",kind="network"))
+        with sqlite3.connect(self.m.home/"control.sqlite") as db:
+            for i,rate in enumerate((42,99)):
+                data={"10000":dict(p50=rate),"100000":dict(p50=3)}
+                db.execute("INSERT INTO fee_history VALUES(?,?,?,?,?)",("Z","@network",i,self.now-7200+i*3600,json.dumps(data)))
+        log=self.m.handle(dict(action="transaction_history",node="Z",kind="network",days=3,hours=24,sort="p50",payment=10000))
+        self.assertEqual(log["count"],4)
+        self.assertEqual(log["rows"][0]["values"]["10000"]["p50"],99)
+        self.assertEqual(log["chart"]["points"][-1]["p50"],99)
+        self.assertEqual(log["chart"]["points"][0],{})
+
+    def test_live_settlements(self):
+        part=dict(result="settled",amount=1234000,hash="secret",at=self.now-1,
+                  route=[dict(channel="0a",id="B"),dict(channel="0b",id="Z")])
+        job=dict(id="job",kind="balance",status="pending",node="Z",
+                 attempts=[part,dict(part,result="failed"),dict(part,result="prepared")])
+        with sqlite3.connect(":memory:") as db:
+            feed=eco.live_traffic(db,self.s,[job,dict(job,node="other")],self.now)
+        transfers=[r for r in feed["rows"] if not r["forward"]]
+        self.assertEqual([r["path"] for r in transfers],[["0a","0b"]])
+        self.assertNotIn("secret",json.dumps(feed))
+
+    def test_transaction_history(self):
+        req=dict(action="transaction_history",node="Z",kind="forward")
+        event=self.s.forward_history[0]
+        self.s.forward_history += [dict(event,status="failed"),dict(event,received_time=self.now-181*86400)]
+        self.s.forward_history += [dict(event,in_htlc_id=i,fee_msat=0) for i in range(5,32)]
+        self.m.handle(req)
+        page=self.m.handle(req)
+        self.assertEqual((page["count"],page["fees"],page["pages"]),(32,125000,2))
+        self.assertEqual(page["rows"][0]["path"],["0a","0b"])
+        self.assertEqual(len(self.m.handle(dict(req,page=2,until=page["until"]))["rows"]),2)
+        with self.assertRaises(ValueError):
+            self.m.handle(dict(req,node="X"))
+        at=self.now-90*86400
+        part=dict(result="settled",amount=1234000,fee=12,hash="secret",
+                  route=[dict(channel="0a",id="B",amount_msat=1234012),dict(channel="0b",id="Z",amount_msat=1234000)])
+        with sqlite3.connect(self.m.home/"control.sqlite") as db:
+            for i,extra in enumerate(({},dict(schedule_revision=1),dict(advanced_revision=2),dict(node="other"))):
+                job=dict(node="Z",kind="balance",status="partial",created=at,attempts=[
+                    part,dict(part,result="failed"),dict(part,result="prepared"),dict(part,at=at-100*86400)])
+                job.update(extra)
+                db.execute("INSERT INTO jobs VALUES (?,?)",(str(i),json.dumps(job)))
+        history=self.m.handle(dict(req,kind="rebalance"))
+        self.assertEqual({r["source"] for r in history["rows"]},{"simple","advanced","manual"})
+        self.assertEqual((history["count"],history["fees"]),(3,36))
+        self.assertTrue(history["rows"][0]["approximate"])
+        self.assertNotIn("secret",json.dumps(history))
+        replay=dict(req,kind="rebalance",desc=False)
+        self.assertEqual(self.m.handle(dict(replay,replay=[int(at),int(at)+1]))["count"],3)
+        self.assertEqual(self.m.handle(dict(replay,replay=[0,int(at)]))["count"],0)
+        self.assertEqual(self.m.handle(dict(req,replay=[0,int(self.now)+60]))["pages"],1)
+        with self.assertRaises(ValueError):
+            self.m.handle(dict(req,replay=[2,1]))
+        failed=self.m.handle(dict(req,kind="failed_rebalance"))
+        self.assertEqual((failed["count"],failed["fees"],failed["volume"]),(3,0,0))
+        self.assertIsNone(failed["rows"][0]["fee"])
+        self.assertFalse(self.m.handle(dict(req,kind="rebalance",days=7))["rows"])
+
     def test_dedup_and_cost(self):
         self.simulate()
         r = self.simulate()
@@ -301,9 +438,56 @@ class Forecast(unittest.TestCase):
         self.assertEqual((b["weighted"],b["rank"],b["offers"]),(10,25,2))
         self.assertEqual((b["effective10000"],b["effective100000"]),(70.5,20))
         self.assertIsNone(b["effective1000000"])
+        self.assertEqual((b["fixedinbound"],b["fixedweighted"],b["fixedoutbound"]),(505,1000,10))
+        self.assertEqual((b["ourRate10000"],b["outRate10000"],b["rateRank10000"]),(11,46,0))
+        self.assertIsNone(b["ourRate1000000"])
         self.assertIsNone(result["rows"][0]["rank"])
         self.s.channels["parallel"]=dict(self.s.channels["b"],id="parallel")
         self.assertEqual(eco.fee_market(self.s)["total"]["offers"],2)
+
+    def test_saved_sizes_upgrade(self):
+        with sqlite3.connect(self.m.home/"control.sqlite") as db:
+            eco.fee_schema(db)
+            db.execute("INSERT INTO fee_size VALUES ('Z',500000)")
+            db.commit()
+            for sat in (200000, 200000):
+                self.m.handle(dict(action="fee_size",node="Z",sat=sat))
+            self.assertEqual(eco.custom_sizes(db,"Z"), [200000,500000])
+            self.assertEqual(eco.custom_sizes(db,"other"), [])
+            eco.set_fee_size(db,"Z",500000,True)
+            self.assertEqual(eco.custom_sizes(db,"Z"), [200000])
+            for i in range(1,20):
+                eco.set_fee_size(db,"Z",i)
+            for sat in (20, 0, *eco.SIZES):
+                with self.assertRaises(ValueError):
+                    eco.set_fee_size(db,"Z",sat)
+            self.assertEqual(len(eco.custom_sizes(db,"Z")),20)
+
+    def test_custom_fee_history(self):
+        def set_size(sat, node="Z"):
+            self.m.handle(dict(action="fee_size", node=node, sat=sat))
+
+        for invalid in (-1, True, 1.5, "12", 2100000000000001):
+            with self.assertRaises(ValueError):
+                set_size(invalid)
+        with self.assertRaises(ValueError):
+            set_size(20000, "other")
+        for index, sat in enumerate((20000, 40000)):
+            set_size(sat)
+            with patch("economics.time.time",return_value=self.now-3600*(1-index)):
+                eco.collect_fees(self.m.home, "Z", lambda:self.m)
+        self.m.handle(dict(action="fee_size", node="Z", sat=20000, remove=True))
+        report = self.m.handle(dict(action="market_statistics", node="Z", days=1, mode="all"))
+        self.assertEqual(report["market"]["custom"], [40000])
+        latest, earlier = report["series"]["points"]
+        self.assertEqual(latest["effective20000"], earlier["effective20000"])
+        self.assertNotIn("effective40000", earlier)
+        self.assertEqual((earlier["effective20000"],latest["effective40000"]), (0.5,0.25))
+        self.assertEqual(latest["outRate40000"],0.25)
+        self.assertEqual(latest["fixedinbound"],10)
+        self.assertEqual(latest["fixedrank"],50)
+        for size in eco.SIZES:
+            self.assertEqual(latest["effective"+str(size)],earlier["effective"+str(size)])
 
     def test_fee_collection_without_schedules(self):
         self.simulate()

@@ -3,9 +3,11 @@
 set -euo pipefail
 old=$(realpath "$1")
 out=$(realpath "$2")
+version=${4:-1.0.0}
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta)?$ ]]
 cd "$(dirname "$0")/../.."
 for backend in cln lnd; do
- tar cf - tests/test_install.py tests/test_lnd.py tests/vm/{beta5_upgrade,migration}.py -C "$(dirname "$old")" "$(basename "$old")" -C "$out" zeus-control-0.6.2-beta.tar.gz migrate-beta6.2.sh |
+ tar cf - tests/test_install.py tests/test_lnd.py tests/vm/{beta5_upgrade,migration}.py -C "$(dirname "$old")" "$(basename "$old")" -C "$out" "zeus-control-$version.tar.gz" migrate-1.0.0.sh |
  docker run --rm --network none -i "$3" bash -ec '
  cd /tmp
  tar xf -
@@ -14,16 +16,16 @@ for backend in cln lnd; do
  openssl genpkey -algorithm Ed25519 -out /tmp/lab-only
  key=/etc/zeus-control/release.pem
  openssl pkey -in lab-only -pubout -out "$key"
- for f in *.tar.gz migrate-beta6.2.sh; do
+ for f in *.tar.gz migrate-1.0.0.sh; do
    openssl pkeyutl -sign -inkey lab-only -rawin -in "$f" -out "$f.sig"
    openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in "$f" -sigfile "$f.sig"
  done
  chmod 644 *.gz *.sig *.sh "$key"
  chmod -R a+rX tests
  cp *.tar.gz original
- echo tamper >> zeus-control-0.6.2-beta.tar.gz
- if runuser -u tester -- sh migrate-beta6.2.sh --help; then exit 1; fi
- cp original zeus-control-0.6.2-beta.tar.gz
+ echo tamper >> "zeus-control-$2.tar.gz"
+ if runuser -u tester -- sh migrate-1.0.0.sh --help; then exit 1; fi
+ cp original "zeus-control-$2.tar.gz"
  cat > /usr/bin/systemctl << "EOF"
 #!/bin/sh
 set -eu
@@ -45,5 +47,5 @@ assert point == dict(txid="1"*64,vout=0)
 print(json.dumps([dict(point,spendingtxid="d"*64)]))
 EOF
  chmod 755 /usr/bin/systemctl /usr/local/bin/bitcoin-cli
- runuser -u tester -- python3 -IBS tests/vm/beta5_upgrade.py "$1" 0.6.2-beta migration' lab "$backend"
+ runuser -u tester -- python3 -IBS tests/vm/beta5_upgrade.py "$1" "$2" migration' lab "$backend" "$version"
 done

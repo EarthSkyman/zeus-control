@@ -69,6 +69,53 @@ def dashboard(db, node, now):
     return out
 
 
+def live_traffic(db,snapshot,jobs,now):
+    """Bounded, read-only overlap for visible map refreshes. Never return payment identifiers."""
+    node = snapshot.owner
+    policy = (data_filter(db,node) if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='data_exclusions'").fetchone()
+        else dict(revision=0,peers=[]))
+    blocked = set(policy["peers"])
+    excluded = {c.get("scid") for c in snapshot.channels.values() if c.get("peer") in blocked}
+    if blocked:
+        excluded.update(scid for scid,peer in db.execute(
+            "SELECT scid,peer FROM data_channels WHERE node=?",(node,)) if peer in blocked)
+    events = {}
+
+    def add(key,at,path,amount,forward,hops=None):
+        if (len(path)<2 or not all(path) or excluded.intersection(path)
+                or type(amount) is not int or amount<=0):
+            return
+        ref = sha256(json.dumps(key).encode()).hexdigest()[:32]
+        events[ref] = dict(ref=ref,at=at,path=path,amount=amount,forward=forward,hops=hops)
+
+    for f in snapshot.forward_history:
+        if f.get("status")!="settled":
+            continue
+        stamp = f.get("resolved_time") or f.get("received_time")
+        try:
+            at = float(stamp)
+        except (ValueError,TypeError,OverflowError):
+            continue
+        if now-3600<=at<=now+1:
+            path = [f.get("in_channel"),f.get("out_channel")]
+            add(["forward",path,f.get("in_htlc_id"),stamp,f.get("out_msat"),f.get("fee_msat")],
+                at,path,f.get("out_msat"),True)
+    for job in jobs:
+        if (job.get("node")!=node or job.get("kind") not in ("balance","shift")
+                or job.get("status")=="review"):
+            continue
+        for i,part in enumerate(job.get("attempts",())):
+            at = part.get("at") or job.get("started") or job.get("created")
+            if part.get("result")!="settled" or not at or not now-3600<=at<=now+1:
+                continue
+            route = part.get("route") or []
+            if not any(h.get("id") in blocked for h in route):
+                add(["rebalance",job["id"],i],at,[h.get("channel") for h in route],
+                    part.get("amount"),False,[[h.get("id")] for h in route])
+    return dict(revision=policy["revision"],rows=sorted(events.values(),key=lambda r:r["at"])[-500:])
+
+
 def record_forwards(db, node, forwards, now):
     """Deduplicate recurring snapshots without retaining raw RPCs."""
     rows, skipped = [], 0
@@ -508,9 +555,273 @@ def market_statistics(db, snapshot, request, now):
     archived = db.execute("SELECT channel, scid FROM fee_catalog WHERE node=? AND seen>=?",
                           (node,start)).fetchall()
     return dict(total=market_metrics(counts[None],rates[None]), channels=channels,
-                market=fee_market(snapshot),
+                market=fee_market(snapshot, custom_sizes(db,node)),
+                networkSeries=fee_series(db,node,"@network",start,now),
                 series=series, archived=archived,
                 approximate=approximate, unknown=unknown, skipped=skipped, at=now)
+
+
+def rebalance_runs(db,node):
+    # Current jobs retain submitted attempts beyond the seven-day Simple log.
+    # Read only the fields needed here. Never expose labels, hashes or invoices.
+    return db.execute("""SELECT coalesce(json_extract(body,'$.started'),json_extract(body,'$.created')),
+        CASE WHEN json_extract(body,'$.custom_revision') IS NOT NULL THEN 'custom'
+             WHEN json_extract(body,'$.schedule_revision') IS NOT NULL THEN 'simple'
+             WHEN json_extract(body,'$.advanced_revision') IS NOT NULL
+               OR json_type(body,'$.economic')='object' THEN 'advanced' ELSE 'manual' END,
+        json_extract(body,'$.attempts') FROM jobs WHERE json_extract(body,'$.node')=?
+        AND json_extract(body,'$.kind') IN ('shift','balance')
+        AND json_extract(body,'$.status')!='review' AND json_type(body,'$.attempts')='array'""", (node,))
+
+
+def data_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS data_exclusions(
+        node TEXT PRIMARY KEY, revision INTEGER NOT NULL, peers TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS data_channels(
+        node TEXT, scid TEXT, peer TEXT, alias TEXT, seen INTEGER, PRIMARY KEY(node,scid))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS data_map_index(
+        node TEXT, at INTEGER, PRIMARY KEY(node,at)) WITHOUT ROWID""")
+
+
+def data_filter(db,node):
+    row = db.execute("SELECT revision,peers FROM data_exclusions WHERE node=?",(node,)).fetchone()
+    return dict(revision=row[0],peers=json.loads(row[1])) if row else dict(revision=0,peers=[])
+
+
+def save_data_filter(db,node,request):
+    import re
+    need(request.get("node")==node,"Node changed. Refresh first.")
+    peers = request.get("peers")
+    need(type(peers) is list and all(type(p) is str and p!=node and
+         re.fullmatch(r"0[23][a-f0-9]{64}",p) for p in peers),"Select valid peer public keys.")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        rev = data_filter(db,node)["revision"]
+        need(type(request.get("revision")) is int and request["revision"]==rev,
+             "Data exclusions changed. Reload before saving.")
+        db.execute("INSERT OR REPLACE INTO data_exclusions VALUES (?,?,?)",
+                   (node,rev+1,json.dumps(sorted(set(peers)))))
+        return data_filter(db,node)
+
+
+def remember_channels(db,node,at,entries):
+    db.executemany("""INSERT INTO data_channels VALUES (?,?,?,?,?)
+        ON CONFLICT(node,scid) DO UPDATE SET peer=excluded.peer,alias=excluded.alias,seen=excluded.seen
+        WHERE excluded.seen>=data_channels.seen""",
+        ((node,scid,peer,alias,at) for scid,peer,alias in entries if scid and peer and peer!=node))
+
+
+def index_data_maps(db,node,now):
+    """Recover historical direct channel identities in small batches without retaining graph copies."""
+    import zlib
+    data_schema(db)
+    pending = db.execute("""SELECT at FROM network_maps m WHERE node=? AND at>=?
+        AND NOT EXISTS (SELECT 1 FROM data_map_index i WHERE i.node=m.node AND i.at=m.at)
+        ORDER BY at DESC LIMIT 24""",(node,now-KEEP)).fetchall()
+    batch = []
+    for at, in pending:
+        entries = []
+        try:
+            graph = read_map(db,node,at)
+            for scid,edge in graph["edges"].items():
+                a,b = edge[:2]
+                if node in (a,b) and not scid.startswith("local:"):
+                    peer = b if a==node else a
+                    entries.append((scid,peer,graph["nodes"].get(peer,{}).get("alias")))
+        except (ValueError,TypeError,KeyError,AttributeError,zlib.error):
+            pass
+        batch.append((at,entries))
+    with db:
+        for at,entries in batch:
+            remember_channels(db,node,at,entries)
+            db.execute("INSERT OR IGNORE INTO data_map_index VALUES (?,?)",(node,at))
+        if pending:
+            db.execute("DELETE FROM data_map_index WHERE node=? AND at<?",(node,now-KEEP))
+            db.execute("DELETE FROM data_channels WHERE node=? AND seen<?",(node,now-KEEP))
+
+
+# Sort keys match the visible Data columns. No request values become SQL identifiers.
+HISTORY_FIELDS = {
+    "forward": ("incoming","outgoing","amount","fee","ppm"),
+    "rebalance": ("source","incoming","outgoing","amount","fee","ppm"),
+    "failures": ("incoming","outgoing","status"),
+    "failed_rebalance": ("source","incoming","outgoing","amount","channel"),
+    "prices": ("inbound","outbound","fixedinbound","fixedoutbound","base","own","offers"),
+    "network": ("payment","p25","p50","p75","policies"),
+    "balances": ("channels","local","capacity","spendable"),
+    "forecasts": ("count","volume","cost","net"),
+    "maps": ()
+}
+
+
+def history_rows(db,node,kind,start,end,channel,failures):
+    if kind=="forward":
+        for at,src,dst,value,fee in db.execute("""SELECT at,incoming,outgoing,volume,fee
+                FROM economic_events WHERE node=? AND at BETWEEN ? AND ? ORDER BY at DESC,rowid DESC""",
+                (node,start,end)):
+            yield dict(at=at,path=[src,dst],amount=value,fee=fee)
+        return
+    if kind=="failures":
+        for f in failures:
+            if f.get("status") not in ("failed","local_failed"):
+                continue
+            at = f.get("received_time") or f.get("resolved_time")
+            if type(at) in (float,int) and start<=at<=end:
+                yield dict(at=at,path=[f.get("in_channel"),f.get("out_channel")],status=f["status"])
+        return
+    if kind in ("rebalance","failed_rebalance"):
+        failed = kind=="failed_rebalance"
+        for run_at,source,body in rebalance_runs(db,node):
+            for part in json.loads(body):
+                at = part.get("at") or run_at
+                value,fee = part.get("amount"),part.get("fee")
+                if (part.get("result")!=("failed" if failed else "settled") or not at or not start<=at<=end
+                        or type(value) is not int or value<=0 or (not failed and (type(fee) is not int or fee<0))):
+                    continue
+                route = part.get("route") or []
+                yield dict(at=at,approximate=not part.get("at"),source=source,
+                    path=[h["channel"] for h in route],hops=hop_details(route),amount=value,
+                    channel=(part.get("diagnostic") or {}).get("erring_channel") if failed else None,
+                    fee=None if failed else fee)
+        return
+    table,column = {
+        "maps":("network_maps","NULL"),
+        "balances":("economic_samples","balances"),
+        "forecasts":("economic_runs","json_extract(report,'$.summary')"),
+        "prices":("fee_history","metrics"),
+        "network":("fee_history","metrics")}[kind]
+    query = f"SELECT at,{column} FROM {table} WHERE node=? AND at BETWEEN ? AND ?"
+    args = [node,start,end]
+    if table=="fee_history":
+        query += " AND channel=?"
+        args.append("@network" if kind=="network" else channel)
+    for at,raw in db.execute(query+" ORDER BY at DESC",args):
+        values = json.loads(raw) if raw else {}
+        if kind=="network":
+            for k,v in values.items():
+                yield dict(at=at,values={k:v},payment=int(k))
+        else:
+            yield dict(at=at,values=values)
+
+
+def history_values(kind,r):
+    if kind=="balances":
+        balances = list(r["values"].values())
+        return dict(channels=len(balances),local=sum(x[0] for x in balances),
+                    capacity=sum(x[1] for x in balances),spendable=sum(x[2] for x in balances))
+    if kind=="network":
+        return dict(next(iter(r["values"].values())),payment=r["payment"])
+    if "values" in r:
+        return r["values"]
+    values = dict(r)
+    if r["path"]:
+        values.update(incoming=r["path"][0],outgoing=r["path"][-1])
+    if r.get("fee") is not None:
+        values["ppm"] = r["fee"]*1000000/r["amount"]
+    return values
+
+
+def transaction_history(db,node,request,now,failures=()):
+    """Aggregate before pagination. Keep route and balance details only for the requested page."""
+    import heapq
+    need(request.get("node")==node, "Node changed. Refresh first.")
+    kind = request.get("kind")
+    need(type(kind) is str and kind in HISTORY_FIELDS,"Unknown history.")
+    page,days = request.get("page",1),request.get("days",180)
+    number(page,1,10000000)
+    number(days,1,180)
+    end = request.get("until",int(now))
+    number(end,max(1,int(now)-KEEP+1),int(now))
+    start = max(int(now)-KEEP,end-days*DAY)
+    cutoff = end
+    replay = request.get("replay")
+    if replay is not None:
+        need(kind in ("forward","rebalance") and type(replay) is list and len(replay)==2, "Invalid replay.")
+        first,stop = replay
+        number(first,0,2**53-1)
+        number(stop,first+1,2**53-1)
+        start = max(start,first)
+        end = min(end,stop)
+    hours = request.get("hours",24)
+    need(type(hours) is int and hours in (1,3,6,12,24,168),"Invalid chart interval.")
+    step = hours*3600
+    buckets = [{} for _ in range(max(1,(end-start+step-1)//step))]
+    field = request.get("sort","at")
+    desc = request.get("desc",True)
+    fields = HISTORY_FIELDS[kind]
+    need(field in ("at",*fields) and type(desc) is bool,"Invalid history sort.")
+    aliases = request.get("aliases",{})
+    need(type(aliases) is dict and all(type(v) is str for v in aliases.values()),"Invalid aliases.")
+    channel = request.get("channel","")
+    need(type(channel) is str and len(channel)<=128 and channel!="@network","Invalid channel.")
+    payment = request.get("payment",100000)
+    number(payment,1,2**53-1)
+    scopes = []
+    if kind=="prices":
+        scopes = db.execute("SELECT channel,scid FROM fee_catalog WHERE node=? AND seen>=? ORDER BY scid",
+                            (node,start)).fetchall()
+    filtering = kind in ("forward","rebalance","failures","failed_rebalance")
+    policy = data_filter(db,node) if filtering else None
+    blocked = set(policy["peers"]) if policy else set()
+    excluded_ids,known = set(),{}
+    if filtering:
+        for scid,peer,alias in db.execute("""SELECT scid,peer,alias FROM data_channels
+                WHERE node=? AND seen>=? ORDER BY seen DESC""",(node,now-KEEP)):
+            if peer in blocked:
+                excluded_ids.add(scid)
+            if not known.get(peer):
+                known[peer] = alias
+    totals = dict(count=0,volume=0,fees=0,hidden=0)
+    sizes = set()
+    settled = kind in ("forward","rebalance")
+    def indexed():
+        if start>end:
+            return
+        for r in history_rows(db,node,kind,start,end,channel,failures):
+            if replay and r["at"]>=stop:
+                continue
+            if blocked and (excluded_ids.intersection(r["path"]) or
+                            any(h[0] in blocked for h in r.get("hops",()))):
+                totals["hidden"] += 1
+                continue
+            totals["count"] += 1
+            at = r["at"]
+            values = history_values(kind,r)
+            slot = buckets[min(len(buckets)-1,int((at-start)//step))]
+            if kind=="network":
+                sizes.add(r["payment"])
+                # Keep the last observation independently for each payment size.
+                slot = slot.setdefault(r["payment"],{})
+            if settled:
+                totals["volume"] += r["amount"]
+                totals["fees"] += r["fee"]
+                slot.update(events=slot.get("events",0)+1,amount=slot.get("amount",0)+r["amount"],
+                            fee=slot.get("fee",0)+r["fee"])
+                slot["ppm"] = slot["fee"]*1000000/slot["amount"]
+            elif kind in ("maps","failures","failed_rebalance"):
+                slot["events"] = slot.get("events",0)+1
+                if kind=="failed_rebalance":
+                    slot["amount"] = slot.get("amount",0)+r["amount"]
+            elif at>=slot.get("at",-1):
+                slot.update({k:values.get(k) for k in fields})
+                slot["at"] = at
+            value = at if field=="at" else values.get(field)
+            if field in ("incoming","outgoing") and value:
+                value = aliases.get(value) or value
+            if type(value) is str:
+                value = value.casefold()
+            yield (value is not None if desc else value is None,value,at if desc else -at),r
+    size = 250 if replay else 30
+    pick = heapq.nlargest if desc else heapq.nsmallest
+    selected = pick(page*size,indexed(),key=lambda x:x[0])
+    rows = [r for _,r in selected[(page-1)*size:]]
+    if sizes:
+        if payment not in sizes:
+            payment = min(sizes)
+        buckets = [b.get(payment,{}) for b in buckets]
+    return dict(rows=rows,**totals,exclusions=policy,knownPeers=known,pages=max(1,(totals["count"]+size-1)//size),until=cutoff,
+                scopes=scopes,fields=["at",*fields],chart=dict(start=start,step=step,points=buckets,
+                payment=payment,sizes=sorted(sizes)))
 
 
 def settled_activity(db, node, start, now, mode):
@@ -522,15 +833,7 @@ def settled_activity(db, node, start, now, mode):
         for key in (None,scid):
             counts[key].update(forwarded=volume, earned=fee, forwards=n)
     approximate = unknown = 0
-    # Current jobs retain submitted attempts beyond the seven-day Simple log.
-    # Read only the fields needed here. Never expose labels, hashes or invoices.
-    rows = db.execute("""SELECT coalesce(json_extract(body,'$.started'),json_extract(body,'$.created')),
-        CASE WHEN json_extract(body,'$.schedule_revision') IS NOT NULL THEN 'simple'
-             WHEN json_extract(body,'$.advanced_revision') IS NOT NULL
-               OR json_type(body,'$.economic')='object' THEN 'advanced' ELSE 'manual' END,
-        json_extract(body,'$.attempts') FROM jobs WHERE json_extract(body,'$.node')=?
-        AND json_extract(body,'$.kind') IN ('shift','balance')
-        AND json_extract(body,'$.status')!='review' AND json_type(body,'$.attempts')='array'""", (node,))
+    rows = rebalance_runs(db,node)
     for run_at, source, body in rows:
         if mode != "all" and mode != source:
             continue
@@ -568,64 +871,270 @@ def quartile(values, q):
     return values[i] if not r else (values[i]*(4-r)+values[i+1]*r)/4
 
 
-def fee_summary(incoming, outgoing):
+def custom_sizes(db, node):
+    # Include the original single slot without rewriting saved preferences on read.
+    rows = db.execute("""SELECT sat FROM fee_size WHERE node=?
+                         UNION SELECT sat FROM fee_sizes WHERE node=? ORDER BY sat""", (node, node))
+    return [row[0] for row in rows]
+
+
+def set_fee_size(db, node, sat, remove=False):
+    need(type(sat) is int and 0 < sat <= 2_100_000_000_000_000, "Invalid payment size.")
+    need(type(remove) is bool and sat not in SIZES, "Choose a custom amount.")
+    fee_schema(db)
+    with db:
+        if remove:
+            db.execute("DELETE FROM fee_size WHERE node=? AND sat=?", (node, sat))
+            db.execute("DELETE FROM fee_sizes WHERE node=? AND sat=?", (node, sat))
+        else:
+            db.execute("INSERT OR IGNORE INTO fee_sizes VALUES (?,?)", (node, sat))
+            need(len(custom_sizes(db, node)) <= 20, "Remove an amount before tracking more than 20 custom sizes.")
+    return {}
+
+
+def fee_rank(value, prices):
+    if value is not None and prices:
+        return 50 * sum((x < value) + (x <= value) for x in prices) / len(prices)
+
+
+def effective_rates(policies, sat):
     from graph import charge, fits
-    rates = sorted(p["ppm"] for p in incoming)
-    weighted = None
+    amount = sat * 1000
+    return sorted((charge(amount, p)-amount)*1_000_000/amount
+                  for p in policies if fits(amount, p))
+
+
+def fee_summary(incoming, outgoing, sizes):
+    result = dict(offers=len(incoming))
     capacity = sum(p["capacity"] for p in incoming)
-    cumulative = 0
-    for p in sorted(incoming, key=lambda x:x["ppm"]):
-        cumulative += p["capacity"]
-        if 2*cumulative >= capacity:
-            weighted = p["ppm"]
-            break
-    result = dict(offers=len(rates), lower=quartile(rates,1), inbound=quartile(rates,2),
-                  upper=quartile(rates,3), weighted=weighted,
-                  outbound=quartile(sorted(p["ppm"] for p in outgoing),2))
-    for sat in SIZES:
-        msat = sat*1000
-        prices = sorted((charge(msat,p)-msat)*1000000/msat for p in incoming if fits(msat,p))
-        result["effective"+str(sat)] = quartile(prices,2)
+    for field, prefix in (("ppm", ""), ("base", "fixed")):
+        ordered = sorted(incoming, key=lambda p:p[field])
+        prices = [p[field] for p in ordered]
+        cumulative = 0
+        weighted = None
+        for p in ordered:
+            cumulative += p["capacity"]
+            if 2*cumulative >= capacity:
+                weighted = p[field]
+                break
+        for q, key in enumerate(("lower", "inbound", "upper"), 1):
+            result[prefix+key] = quartile(prices, q)
+        result[prefix+"weighted"] = weighted
+        result[prefix+"outbound"] = quartile(sorted(p[field] for p in outgoing), 2)
+    for sat in sizes:
+        prices = effective_rates(incoming, sat)
+        result["effective"+str(sat)] = quartile(prices, 2)
+        result["outRate"+str(sat)] = quartile(effective_rates(outgoing, sat), 2)
         result["count"+str(sat)] = len(prices)
+        result.update({k+str(sat):v for k,v in competition(incoming,sat).items()})
     return result
 
 
-def fee_market(snapshot):
+def competition(group, sat, own=None):
+    """Eligible incoming policies. Weights model capital or probability of covering one HTLC."""
+    from graph import charge, fits
+    amount = sat * 1000
+    offers = []
+    for p in group:
+        if fits(amount, p):
+            cap = p["capacity"]
+            price = (charge(amount, p)-amount)*1_000_000/amount
+            offers.append((price, cap, (cap-amount)/cap))
+    offers.sort()
+    result = {"capital":sum(c for _,c,_ in offers)/1000,
+              # E[L * 1(L >= amount)] for a uniform directional balance L.
+              "liquidity":sum(prob*(cap+amount)/2000 for _,cap,prob in offers)}
+    for index, key in ((1,"cap"), (2,"prob")):
+        total = sum(o[index] for o in offers)
+        rank = None
+        if total and own is not None:
+            rank = 50*sum(o[index]*((o[0]<own)+(o[0]<=own)) for o in offers)/total
+        result[key+"Rank"] = rank
+        running = 0
+        for q in (25,50,75):
+            result[key+str(q)] = None
+        if total:
+            for offer in offers:
+                running += offer[index]
+                for q in (25,50,75):
+                    if result[key+str(q)] is None and running*100 >= q*total:
+                        result[key+str(q)] = offer[0]
+    return result
+
+
+def hybrid_prices(group, sat):
+    """Effective ppm and availability-adjusted sqrt capacity. Aggregate influence by source."""
+    from math import sqrt
+    from graph import fits, charge
+    amount = sat*1000
+    prices, weights = [], defaultdict(float)
+    for p in group:
+        cap = p["capacity"]
+        if cap <= amount or not fits(amount,p):
+            continue
+        w = (cap-amount)/sqrt(cap)
+        weights[p["source"]] += w
+        prices.append(((charge(amount,p)-amount)*1_000_000/amount,w))
+    prices.sort()
+    effective = sum(weights.values())**2/sum(w*w for w in weights.values()) if weights else 0
+    return prices,len(weights),effective
+
+
+def weighted_price(prices, target):
+    if not prices:
+        return None
+    if target == 0:
+        return 0
+    if target == 100:
+        return prices[-1][0]+1
+    threshold = sum(w for _,w in prices)*target/100
+    running = 0
+    for value,w in prices:
+        running += w
+        if running >= threshold:
+            return value
+    return prices[-1][0]
+
+
+def network_benchmark(snapshot, sizes):
     from graph import policy
-    channels = [c for c in snapshot.channels.values() if not c.get("closure") and c.get("peer")]
-    peers = {c["peer"] for c in channels}
+    group = [dict(policy(e),capacity=e["amount_msat"],source=e["source"])
+             for e in snapshot.edges if e.get("public") and e.get("active")
+             and e.get("source") and e.get("destination") and e["amount_msat"]>0]
+    result = {}
+    for sat in sizes:
+        prices,n,eff = hybrid_prices(group,sat)
+        rates = effective_rates(group,sat)
+        result[str(sat)] = dict(median=quartile(rates,2), policies=len(rates),
+            nodes=n, effective=eff, **{"p"+str(q):weighted_price(prices,q) for q in (25,50,75)})
+    return result
+
+
+def fit_prices(points, ceiling, floor=0, low=0, high=1000, above=False):
+    """Exact bounded integer search. At each ppm the relative loss is quadratic in base."""
+    from math import ceil
+    terms = [(s,s*t/1000,(1000/(s*(1+t)))**2) for s,t in points]
+    total = sum(w for _,_,w in terms)
+    best = None
+    for rate in range(floor,ceiling+1):
+        residuals = [(desired-s*rate//1000,w) for s,desired,w in terms]
+        # Once the variable fee alone overshoots enough, larger rates cannot win.
+        if best and not best[0] and any(x < low and w*(low-x)**2 > best[1] for x,w in residuals):
+            break
+        base = round(sum(x*w for x,w in residuals)/total)
+        minimum = low
+        if above:
+            minimum = max(low,ceil(max(x for x,_ in residuals)-1e-8))
+        base = min(high,max(minimum,base))
+        choice = (minimum>high, sum(w*(base-x)**2 for x,w in residuals),base,rate)
+        if best is None or choice<best:
+            best = choice
+    return best[2:]
+
+
+def fee_allowance(policy,settings):
+    return {k:max(settings[k+"Step"],policy[k]*settings["stepPercent"]//100)
+            for k in ("base","ppm")}
+
+
+def simple_quote(c, group, target, ceiling, floor=10, low=200, high=500, budget=None, compensate=False):
+    from graph import fits
+    own = c["policy"]
+    points, strengths = [], []
+    for divisor in (1000,100,10):
+        sat = c["capacity"]//(1000*divisor)
+        if not sat or not fits(sat*1000,own):
+            continue
+        prices,n,eff = hybrid_prices(group,sat)
+        if n>=3 and eff>=2-1e-9:
+            points.append((sat,weighted_price(prices,target)))
+            strengths.append(eff)
+    if len(points)<2:
+        return dict(reason="Too few independent offers",confidence="Low")
+    strength = min(strengths)
+    confidence = "High" if strength>=8 else "Medium" if strength>=4 else "Low"
+    def step(field, lo, hi):
+        if budget is None:
+            return lo,hi
+        v, delta = own[field], budget[field]
+        return min(hi,max(lo,v-delta)), max(lo,min(hi,v+delta))
+    # A saved bound overrides the adjustment window even when the existing rate lies outside it.
+    if target==0:
+        base, ppm = low, floor
+    else:
+        left,right = step("ppm",floor,ceiling)
+        bottom,top = step("base",low,high)
+        if not compensate:
+            # Fit over the full supported policy range before applying either user limit.
+            base,ppm = fit_prices(points,5000,0,0,2**32-1,above=target==100)
+            base = min(top,max(bottom,base))
+            ppm = min(right,max(left,ppm))
+        else:
+            base,ppm = fit_prices(points,right,left,bottom,top,above=target==100)
+            def loss(b,r):
+                return sum((((b+s*r//1000)*1000/s-t)/(1+t))**2 for s,t in points)
+            if (budget is not None and floor<=own["ppm"]<=ceiling and low<=own["base"]<=high and
+                    loss(base,ppm)>=loss(own["base"],own["ppm"])-1e-14):
+                base,ppm = own["base"],own["ppm"]
+    return dict(nextBase=base,nextPpm=ppm,points=points,confidence=confidence,
+                effectiveNodes=strength,change=(base,ppm)!=(own["base"],own["ppm"]))
+
+
+def peer_policies(snapshot, peers):
+    from graph import policy
     incoming, outgoing = defaultdict(list), defaultdict(list)
     for edge in snapshot.edges:
         a,b = edge.get("source"),edge.get("destination")
         if (not edge.get("active") or not edge.get("public") or snapshot.owner in (a,b)
                 or not a or not b or (a not in peers and b not in peers)):
             continue
-        p = dict(policy(edge), capacity=edge["amount_msat"])
+        p = dict(policy(edge), source=a, capacity=edge["amount_msat"])
         if p["capacity"] <= 0 or p["maximum"] < p["minimum"]:
             continue
         if b in peers:
             incoming[b].append(p)
         if a in peers:
             outgoing[a].append(p)
+    return incoming, outgoing
+
+
+def fee_market(snapshot, custom=()):
+    sizes = SIZES + tuple(custom)
+    channels = [c for c in snapshot.channels.values() if not c.get("closure") and c.get("peer")]
+    peers = {c["peer"] for c in channels}
+    incoming, outgoing = peer_policies(snapshot, peers)
     total = fee_summary([p for group in incoming.values() for p in group],
-                        [p for group in outgoing.values() for p in group])
-    benchmarks = {k:fee_summary(incoming[k],outgoing[k]) for k in peers}
+                        [p for group in outgoing.values() for p in group], sizes)
+    benchmarks = {k:fee_summary(incoming[k],outgoing[k], sizes) for k in peers}
     rows = []
     for c in channels:
         group = incoming[c["peer"]]
         own = c.get("policy") or {}
-        ppm = own.get("ppm")
-        rank = None
-        if group and ppm is not None:
-            rank = 50*sum((p["ppm"]<ppm)+(p["ppm"]<=ppm) for p in group)/len(group)
-        rows.append(dict(benchmarks[c["peer"]], id=c["id"], scid=c.get("scid"),
-                         own=ppm, base=own.get("base"), rank=rank))
-    for field in ("own","base","rank"):
+        row = dict(benchmarks[c["peer"]], id=c["id"], scid=c.get("scid"),
+                   own=own.get("ppm"), base=own.get("base"))
+        row["rank"] = fee_rank(row["own"], [p["ppm"] for p in group])
+        row["fixedrank"] = fee_rank(row["base"], [p["base"] for p in group])
+        for sat in sizes:
+            rates = []
+            if all(own.get(k) is not None for k in ("base","ppm","minimum","maximum")) and sat*1000 <= c["capacity"]:
+                rates = effective_rates([own], sat)
+            value = rates[0] if rates else None
+            row["ourRate"+str(sat)] = value
+            row["rateRank"+str(sat)] = fee_rank(value, effective_rates(group, sat))
+            if value is not None:
+                weighted = competition(group,sat,value)
+                for key in ("capRank","probRank"):
+                    row[key+str(sat)] = weighted[key]
+        rows.append(row)
+    for field in ["own","base","rank","fixedrank"] + [
+            key+str(sat) for sat in sizes for key in ("ourRate","rateRank","capRank","probRank")]:
         total[field] = quartile(sorted(r[field] for r in rows if r[field] is not None),2)
-    return dict(total=total,rows=rows)
+    return dict(total=total,rows=rows,custom=custom,network=network_benchmark(snapshot,sizes))
 
 
 def fee_schema(db):
+    db.execute("CREATE TABLE IF NOT EXISTS fee_size(node TEXT PRIMARY KEY, sat INTEGER NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS fee_sizes(node TEXT, sat INTEGER, PRIMARY KEY(node,sat)) WITHOUT ROWID")
     db.execute("""CREATE TABLE IF NOT EXISTS fee_catalog(
         node TEXT, channel TEXT, scid TEXT, seen INTEGER, PRIMARY KEY(node,channel))""")
     db.execute("""CREATE TABLE IF NOT EXISTS fee_history(
@@ -637,6 +1146,8 @@ def fee_schema(db):
 def record_fees(db, node, market, now):
     hour = now//3600
     rows = [(node,"",hour,now,json.dumps(market["total"]))]
+    if "network" in market:
+        rows.append((node,"@network",hour,now,json.dumps(market["network"])))
     rows.extend((node,r["id"],hour,now,json.dumps(r)) for r in market["rows"])
     with db:
         db.execute("DELETE FROM fee_history WHERE node=? AND at<?",(node,now-KEEP))
@@ -657,6 +1168,7 @@ def collect_fees(home, owner, factory):
             fee_schema(db)
             map_schema(db)
             backfill_connections(db, owner, now)
+            index_data_maps(db,owner,now)
             last = latest_map(db,owner,now)
             due = not last or now-last[0]>=map_config(db,owner)[0]*60
             collected = db.execute("SELECT 1 FROM fee_history WHERE node=? AND channel='' AND hour=?",
@@ -667,9 +1179,17 @@ def collect_fees(home, owner, factory):
             need(snapshot.owner==owner, "Node changed.")
             if not any(k.startswith("warning") for k in snapshot.info):
                 if snapshot.edges and not collected:
-                    record_fees(db,owner,fee_market(snapshot),int(time.time()))
+                    record_fees(db,owner,fee_market(snapshot, custom_sizes(db,owner)),int(time.time()))
+                if not collected and not (due and (snapshot.edges or snapshot.channels)):
+                    schema(db)
+                    with db:
+                        record_forwards(db,owner,getattr(snapshot,"forward_history",[]),now)
+                        db.execute("DELETE FROM economic_events WHERE node=? AND at<?",(owner,now-KEEP))
                 if due and (snapshot.edges or snapshot.channels):
                     record_map(db,snapshot,int(time.time()))
+                if snapshot.edges and not collected:
+                    import strategies
+                    strategies.capture(db,snapshot,int(time.time()))
     except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         return  # A missed observation must not block other scheduled work.
 

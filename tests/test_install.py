@@ -185,6 +185,25 @@ class Install(unittest.TestCase):
         self.cli(ok=False)
         self.assertFalse(self.launch.exists())
 
+    def test_runner_update_and_rollback(self):
+        import sqlite3
+        from types import SimpleNamespace
+        import plugins
+        from contextlib import closing
+        self.cli()
+        node = SimpleNamespace(owner=PIN, caps={}, channels={})
+        with closing(sqlite3.connect(self.base/"control.sqlite")) as db:
+            for rev, op in enumerate(("install","configure","enable")):
+                plugins.manage(db,node,dict(node=PIN,action="plugin_change",revision=rev,
+                               confirm=True,operation=op,plugin="liquidity-band",threshold=17))
+        for action in ("update","rollback"):
+            self.cli(action)
+            installed = self.base/"current"
+            self.assertEqual((installed/"plugin_runner.py").read_bytes(),(ROOT/"plugin_runner.py").read_bytes())
+            with closing(sqlite3.connect(self.base/"control.sqlite")) as db:
+                self.assertEqual(plugins.panels(db,node)[0]["threshold"],17)
+        self.assertFalse(set(self.server.calls) & bridge.WRITES)
+
     def test_guardrails(self):
         self.cli()
         cfg = json.loads((self.base / "config.json").read_text())

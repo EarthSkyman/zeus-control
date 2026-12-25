@@ -76,7 +76,7 @@ READS = {
     "listnodes",
     "listtransactions",
     "listforwards",
-    "listinvoices",
+    "listinvoices", "listoffers",
     "listsendpays",
     "listaddresses",
     "listchainmoves",
@@ -95,7 +95,7 @@ WRITES = {
     "fundchannel",
     "multifundchannel",
     "setchannel",
-    "invoice",
+    "invoice", "offer", "disableoffer",
     "sendpay",
     "waitsendpay",
 }
@@ -287,7 +287,7 @@ def site(cfg, home, *, checking=False):
         need((home / "enabled").is_file(), "Management disabled.")
         info = identity()
         if method in (
-            "invoice",
+            "invoice", "offer", "disableoffer",
             "sendpay",
             "fundchannel",
             "multifundchannel",

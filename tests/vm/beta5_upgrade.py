@@ -1,4 +1,4 @@
-"""Network-disabled container only. Exercise the released Beta 5 updater unchanged."""
+"""Network-disabled container only. Exercise the installed beta updater unchanged."""
 import http.server
 import json
 import os
@@ -20,7 +20,7 @@ from test_lnd import Fixture, A
 
 os.umask(0o077)
 provision.private(provision.ROOT)
-assert control.VERSION in ("0.5.0-beta","0.6.0-beta", "0.6.1-beta") and updater.trusted()
+assert control.VERSION in ("0.5.0-beta","0.6.0-beta", "0.6.1-beta", "0.6.2-beta") and updater.trusted()
 new = sys.argv[2]
 home = control.HOME
 client = Fixture()

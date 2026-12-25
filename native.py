@@ -108,6 +108,8 @@ def capabilities(rpc):
         .get("set", False)
     )
     return dict(
+        bolt12=has("offer","amount description label single_use") and has("listoffers","")
+                  and has("disableoffer","offer_id"),
         close=has("close", "id unilateraltimeout"),
         batch_splice=has("dev-splice", "script_or_json dryrun"),
         splicein=has("splicein", "channel amount"),

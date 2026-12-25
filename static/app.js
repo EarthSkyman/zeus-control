@@ -9,22 +9,71 @@ $('theme')?.addEventListener('click',()=>{
  applyTheme(document.documentElement.dataset.theme!=='dark');
  try{localStorage.setItem('zeus.theme',document.documentElement.dataset.theme)}catch{}
 });
-let token=sessionStorage.getItem('zc.token')||'';
+const deviceKey='zc.device';
+function savedDevice(){
+ try{return localStorage.getItem(deviceKey)||''}catch{return ''}
+}
+let token=savedDevice()||sessionStorage.getItem('zc.token')||'';
+function clearSession(){
+ apiTools.leave();
+ sessionStorage.removeItem('zc.token');
+ if(token && savedDevice()===token)localStorage.removeItem(deviceKey);
+ token='';
+ $('remember').checked=false;
+}
+function sessionInfo(){
+ $('sessionInfo').textContent=token.startsWith('device.')?
+  'This browser is remembered for up to 30 days. Sign out to forget it.':
+  'Signing out everywhere ends all password sessions. The separate recovery token stays valid.';
+}
+async function account(body){
+ return fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});
+}
 $('login').oncancel=e=>e.preventDefault();
 $('auth').onsubmit=async e=>{
  e.preventDefault();
- const value=$('access').value;
+ const value=$('access').value, remember=$('remember').checked;
  $('access').value='';
+ const button=$('auth').querySelector('button');
+ button.disabled=true;
  try{
-  const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:value}),cache:'no-store'});
-  if(r.ok)token=(await r.json()).token;
-  else if(/^[A-Za-z0-9_-]{43}$/.test(value))token=value;
+  const r=await account({password:value,remember});
+  if(r.ok){
+   const next=(await r.json()).token;
+   if(remember){
+    if(!next.startsWith('device.'))throw Error();
+    try{localStorage.setItem(deviceKey,next)}
+    catch{
+     await account({logout:next});
+     $('remember').checked=false;
+     $('authHint').textContent='Browser storage unavailable. Sign in without remembering this device.';
+     return;
+    }
+   }
+   token=next;
+  }else if(!remember && /^[A-Za-z0-9_-]{43}$/.test(value))token=value;
   else throw Error();
- }catch{$('authHint').textContent='Sign-in failed. Check your password and wait before retrying.';return}
+ }catch{$('authHint').textContent='Sign-in failed. Check your password and wait before retrying. Access tokens require the checkbox off.';return}
+ finally{button.disabled=false}
+ sessionInfo();
  $('login').close();
  refresh();
 };
+async function signOut(everywhere){
+ if(everywhere&&!confirm('End all password sessions and forget all remembered browsers? The recovery token stays valid.'))return;
+ try{
+  const r=await account({logout:token,everywhere});
+  if(!r.ok)throw Error();
+  clearSession();
+  if(everywhere && savedDevice())localStorage.removeItem(deviceKey);
+  location.reload();
+ }catch{$('sessionInfo').textContent='Sign-out could not be confirmed. Check your connection and try again.'}
+}
+$('signOut').onclick=()=>signOut(false);
+$('signOutAll').onclick=()=>signOut(true);
+sessionInfo();
 if(!token)$('login').showModal();
+
 const esc=s=>String(s??'').replace(/[<>"'&]/g,k=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[k]));
 const num=v=>v==null?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:3});
 let denomination='sat';
@@ -44,7 +93,7 @@ const baseFee=v=>xbt()?decimal(v,11):num(v);
 const compact=v=>v==null?'—':xbt()?sat(v):Number(v/1000).toLocaleString('en-US',{notation:'compact',maximumFractionDigits:2});
 const short=k=>k?k.slice(0,9)+'…'+k.slice(-6):'—';
 const alias=c=>c.alias||short(c.peer);
-const line=(a,b)=>`<div class="line"><span>${a}${explain(a)}</span><b>${b}</b></div>`;
+const line=(a,b,help)=>`<div class="line"><span>${a}${explain(a,help)}</span><b>${b}</b></div>`;
 const dot=(color,text)=>`<i class="${color}"></i>${text}`;
 const fixed=v=>Number(v).toFixed(1)+'%';
 const add=(rows,key)=>rows.some(c=>c[key]==null)?null:rows.reduce((n,c)=>n+c[key],0);
@@ -59,28 +108,46 @@ const walletIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 async function call(action,args={}){
  const r=await fetch('/api',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,...args}),cache:'no-store'});
  if(r.status===403){
-  sessionStorage.removeItem('zc.token');
-  token='';
+  clearSession();
   $('authHint').textContent='Sign in again. Check your credentials and local URL.';
   if(!$('login').open)$('login').showModal();
  }
- if(r.ok)sessionStorage.setItem('zc.token',token);
+ if(r.ok && token && !token.startsWith('device.'))sessionStorage.setItem('zc.token',token);
  if(!r.ok)throw Error(r.status===403?'Session changed. Reload this private page.':'Connection interrupted. Check recent operations before another request.');
  const out=await r.json();if(out.error)throw Error(out.error);return out;
 }
+function alertAction(label,action){
+ const button=document.createElement('button');
+ button.type='button';button.className='small';button.textContent=label;
+ button.onclick=action;
+ $('alert').append(' ',button);
+}
+function showOffline(){
+ $('title').textContent=tab==='system'?'System':'Node unavailable';
+ $('subtitle').textContent=tab==='system'?'Updates, backups and recovery':'Refresh to reconnect. System remains available.';
+ $('systemPage').hidden=tab!=='system';
+ $('treasury').hidden=tab!=='treasury';
+ $('tablePage').hidden=true;
+}
 let earningsSince=0;
 async function refresh(){
- if(!token||busy||reading||quoting)return;
+ if(!token||busy||reading||quoting||forcing)return;
  $('refresh').disabled=true;
- reading=call('view',earningsSince?{earnings_since:earningsSince}:{});
+ const watch=networkMap.watch();
+ reading=call('view',{...(earningsSince?{earnings_since:earningsSince}:{}),...(watch?{liveTraffic:true}:{})});
  try{
+  const firstView=!data;
   data=await reading;last=Date.now();
+  if(firstView&&tab==='system')systemTools();
   $('updated').textContent='Updated '+new Date().toLocaleTimeString();
   $('name').textContent=data.alias;
   instanceTitle();
   $('network').textContent='XBT mainnet · '+num(data.height);
   $('dot').className='green';
   if(!data.sync&&!data.pending)error('Chain sync unverified. Funding, splicing and rebalancing paused. Fee edits remain available.');else if(data.liveRun)error();else if(data.pending)error(data.hold||"Pending native confirmation");else if(data.isolated?.length)error('Blocked pending CLN confirmation · '+data.isolated.join(', ')+(data.rebalanceProfile?.paused?'. Automatic rebalancing paused at the pending payment limit.':'. Other eligible channels remain available.'));else if(data.activating)error(`Funding confirmed. Awaiting lock-in: ${num(data.activating-(data.remoteSplices||0))}. Peer splices: ${num(data.remoteSplices||0)}. Independent operations available.${data.independentBatch?' For splice-ins, select at least two unrelated eligible channels and choose Review batch.':''}`);else error();
+  if(!data.liveRun&&(data.pending||data.activating||data.isolated?.length||!data.sync)){
+   alertAction('View problems',()=>{setLayout(true);switchTab('problems')});
+  }
   if(data.series){
    const q=data.series;
    const cancel=document.createElement('button');
@@ -96,22 +163,35 @@ async function refresh(){
    };
    $('alert').append(' Group '+q.group+' / '+q.groups+' · '+(q.remaining?q.remaining+' channels queued. ':'No other channels queued. '),cancel);
   }
-  pollRecovery();render();if(tab!=='automation'||$('enabled').checked)scheduleEstimate();
- }catch(e){last=0;$('dot').className='amber';error(e.message);buttons()}
+  if(sessionStorage.getItem('zc.returnSystem')){
+   sessionStorage.removeItem('zc.returnSystem');
+   switchTab('system');
+  }
+  pollRecovery();render();if(watch)networkMap.observeTraffic(watch,data.liveTraffic);if(tab!=='automation'||$('enabled').checked)scheduleEstimate();
+ }catch(e){
+  last=0;$('dot').className='amber';
+  if(!data)showOffline();
+  else $('updated').textContent='Last refresh failed · Showing saved data';
+  const pendingRequest=e.message.startsWith('Another request');
+  error(e.message+(token&&!pendingRequest&&!e.message.startsWith('Connection interrupted.')?' Check the node connection and refresh. Verify previous requests before retrying.':''));
+  if(token&&tab!=='system')alertAction('Open System',()=>switchTab('system'));
+  buttons();
+ }
  finally{reading=null;$('refresh').disabled=false}
 }
 function receive(){
+ const expandedReceipts=new Set(Array.from($('treasury').querySelectorAll('[data-receipt][open]'),el=>el.dataset.receipt));
  const c=data.channels.filter(x=>!x.closure),w=data.wallet,confirmed=add(w.filter(x=>x.status==='confirmed'),'amount');
  const available=add(w.filter(x=>x.status==='confirmed'&&!x.reserved),'amount');
  const pending=add(w.filter(x=>x.status!=='confirmed'),'amount');
  const owned=add(c,'owned'),remote=add(c,'remote'),total=add(c,'capacity');
  const sending=add(c.filter(x=>x.usable),'spend'),receiving=add(c.filter(x=>x.usable),'receive');
  const resolving=data.channels.some(x=>x.closure==="unresolved");
- const uncertain=resolving||data.splicing||data.history.some(x=>x.kind==='open'&&x.status==='pending'&&x.change==null);
- const equity=uncertain||owned==null?null:owned+confirmed+pending;
+ const opening=data.history.some(x=>x.kind==='open'&&x.status==='pending'&&x.change==null);
+ const equity=resolving||data.splicing||opening||owned==null?null:owned+confirmed+pending;
  $('treasury').innerHTML=`<div class="stats">
  <div class="panel asset"><div class="kicker"><span class="icon">Σ</span> Owned equity${explain('Owned equity')}</div>
- <strong>${sat(equity)} <em>${denomination}</em></strong>${line('Local channel balance',amount(owned))}${line('Wallet incl. pending',amount(confirmed+pending))}${data.splicing?'<small>Equity pending splice confirmation.</small>':resolving?'<small>Closure settlement pending. Equity unavailable.</small>':c.length<data.channels.length?'<small>Closed channels excluded. Wallet proceeds counted once.</small>':''}</div>
+ <strong>${sat(equity)} <em>${denomination}</em></strong>${line('Local channel balance',amount(owned))}${line('Wallet incl. pending',amount(confirmed+pending))}${data.splicing?'<small>Equity pending splice confirmation.</small>':opening?'<small>Opening unverified. Equity unavailable.</small>':resolving?'<small>Closure settlement pending. Equity unavailable.</small>':c.length<data.channels.length?'<small>Closed channels excluded. Wallet proceeds counted once.</small>':''}</div>
  <div class="panel asset"><div class="kicker"><span class="icon">${walletIcon}</span> Confirmed wallet${explain('Confirmed wallet')}</div>
  <strong>${sat(confirmed)} <em>${denomination}</em></strong>${line('Unreserved',amount(available))}${line('Unconfirmed',amount(pending))}</div>
  <div class="panel capacity"><div class="kicker">Total Capacity${explain('Total Capacity')} <small>${c.length} channels</small></div>
@@ -135,9 +215,11 @@ function receive(){
    await refresh();
   };
  };
+ for(const receipt of $('treasury').querySelectorAll('[data-receipt]'))receipt.open=expandedReceipts.has(receipt.dataset.receipt);
  describeSections($('treasury'));
  $('copy').onclick=()=>copyText('address','copy');
  $('createInvoice').onclick=newInvoice;
+ for(const b of $('treasury').querySelectorAll('[data-bolt12]'))b.onclick=()=>showBolt12(data.bolt12[b.dataset.bolt12]);
  for(const b of document.querySelectorAll('[data-invoice]'))b.onclick=()=>showInvoice(data.invoices[b.dataset.invoice]);
  const detail=$('invoiceDetail');
  if(detail&&$('dialog').open){
@@ -152,18 +234,78 @@ function lightningPanel(receivable){
  const invoices=data.invoices;
  return `<div class="panel receive lightning">
  <div class="kicker"><span class="icon">ϟ</span><h2>Receive Lightning</h2><button class="solid" id="createInvoice" ${block()||!data.sync||!invoices?'disabled':''}>Create invoice</button></div>
- <p>XBT Lightning · BOLT11 · ${amount(receivable)} receivable</p>
+ <p>XBT Lightning · ${amount(receivable)} receivable</p>
  ${!invoices?'<p role="status">Invoice history unavailable. Refresh to check the node.</p>':invoices.length?
- '<h3>Recent invoices</h3>'+invoices.map((i,n)=>`<button class="invoiceRow" data-invoice="${n}">
+ '<h3>Recent BOLT11 invoices</h3>'+invoices.map((i,n)=>`<button class="invoiceRow" data-invoice="${n}">
  <span>${esc(i.description)}<small>${invoiceTime(i)}</small></span><b>${amount(i.received??i.amount)}</b>
- <span class="invoiceState ${invoiceState(i)}">${invoiceState(i)}</span></button>`).join(''):''}</div>`;
+ <span class="invoiceState ${invoiceState(i)}">${invoiceState(i)}</span></button>`).join(''):''}${offerHistory()}</div>`;
+}
+function offerHistory(){
+ const rows=data.bolt12;
+ if(!rows?.length)return '';
+ return '<h3>Reusable BOLT12 offers</h3>'+rows.map((o,n)=>`<button class="invoiceRow" data-bolt12="${n}">
+ <span>${esc(o.description)}<small>${o.payments?num(o.payments.length)+' received · '+amount(o.payments.reduce((a,p)=>a+p.msat,0)):'History unavailable'}</small></span>
+ <b>${o.sat?amount(o.sat*1000):'Payer chooses'}</b><span>${o.active?'View & copy':'Disabled'}</span></button>`).join('');
+}
+function receiveType(bolt12){
+ return '<label class="field">Payment request<select id="receiveType"><option value="11">BOLT11 · One-time invoice</option><option value="12" '+(bolt12?'selected':'')+'>BOLT12 · Reusable offer</option></select></label>';
+}
+function bindReceiveType(){
+ $('receiveType').onchange=()=>{
+  if($('receiveType').value==='12')newBolt12();else newInvoice();
+  $('receiveType').focus();
+ };
+}
+function newBolt12(){
+ const node=data.node;
+ if(!data.caps?.bolt12||data.caps?.lnd||!data.bolt12){
+  const hint=data.caps?.lnd?'This LND adapter supports BOLT11 invoices only.':data.caps?.bolt12?
+   'Could not load offers. Refresh Treasury.':'Enable BOLT 12 offers in Node Settings → Bundled plugins and restart CLN to use BOLT12.';
+  modal('Receive Lightning',receiveType(true)+'<p>'+hint+'</p>',null);
+  bindReceiveType();return;
+ }
+ modal('Receive Lightning',receiveType(true)+'<label class="field">Public description<input id="bolt12Name" maxlength="100" value="Lightning payment"></label>'+
+ '<label class="field">Amount in sat (optional)<input type="number" min="1" step="1" id="bolt12Sat" placeholder="Payer chooses"></label>'+
+ '<p>Share the same code for every payment. It has no scheduled expiry. Leave the amount blank for the payer to choose. Sharing the code can reveal your node identity.</p>',()=>{},'Create offer');
+ bindReceiveType();
+ configAction=()=>{
+  const description=$('bolt12Name').value.trim(),input=$('bolt12Sat'),sat=input.valueAsNumber;
+  if(!description||!input.reportValidity()||(input.value&&(!Number.isSafeInteger(sat)||sat<1))){
+   $('error').textContent='Enter a description and either a whole positive amount or no amount.';return;
+  }
+  saveBolt12('bolt12_create',{node,description,...(input.value?{sat}:{})});
+ };
+}
+async function saveBolt12(action,args){
+ if(block()||args.node!==data.node||!data.sync){$('error').textContent='Refresh and check node status.';return}
+ busy=true;$('accept').disabled=$('cancel').disabled=true;
+ try{
+  if(reading)await reading;
+  const result=await call(action,args);
+  if(result.disabled)$('dialog').close();
+  else showBolt12(result);
+ }catch(e){modal('Check offers','<p>'+esc(e.message)+'</p><p>Check Treasury before trying again.</p>',null)}
+ finally{busy=false;$('accept').disabled=$('cancel').disabled=false;await refresh()}
+}
+function showBolt12(o){
+ const node=data.node;
+ modal('BOLT12 offer',`<p>${esc(o.description)} · ${o.sat?amount(o.sat*1000):'Payer chooses the amount'}</p>
+ ${o.active?'<p>Requires a wallet with XBT BOLT12 support.</p><canvas id="invoiceQR" aria-label="BOLT12 offer QR code"></canvas><code id="bolt11">'+esc(o.offer)+'</code><button id="copyOffer" type="button">Copy offer</button> <button type="button" id="disableOffer">Disable offer</button>':'<p>Disabled</p>'}
+ <h3>Payments received</h3>${!o.payments?'<p>Refresh Treasury for payment history.</p>':o.payments.map(p=>line(new Date(p.at*1000).toLocaleString(),amount(p.msat))).join('')||'<p>No recorded payments.</p>'}`,null);
+ if(!o.active)return;
+ $('copyOffer').onclick=()=>copyText('bolt11','copyOffer');
+ $('disableOffer').onclick=()=>{
+  if(confirm('Disable this offer? Shared copies will stop accepting new requests.'))saveBolt12('bolt12_disable',{node,id:o.id,confirm:true});
+ };
+ invoiceQR(o.offer);
 }
 function newInvoice(){
  if(block()||!data.sync)return;
  const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
- modal('Receive Lightning',field('invoiceSat','Amount (sat)','',1)+
+ modal('Receive Lightning',receiveType(false)+field('invoiceSat','Amount (sat)','',1)+
   '<label class="field">Description (optional)<input id="invoiceNote" maxlength="120" placeholder="Zeus Lightning payment"></label>'+
   '<p>Share only with an XBT Lightning wallet. The invoice expires in one hour. The payer can see the description.</p>',()=>{},'Create invoice');
+ bindReceiveType();
  configAction=async()=>{
   if(busy)return;
   const sat=val('invoiceSat'),description=$('invoiceNote').value.trim();
@@ -191,14 +333,22 @@ function showInvoice(i){
  ${active?'<canvas id="invoiceQR" aria-label="XBT Lightning invoice QR code"></canvas><code id="bolt11">'+esc(i.bolt11)+'</code><button type="button" id="copyInvoice">Copy invoice</button>':''}</div>`,null);
  if(!active)return;
  $('copyInvoice').onclick=()=>copyText('bolt11','copyInvoice');
- try{
+ invoiceQR(i.bolt11);
+}
+function invoiceQR(value){
+ try{drawPaymentQR(value,$('invoiceQR'))}
+ catch{ $('invoiceQR').hidden=true;$('error').textContent='QR unavailable. Copy the invoice instead.' }
+}
+function drawPaymentQR(value,canvas){
   const qr=qrcode(0,'M');
-  qr.addData(i.bolt11.toUpperCase(),'Alphanumeric');qr.make();
-  const canvas=$('invoiceQR'),ctx=canvas.getContext('2d'),n=qr.getModuleCount();
+  if(/^lno1/i.test(value)||/^bc1/i.test(value))qr.addData(value,'Byte');
+  else qr.addData(value.toUpperCase(),'Alphanumeric');
+  qr.make();
+  const ctx=canvas.getContext('2d'),n=qr.getModuleCount();
   canvas.width=canvas.height=(n+8)*6;
   ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='black';
   for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(qr.isDark(y,x))ctx.fillRect((x+4)*6,(y+4)*6,6,6);
- }catch{ $('invoiceQR').hidden=true;$('error').textContent='QR unavailable. Copy the invoice instead.' }
+
 }
 async function copyText(id,button){
  const el=$(id),btn=$(button);
@@ -246,7 +396,7 @@ function operationDetails(r){
 }
 function historyHtml(){
  if(!data.history.length)return '';
- return '<div class="panel activity"><h3>Recent operations</h3>'+data.history.map(x=>`<details><summary>${esc(new Date(x.created*1000).toLocaleString())} · ${esc({shift:'Rebalance',balance:x.schedule_revision?'Simple rebalance':'Batch rebalance',fees:'Fee update',open:'Opening',splice:'Splice',close:'Channel close'}[x.kind])} ${x.groups?' · Group '+x.group+' / '+x.groups:''} · <b>${esc(x.status)}</b> ${x.funded_count?num(x.funded_count)+'/'+num(x.count)+' funded':x.count?num(x.done)+'/'+num(x.count):''} ${x.status==='pending'&&(x.kind==='close'||x.kind==='splice'||x.kind==='open'&&x.change==null)?'· fee pending':x.fee!=null?'· '+amount(x.fee)+' paid':''}</summary><p>${esc(x.message)}</p>
+ return '<div class="panel activity"><h3>Recent operations</h3>'+data.history.map(x=>`<details data-receipt="${esc(x.id||'')}"><summary>${esc(new Date(x.created*1000).toLocaleString())} · ${esc({shift:'Rebalance',balance:x.schedule_revision?'Simple rebalance':'Batch rebalance',fees:'Fee update',open:'Opening',splice:'Splice',close:'Channel close'}[x.kind])} ${x.groups?' · Group '+x.group+' / '+x.groups:''} · <b>${esc(x.status)}</b> ${x.funded_count?num(x.funded_count)+'/'+num(x.count)+' funded':x.count?num(x.done)+'/'+num(x.count):''} ${x.status==='pending'&&(x.kind==='close'||x.kind==='splice'||x.kind==='open'&&x.change==null)?'· fee pending':x.fee!=null?'· '+amount(x.fee)+' paid':''}</summary><p>${esc(x.message)}</p>
  ${funded(x)}${report(x)}${x.txid?'<code>'+esc(x.txid)+'</code>':''}${x.change!=null?line('Wallet change',amount(x.change)):''}${x.moved?line('Moved',amount(x.moved)):''}
  ${operationDetails(x)}</details>`).join('')+'</div>';
 }
@@ -290,8 +440,48 @@ function uptimeCell(c){
  const label=pct>99.9&&pct<100?'&gt;99.9':pct>0&&pct<0.1?'&lt;0.1':num(Math.round(pct*10)/10);
  return `<span title="${num(a.enabled)} / ${num(a.samples)} · ${esc(channels()?columnHelp.connectedCycles:columnHelp.uptime)}">${label}%</span>`;
 }
-function table(){
- const rows=channels()?data.channels:data.peers;
+// Move one table between pages so all funding actions use the same review path.
+const mapCandidates=new Set(),mapPicked=new Map();
+let candidateOwner='',pickNoticeTimer;
+function mapEligible(peer){
+ return peer.peer!==data.node&&!peer.closure&&![peer.peer,peer.scid,peer.output].some(k=>data.excluded.includes(k));
+}
+function expandOpen(expand){
+ $('mapOpenToggle').setAttribute('aria-expanded',String(expand));
+ $('mapOpenBody').hidden=!expand;
+}
+$('mapOpenToggle').onclick=()=>expandOpen($('mapOpenBody').hidden);
+$('mapOpenClear').onclick=()=>{
+ mapCandidates.clear();mapPicked.clear();expanded.clear();page=0;
+ $('overrideMinimum').checked=false;$('search').value='';$('toolsError').textContent='';
+ $('mapPickNotice').hidden=true;table();
+};
+function addMapNode(id){
+ const peer=data.peers.find(p=>p.peer===id);
+ let message='Only peers listed in Available nodes can be added.';
+ if(id===data.node)message='You cannot open a channel to your own node.';
+ else if(data.excluded.includes(id))message='This peer is protected.';
+ else if(peer&&mapEligible(peer)){
+  const added=!mapCandidates.has(id);
+  mapCandidates.add(id);mapPicked.set(id,id);
+  $('search').value='';expandOpen(true);table(id);
+  message=alias(peer)+(added?' added':' selected')+' · '+selected()+' selected in Open Channels';
+ }
+ const notice=$('mapPickNotice');
+ notice.textContent=message;notice.hidden=false;
+ clearTimeout(pickNoticeTimer);pickNoticeTimer=setTimeout(()=>notice.hidden=true,3000);
+}
+function table(reveal){
+ const map=tab==='map';
+ const rows=channels()?data.channels:map?data.peers.filter(p=>mapCandidates.has(p.peer)&&mapEligible(p)):data.peers;
+ if(map){
+  const valid=new Set(rows.map(p=>p.peer));
+  for(const id of mapCandidates)if(!valid.has(id)){mapCandidates.delete(id);mapPicked.delete(id)}
+  $('mapOpenCount').textContent=rows.length+' nodes · '+selected()+' selected';
+  $('mapOpenClear').disabled=!rows.length;
+  $('mapLegend').classList.toggle('hasBatch',mapPicked.size>0);
+  networkMap.paint();
+ }
  const query=$('search').value.trim().toLowerCase();
  const value=x=>key==='uptime'?uptime(x):key==='minimumSat'?data.opening_minimums?.[x.peer]?.minimum_sat:key==='realPpm'?realPpm(x.earned,x.volume):key==='cost'?cost(x):key==='alias'?alias(x):x[key];
  const list=rows.filter(x=>[x.alias,x.peer,x.scid].join(' ').toLowerCase().includes(query)).sort((a,b)=>{
@@ -299,6 +489,7 @@ function table(){
   return x==null||y==null?Number(x==null)-Number(y==null):(descending?-1:1)*(typeof x==='string'?x.localeCompare(y):x-y);
  });
  const per=18,pages=Math.max(1,Math.ceil(list.length/per));
+ if(map&&reveal)page=Math.floor(list.findIndex(p=>p.peer===reveal)/per);
  page=Math.max(0,Math.min(pages-1,page));
  $('results').textContent=list.length+' '+(channels()?'channels':'nodes')+' · '+selected()+' selected';
  $('page').textContent=(page+1)+' / '+pages;
@@ -363,9 +554,11 @@ function modeButton(){
 }
 function buttons(){
  modeButton();
- for(const b of document.querySelectorAll('[data-do]:not([data-do=expand]),#grid input'))b.disabled=!!block()||(b.dataset.do!=='reconnect'&&b.closest('tr').hasAttribute('data-protected'))||(['open','shift','splice','close'].includes(b.dataset.do))&&!data.sync;
+ for(const b of $('grid').querySelectorAll('[data-do]:not([data-do=expand]),input'))b.disabled=!!block()||(b.dataset.do!=='reconnect'&&b.closest('tr').hasAttribute('data-protected'))||(['open','shift','splice','close'].includes(b.dataset.do))&&!data.sync;
  const chosen=data?.channels.filter(c=>picked.has(c.id))||[];
- if(channels())for(const b of document.querySelectorAll('[data-do=fees],[data-do=shift],[data-do=open],[data-do=splice],[data-do=close]')){
+ const create=$('createInvoice');
+ if(create)create.disabled=!!block()||!data.sync||!data.invoices;
+ if(channels())for(const b of $('grid').querySelectorAll('[data-do=fees],[data-do=shift],[data-do=open],[data-do=splice],[data-do=close]')){
   const c=data.channels.find(c=>c.id===b.closest('tr').dataset.row);
   if(!c|| (b.dataset.do==='close'?c.close_block!==null:b.dataset.do==='splice'?c.splice_block!==null:b.dataset.do==='fees'?!c.fee_eligible:b.dataset.do==='shift'?!c.usable:['CHANNELD_AWAITING_LOCKIN','DUALOPEND_AWAITING_LOCKIN'].includes(c.state)))b.disabled=true;
  }
@@ -375,6 +568,9 @@ function buttons(){
  $('partialOption').querySelector('.partialText').textContent=data?.caps?.lnd?'Skip unreachable peers':channels()?'Allow partial openings':'Allow partial batch';
  $('partialOption').hidden=$('connectionLimits').hidden=selected()<2;
  $('batch').disabled=!!block()||!selected()||!data.sync;
+ $('selectionHint').textContent=!data?'':block()?'See the status above before making changes.':!data.sync?'Funding and rebalancing require chain sync.':
+  !selected()?(channels()?'Select channels to edit fees, rebalance or review a batch.':'Select nodes to review a batch.'):
+  channels()?[!chosen.some(c=>c.fee_eligible)?'Select a fee-eligible channel to edit fees.':'',chosen.filter(c=>c.route_eligible).length<2?'Rebalancing needs two eligible channels.':''].filter(Boolean).join(' '):'';
  for(const el of document.querySelectorAll('.all'))el.disabled=!!block()||!selectable.length;
  $('subset').disabled=!!block()||!data.sync||chosen.filter(c=>c.route_eligible).length<2;
  $('restart').disabled=!data?.can_restart||!!settingsBlocked()||(data.safe&&(!data.sync||data.caps?.lnd));
@@ -448,7 +644,7 @@ new MutationObserver(()=>{
  if(guideTarget&&!guideTarget.isConnected)hideGuide();
 }).observe(document.body,{subtree:true,childList:true});
 
-const marketHeadings={flow:'Real Experience',pricing:'Advertised market conditions',history:'My Node history'};
+const marketHeadings={flow:'Real Experience',pricing:'Advertised market conditions',effective:'Derived from advertised market conditions',history:'My Node history'};
 const marketHints={
  name:'Channel alias and short ID. A splice can leave a separate record under the old ID.',
  earned:'Routing fees earned from settled forwards through the outgoing channel.',
@@ -476,12 +672,27 @@ const marketHints={
  count:'Hourly pricing snapshots recorded by this node in the selected period. Retained for 180 days.',
  first:'Earliest observation shown for this period and channel selection.',
  last:'Most recent observation shown for this period and channel selection.',
- change:'Last shown incoming median minus the first, in ppm. Requires two observations.',
+ change:'Last shown incoming median minus the first for this metric. Requires values at both endpoints.',
  at:'Local time of the snapshot. Longer periods show the last observation of each UTC day.'
 };
-for(const [size,label] of [[10000,'10,000'],[100000,'100,000'],[1000000,'1,000,000']]){
- marketHints['effective'+size]='Median advertised rate into peers including the base fee for '+label+' sat. Actual route fees can differ.';
- marketHints['count'+size]='Incoming policies whose advertised limits allow '+label+' sat. Liquidity is unverified.';
+const standardSizes=[10000,100000,1000000];
+const sizeLabel=sat=>({10000:'10k',100000:'100k',1000000:'1M'}[sat]||num(sat))+' sat';
+const rateLabels={effective:'Market In',outRate:'Market Out',ourRate:'Our fee',rateRank:'Our percentile',count:'In policies'};
+const rateHints={
+ effective:'Median fee into peers from other nodes, including base, in ppm.',
+ outRate:'Median fee from peers to other nodes, including base, in ppm.',
+ ourRate:'Our advertised fee including base, in ppm. Summary uses the median across eligible channels.',
+ rateRank:'Our effective fee compared with incoming offers at this amount. Ties count half. Summary uses the median channel percentile.',
+ count:'Incoming policies that allow this amount. Liquidity is unverified.'
+};
+function rateFields(sat){
+ return Object.fromEntries(Object.entries(rateLabels).map(([k,label])=>[k+sat,label]));
+}
+function feeHint(key){
+ return marketHints[key]||rateHints[key.match(/^(cap|prob)(25|50|75)/)?.[0]]||rateHints[key.replace(/\d+$/,'')];
+}
+for(const k of ['inbound','outbound','lower','upper','weighted','rank']){
+ marketHints['fixed'+k]='Fixed base fees only, in msat. '+marketHints[k].replace('ppm','base fee');
 }
 
 $('marketDays').parentElement.insertAdjacentHTML('beforeend',guide('Period','Filters settled activity and saved snapshots. Live prices always use the current public graph.'));
@@ -489,6 +700,21 @@ $('marketSource').parentElement.insertAdjacentHTML('beforeend',guide('Rebalances
 document.querySelector('[data-mode="automatic"]').insertAdjacentHTML('afterend',guide('Operating mode','Off stops future checks. Simulation forecasts without spending. Automatic can pay for one qualifying proposal per interval with the browser closed. Off cannot cancel a submitted payment.'));
 // Explanations use stable field IDs or locally defined labels. Never interpret node text as markup.
 const sectionHelp={
+ 'Dashboard plugins':'Optional read-only panels. Check compatibility before enabling a signed plugin. Executable plugins are disabled.',
+ 'API keys':'Start with a read-only key. Keep it private. Revoke a lost key and update your MCP client.',
+ 'Recovery':'Verify your archive, key and node identity offline. Do not start a second copy of this node.',
+ 'Software updates':'Review compatibility and active schedules before installation. Resume paused schedules manually after verification.',
+ 'Recent BOLT11 invoices':'Each invoice can be paid once. Open an unpaid invoice to copy its code or scan the QR.',
+ 'Reusable BOLT12 offers':'Share one offer with compatible wallets. Each payment gets its own invoice. Disabling an offer stops new requests.',
+ 'Saved policy':'These settings control scheduled and forced reviews. Preview edits separately before saving.',
+ 'Network-wide benchmark':'Compare advertised fees across the visible public graph. Simple Fees uses offers into each peer instead.',
+ 'Data exclusions':'Hide matched peer activity from Data totals, rows and charts. Saved per node across devices. Records and automation stay unchanged.',
+ 'History':'The chart uses the full selected period across all pages. Change the interval to group observations.',
+ 'Preview fees':'Calculate proposals using your edits without saving or publishing fees.',
+ 'Discard edits':'Restore saved settings. Peer and channel exclusions save immediately and stay in effect.',
+ 'Save changes':'Save the previewed policy for future reviews. Active automation can publish changes using it.',
+ 'Force fees now':'Queue the reviewed changes on the server. After acceptance you can close the browser. Saving new settings or exclusions cancels remaining changes.',
+ 'System':'Check for signed updates, verify a configured backup and find recovery instructions. Updates affect this Linux account only. Checking never installs a release.',
  'Network Map':'Explore channels known to this node. Size reflects capacity. Red marks your node and direct channel peers. Select any node to highlight its neighbours.\n\nLive shows the last saved observation. Historic preserves channel mappings for 180 days. Disconnection is measured only for your own channel peers.',
  'Channel fee results':'Status of the policy update for each selected channel. Check skipped or unsuccessful entries before retrying.',
  'Failed routes':'Attempts that did not settle. A failed hop can belong to an intermediate node, even when both endpoint channels are online.',
@@ -515,16 +741,24 @@ const sectionHelp={
  'Available nodes':'These peers appear in the public graph and have no channel with this node. A connection alone does not create a channel.\n\nCompare advertised policies and capacity before reviewing a funding transaction.',
  'Node Settings':'Compare running values with defaults and saved configuration. Live changes can take effect immediately. Startup changes require a CLN restart.',
  Statistics:'Compare settled activity on this node with the public fee policies it observes. Expand a card for channel details.\n\nA dash means there is insufficient data to calculate a value.',
+ 'Data':'Review up to 180 days of local activity. Each settled forward is a separate part. The map reveals adjacent channels only. Rebalance routes come from the Zeus journal. Earlier records depend on retained data.',
+ 'Auto Fees':'Manage published forwarding fees. Preview requires no fee changes. Enabling permits scheduled changes on all eligible channels except exclusions.',
+ 'Simple Fees':'Choose any percentile between 0 and 100. Zeus weights each offer by the square root of capacity times estimated availability, then fits the two fees using relative error. Saved limits override movement limits.',
+ 'Network-wide pricing':'Active public policies for all destinations visible to this node. Effective nodes measures how evenly the weight is distributed across sources. The network benchmark is independent of your channel peers.',
+ 'Market overview':'This preview shows proposed changes before review timers apply. Previewing leaves published fees unchanged.',
+ 'Market liquidity and competition':'Incoming public policies eligible at the selected size. Capital weights by advertised channel size. Probability weights by the chance of enough directional balance, assuming a uniform balance. Neither measures actual liquidity.',
  'Auto Rebalance':'Zeus can move liquidity between your channels while the browser is closed. Simple follows balance thresholds. Advanced evaluates forecast income and costs.\n\nThe settings for manual rebalancing are separate.',
  'Real Experience':'Actual forwards and rebalance attempts recorded on this node. The selected period limits both, while the source filter only affects rebalances.',
- 'Advertised market conditions':'These live prices come from public channel announcements seen by CLN. They describe individual directions, without revealing balances or guaranteed routes.',
+ 'Derived from advertised market conditions':'These estimates combine base and variable fees, channel capacities and advertised limits at each payment size.',
+ 'Advertised market conditions':'These live prices come from public channel announcements seen by your node. They describe individual directions, without revealing balances or guaranteed routes.',
  'My Node history':'This node saves hourly observations of advertised prices for up to 180 days. Coverage starts when collection begins.',
  'Statistics filters':'Choose the reporting period and which rebalance sources to include. Live policy cards always use the current graph.',
  Forwarding:'When this node relays a payment, it earns the difference between the incoming and outgoing amounts. Only settled forwards contribute to these totals.\n\nExpand to compare actual revenue and volume by outgoing channel.',
  Rebalancing:'Circular payments leave through one channel and return through another. The returning channel gains local liquidity.\n\nZeus assigns the delivered amount and route fee to that receiving channel. A payment can have several parts or retries.',
  'Liquidity costs':'Compare the rate earned on forwards with the rate paid to replenish channels. Total fees divided by delivered volume gives larger payments more weight.\n\nThe median and P90 give each settled part equal weight. The rate spread alone cannot establish profit.',
- 'Peer pricing':'In describes what other nodes charge to forward into your peers. Out describes what those peers charge to forward elsewhere.\n\nThe comparison excludes your own directions. Use your percentile to see where your advertised fee sits among competitors.',
- 'Effective market fees':'Each column converts the fixed base fee and proportional rate into a single rate for that payment size. Base fees matter more for small payments.\n\nOnly policies allowing that amount count. A full route can include several such fees.',
+ 'Peer pricing — Base fees (msat)':'Fixed fee per forward. In covers other nodes forwarding into our peers. Out covers our peers forwarding elsewhere. 1,000 msat equals 1 sat.',
+ 'Peer pricing — Variable fees (ppm)':'In describes what other nodes charge to forward into your peers. Out describes what those peers charge to forward elsewhere.\n\nThe comparison excludes your own directions. Use your percentile to see where your advertised fee sits among competitors.',
+ 'Effective market fees (ppm)':'Each row converts the fixed base fee and proportional rate into a single rate for that payment size. Base fees matter more for small payments.\n\nOnly policies allowing that amount count. A full route can include several such fees.',
  'Fee history':'Compare saved pricing snapshots for all peers or one channel. The change measures the difference between the first and last incoming medians shown.\n\nChanges in the set of available policies can also move the median.',
  'Aggregate Statistics':'Forwarding activity across all channels in retained CLN history. Searching or selecting rows leaves these totals unchanged.',
  'Aggregate statistics':'Simple rebalance payments in the selected window. A run can contain multiple payment attempts. Unresolved payments remain separate until CLN confirms the outcome.',
@@ -562,6 +796,28 @@ const sectionHelp={
  'Safe Mode':'Restricts higher-risk operations and advanced settings. Turning it off leaves native CLN checks in place.'
 };
 const fieldHelp={
+ feeInterval:'Hours between automatic reviews of each channel. A review can leave fees unchanged.',
+ feeCompensate:'Off applies base and ppm limits independently after fitting. On lets Zeus adjust one fee when a limit restricts the other.',
+ feeSpeed:'On limits how far each fee can move per window. Off allows the full calculated change within your limits.',
+ feeWindow:'Hours from the first adjustment during which reviews share one movement allowance per channel.',
+ feePercent:'Maximum movement as a percentage of the starting fee. A larger minimum allowance takes precedence.',
+ feeBaseStep:'Minimum room to adjust the base fee per window. A smaller change is still allowed. 1,000 msat equals 1 sat.',
+ feePpmStep:'Minimum room to adjust the variable rate per window. Zeus can move less or leave the rate unchanged.',
+ feeTarget:'Choose a position among competing fees into each peer. 50 targets the weighted median. Your own channels are excluded.',
+ feeFloor:'Lowest allowed variable rate in parts per million. The fixed fee is separate.',
+ feeLimit:'Highest variable rate per million sat forwarded. Small payments can have higher effective ppm once the base fee is included.',
+ baseMin:'Lowest fixed fee per forwarded part in millisatoshis. This floor also applies at percentile zero.',
+ baseMax:'Highest fixed fee per forwarded part in millisatoshis. The variable fee is added separately.',
+ networkSize:'Choose the payment amount used for both live and historical effective rates. Earlier samples may lack custom sizes.',
+ recordDays:'Select the period for totals, rows and the chart, up to 180 days of available records.',
+ failureKind:'Separate failed forwards from failed attempts to rebalance your own channels.',
+ recordSeries:'Choose which locally saved observations to inspect.',
+ recordScope:'Show pricing history for one channel or across peers.',
+ historyDays:'Number of days included in the chart and table, up to 180 days.',
+ historyMetric:'Choose the value plotted for each interval.',
+ historySize:'Calculate effective rates for this payment size using saved observations.',
+ historyHours:'Group the selected period into buckets of this duration.',
+ onlyExcluded:'Show only peers currently selected in the exclusion list.',
  'bundle-experimental-dual-fund':'Advertise support for channels where both parties can contribute funds.',
  'bundle-funder-policy':'Choose how the wallet contribution is calculated for qualifying requests.',
  'bundle-funder-policy-mod':'Contribution under the selected policy. Check the unit when changing policies.',
@@ -765,29 +1021,384 @@ function describeFields(root){
  }
 }
 
+let feeView=null,feeSerial=0;
+$('feeSwitchLabel').onclick=e=>e.stopPropagation();
+$('feeRows').onchange=async e=>{
+ const box=e.target,node=data.node;
+ if(!box.dataset.scope||feeView?.node!==node)return;
+ const exclude=box.checked;
+ box.checked=!exclude;
+ if(!exclude&&feeView.profile.enabled&&!confirm('Remove this exclusion? Simple Fees may automatically update eligible channels.'))return;
+ box.disabled=true;
+ try{
+  await call('fee_exclude',{node,scope:box.dataset.scope,key:box.value,exclude,revision:feeView.profile.revision});
+  if(tab==='autoFees'&&data.node===node)await showFees(true);
+ }catch(err){box.disabled=false;$('feeMessage').textContent=err.message}
+};
+const feeInputs={stepPercent:'feePercent',baseStep:'feeBaseStep',ppmStep:'feePpmStep',intervalHours:'feeInterval',windowHours:'feeWindow',target:'feeTarget',floor:'feeFloor',ceiling:'feeLimit',low:'baseMin',high:'baseMax'};
+function feeSpeedUI(){
+ $('feeCompensationNote').textContent=$('feeCompensate').checked?
+  'Zeus can raise ppm to offset a capped base fee, or adjust the base when ppm reaches a limit.':
+  'Zeus calculates both fees first. Limiting one leaves the other unchanged.';
+ const on=$('feeSpeed').checked;
+ $('feeSteps').hidden=$('feeSteps').disabled=!on;
+ $('feeDirect').hidden=on;
+}
+function feeParams(){
+ const limitSpeed=$('feeSpeed').checked;
+ const params={limitSpeed,compensate:$('feeCompensate').checked};
+ for(const [k,id] of Object.entries(feeInputs)){
+  const input=$(id);
+  params[k]=!limitSpeed&&$('feeSteps').contains(input)?feeView.profile[k]:input.valueAsNumber;
+ }
+ return params;
+}
+function speedLabel(p){
+ return p.limitSpeed?p.stepPercent+'% · at least '+num(p.baseStep)+' msat / '+num(p.ppmStep)+' ppm per '+p.windowHours+' h':'Full adjustment in one step';
+}
+function feeEdited(){return feeView&&Object.entries(feeParams()).some(([k,v])=>v!==feeView.profile[k])}
+function feeValid(){
+ const p=feeParams();
+ $('feeLimit').setCustomValidity(p.ceiling<p.floor?'Maximum ppm must be at least minimum ppm.':'');
+ $('baseMax').setCustomValidity(p.high<p.low?'Maximum base must be at least minimum base.':'');
+ return $('feeControls').reportValidity();
+}
+function feeLabel(p){return 'P'+p.target+' · '+num(p.floor)+'–'+num(p.ceiling)+' ppm · '+num(p.low)+'–'+num(p.high)+' msat · review every '+p.intervalHours+' h · '+speedLabel(p)+' · compensation '+(p.compensate?'on':'off')}
+$('feesFold').onclick=()=>{
+ $('feesBody').hidden=!$('feesBody').hidden;
+ $('feesFold').setAttribute('aria-expanded',String(!$('feesBody').hidden));
+};
+$('feeReset').onclick=()=>showFees();
+$('feeSave').onclick=async()=>{
+ if(!feeView||!feeEdited()||!feeValid()||feeView.node!==data.node)return;
+ const node=data.node,params=feeParams(),p=feeView.profile;
+ if(p.enabled&&!confirm('Replace the active automatic fee policy with '+feeLabel(params)+'? '+(p.limitSpeed&&!params.limitSpeed?'This starts an immediate review at full adjustment. ':'')+'Current fees outside these bounds may change in a single step.'))return;
+ $('feeSave').disabled=true;
+ const serial=++feeSerial;
+ try{
+  await call('fee_save',{node,...params,revision:p.revision,confirm:p.enabled});
+  if(serial===feeSerial&&data.node===node&&tab==='autoFees')await showFees(false,true);
+ }catch(e){$('feeSave').disabled=false;$('feeMessage').textContent=e.message}
+};
+let feeSort=-1,feeDirection=1,forcing=false;
+const feeHelp={
+ Channels:'All channels considered in this preview, including skipped channels.',
+ Eligible:'Channels with enough pricing evidence that pass the current policy checks.',
+ Skipped:'Channels left unchanged. See Status for each reason.',
+ 'Eligible sat':'Total capacity of eligible channels in sat. Available outbound liquidity can be lower.',
+ 'Base changes':'↑ counts proposed base fee increases. ↓ counts decreases. Unchanged and skipped channels are excluded.',
+ 'PPM changes':'↑ counts proposed rate increases. ↓ counts decreases. Unchanged and skipped channels are excluded.',
+ 'Would change':'Each eligible channel counts once, even when both fees change.',
+ Compensation:fieldHelp.feeCompensate,
+ Target:'Saved percentile for competing offers into each channel peer.',
+ Variable:'Saved minimum and maximum variable fees in ppm.',
+ Base:'Saved fixed fee limits in millisatoshis per forwarded part.',
+ 'Review interval':fieldHelp.feeInterval,
+ 'Adjustment speed':'The saved movement limit per window. Minimum allowances permit small fees to move.',
+ 'Next check':'When automation next checks for due channels. Each channel has its own review timer.',
+ Channel:'Peer and short channel ID. Parallel channels are evaluated separately.',
+ 'Exclude peer':'Immediately protect all current and future channels to this peer from Simple Fees.',
+ 'Exclude channel':'Immediately protect this channel only. A peer exclusion still takes precedence.',
+ 'Capacity · sat':'Total channel size. Zeus samples payments at 0.1%, 1% and 10% of capacity.',
+ 'Base · msat':'Fixed fee in millisatoshis. An arrow shows the proposed change from the current fee.',
+ 'Variable · ppm':'Rate per million sat forwarded. An arrow shows the proposed change before adding the base fee.',
+ 'Market targets · sat → ppm':'Payment size and competing effective rate including base. Targets can exceed your limits. The proposed fees respect them.',
+ Confidence:'Measures how many independent competitors contribute and how evenly they share the weight. Concentration lowers the effective count.',
+ Status:'The proposed action, next review time or reason for skipping. Hold means no change is proposed.'
+};
+function guideHeaders(headers,help){
+ for(const th of headers)th.insertAdjacentHTML('beforeend',explain(th.textContent,help));
+}
+const feeHeaders=Array.from($('feeTable').tHead.rows[0].cells);
+function sortFeeRows(){
+ if(feeSort<0)return;
+ const body=$('feeRows'),rows=Array.from(body.rows);
+ rows.sort((a,b)=>{
+  const x=a.keys[feeSort],y=b.keys[feeSort];
+  if(x==null||y==null)return Number(x==null)-Number(y==null);
+  return feeDirection*(typeof x==='string'?x.localeCompare(y,undefined,{numeric:true,sensitivity:'base'}):x-y);
+ });
+ body.append(...rows);
+}
+feeHeaders.forEach((th,i)=>{
+ const b=document.createElement('button');
+ b.type='button';b.textContent=th.textContent;
+ b.title=({4:'Proposed base, or current if skipped',5:'Proposed ppm, or current if skipped',6:'Target ppm at the smallest qualifying size',7:'Confidence by effective competitors'})[i]||'Sort by '+b.textContent;
+ b.onclick=()=>{
+  feeDirection=feeSort===i?-feeDirection:(i===0||i===8?1:-1);
+  feeSort=i;
+  feeHeaders.forEach(h=>h.removeAttribute('aria-sort'));
+  th.setAttribute('aria-sort',feeDirection===1?'ascending':'descending');
+  sortFeeRows();
+ };
+ th.replaceChildren(b);
+});
+guideHeaders(feeHeaders,feeHelp);
+let batchPoll=null;
+function displayBatch(batch,node){
+ clearTimeout(batchPoll);
+ const active=!!batch?.active;
+ $('feeCancel').hidden=!active;
+ $('feeCancel').dataset.batch=batch?.id||'';
+ $('forceResult').textContent=batch?.id?
+  `Updated ${batch.done} of ${batch.total} · ${batch.skipped} skipped · ${batch.message}${active?' You can close the browser.':''}`:'';
+ if(active){
+  $('feeForce').disabled=true;
+  if(!feeView?.profile.enabled)$('feeSwitch').disabled=true;
+  batchPoll=setTimeout(()=>pollBatch(node),4000);
+ }
+}
+async function pollBatch(node){
+ if(node!==data?.node)return;
+ try{
+  const batch=await call('fee_batch_status',{node});
+  if(node!==data?.node||forcing)return;
+  displayBatch(batch,node);
+  if(!batch.active&&tab==='autoFees'&&!feeEdited())await showFees();
+ }catch{
+  $('forceResult').textContent='Checking server progress…';
+  batchPoll=setTimeout(()=>pollBatch(node),8000);
+ }
+}
+async function batchRequest(action,payload){
+ forcing=true;
+ clearTimeout(batchPoll);
+ $('feesBody').inert=true;
+ const result=$('forceResult');
+ try{
+  for(let retry=0;retry<=12;retry++){
+   if(data.node!==payload.node)return;
+   const reply=await call(action,payload);
+   if(!reply.busy){displayBatch(reply,payload.node);return}
+   result.textContent='Waiting for the server to accept the request…';
+   await new Promise(resolve=>setTimeout(resolve,300+retry*150));
+  }
+  result.textContent='Server busy. Request was not accepted. Refresh to check progress.';
+ }catch(e){
+  result.textContent=e.message+' Refresh to check server progress.';
+  try{
+   const batch=await call('fee_batch_status',{node:payload.node});
+   if(batch.active&&data.node===payload.node)displayBatch(batch,payload.node);
+  }catch{}
+ }finally{
+  forcing=false;
+  $('feesBody').inert=false;
+  if($('feeCancel').hidden&&tab==='autoFees'&&!feeEdited()&&action==='fee_cancel')await showFees();
+ }
+}
+$('feeForce').onclick=async()=>{
+ if(forcing||!feeView?.ready||feeEdited()||feeView.node!==data.node)return;
+ const {node,profile,quotes,ticket,reviewed}=feeView,changes=quotes.filter(q=>q.change&&!q.reason);
+ if(!changes.length||!confirm(`Queue ${changes.length} fee changes on the server? ${feeLabel(profile)}. This skips the review timer. Exclusions, limits and remaining allowances apply. Changed proposals are skipped. The batch expires in two hours. Automation stays ${profile.enabled?'on':'off'}.`))return;
+ await batchRequest('fee_batch',{node,revision:profile.revision,confirm:true,ticket,reviewed});
+};
+$('feeCancel').onclick=async()=>{
+ if(!forcing&&confirm('Cancel all remaining changes? Submitted updates remain in effect.'))
+  await batchRequest('fee_cancel',{node:data.node,id:$('feeCancel').dataset.batch});
+};
+async function showFees(edit=false,saved=false){
+ if(forcing)return;
+ $('feeForce').disabled=true;
+ const serial=++feeSerial,node=data.node;
+ if(feeView)feeView.at=Date.now();
+
+ if(feeView)feeView.ready=false;
+ $('feeSwitch').disabled=true;
+ $('feeMessage').textContent='Checking advertised policies…';
+ try{
+  const result=await call('fee_preview',{node,...(edit?feeParams():{})});
+  if(serial!==feeSerial||tab!=='autoFees'||data.node!==node)return;
+  const {profile:p,quotes,ready}=result;
+  feeView={...result,node,at:Date.now()};
+  if(!edit){
+   for(const [k,id] of Object.entries(feeInputs))$(id).value=p[k];
+   $('feeSpeed').checked=p.limitSpeed;
+   $('feeCompensate').checked=p.compensate;
+  }
+  feeSpeedUI();
+  const savedLine=(label,value)=>line(label,value,feeHelp);
+  $('feeSaved').innerHTML=savedLine('Target','P'+p.target)+savedLine('Variable',num(p.floor)+'–'+num(p.ceiling)+' ppm')+savedLine('Base',num(p.low)+'–'+num(p.high)+' msat')+savedLine('Compensation',p.compensate?'On':'Off')+savedLine('Review interval',p.intervalHours+' h')+savedLine('Adjustment speed',speedLabel(p))+savedLine('Next check',p.enabled?ecoTime(p.due):'Off');
+  $('feeSave').disabled=!feeEdited();
+  $('feeMode').textContent=p.enabled?'On':'Off';
+  $('feeSwitch').checked=p.enabled;
+  $('feeStamp').textContent='Preview · '+new Date().toLocaleTimeString();
+
+  const eligible=quotes.filter(q=>!q.reason);
+  const changes=(current,next)=>{
+   const up=eligible.filter(q=>q[next]>q[current]).length;
+   const down=eligible.filter(q=>q[next]<q[current]).length;
+   return '<span role="img" aria-label="'+up+' increases, '+down+' decreases">↑&nbsp;'+num(up)+' · ↓&nbsp;'+num(down)+'</span>';
+  };
+  const stats={'Channels':num(quotes.length),'Eligible':num(eligible.length),'Skipped':num(quotes.length-eligible.length),
+   'Eligible sat':num(eligible.reduce((t,q)=>t+q.capacity/1000,0)),
+   'Base changes':changes('base','nextBase'),'PPM changes':changes('ppm','nextPpm'),
+   'Would change':num(eligible.filter(q=>q.change).length)};
+  $('feeTotals').innerHTML=Object.entries(stats).map(([label,v])=>'<div><small>'+label+explain(label,feeHelp)+'</small><b>'+v+'</b></div>').join('');
+
+  const show=(a,b)=>num(a)+(b!=null&&a!==b?' → '+num(b):'');
+  const keys=[];
+  $('feeRows').innerHTML=quotes.map(q=>{
+   const name=alias(data.channels.find(c=>c.id===q.id)||q);
+   const exclusion=(scope,key)=>`<td><input type="checkbox" data-scope="${scope}" aria-label="Exclude ${scope==='peers'?'peer':'channel'} ${esc(name)} ${esc(q.scid||'')}" value="${esc(key)}" ${p[scope].includes(key)?'checked':''}></td>`;
+   const due=(p.checked[q.id]||0)+$('feeInterval').valueAsNumber*3600;
+   const status=q.reason||(due>Date.now()/1000?'Next review '+ecoTime(due):q.change?'Proposed':'Hold');
+   keys.push([name,+p.peers.includes(q.peer),+p.channels.includes(q.id),q.capacity,q.nextBase??q.base,
+    q.nextPpm??q.ppm,q.points?.[0]?.[1],q.effectiveNodes??(q.confidence?0:null),status.startsWith('Next review')?'Next review '+due:status]);
+   return `<tr><td>${esc(name)}<small>${esc(q.scid||short(q.id))}</small></td>${exclusion('peers',q.peer)}${exclusion('channels',q.id)}<td>${num(q.capacity/1000)}</td><td>${show(q.base,q.nextBase)}</td><td>${show(q.ppm,q.nextPpm)}</td><td>${(q.points||[]).map(([s,v])=>num(s)+' → '+num(v)).join('<br>')||'—'}</td><td>${esc(q.confidence||'—')}${q.effectiveNodes?'<small>'+num(q.effectiveNodes)+' effective</small>':''}</td><td>${esc(status)}${q.reset?'<small>Limit resets '+esc(ecoTime(q.reset))+'</small>':''}</td></tr>`;
+  }).join('');
+  Array.from($('feeRows').rows).forEach((row,i)=>row.keys=keys[i]);
+  sortFeeRows();
+  $('feeForce').disabled=!ready||feeEdited()||!eligible.some(q=>q.change);
+  displayBatch(result.batch,node);
+  $('feeMessage').textContent=saved?'Changes saved.':feeEdited()?'Preview only · settings not saved.':!ready?(!data.sync?'Waiting for chain sync.':'Pending work. Check Problems before forcing fees.'):!eligible.some(q=>q.change)?'No eligible fee changes to apply.':p.enabled?'Using saved settings.':'Preview only · automation off.';
+  $('feeSwitch').disabled=!p.enabled&&(!ready||feeEdited()||!!result.batch?.active);
+ }catch(e){if(serial===feeSerial){
+   $('feeMessage').textContent=e.message;
+   $('feeSwitch').disabled=!feeView?.profile.enabled;
+  }}
+}
+$('feeControls').oninput=()=>{
+ feeSpeedUI();
+ $('feeForce').disabled=true;
+ feeSerial++;
+ $('feeLimit').setCustomValidity('');$('baseMax').setCustomValidity('');
+ $('feeSwitch').disabled=!feeView?.profile.enabled;
+ $('feeSave').disabled=!feeEdited();
+ $('feeMessage').textContent='Preview to recalculate. Saved settings are unchanged.';
+ $('feeStamp').textContent='Previous preview';
+};
+$('feeControls').onsubmit=e=>{e.preventDefault();if(feeValid())showFees(true)};
+async function toggleFees(enable){
+ const node=data.node,params=feeParams();
+ $('feeSwitch').checked=!enable;
+ if(enable&&(!feeView?.ready||feeEdited()||feeView.node!==node||!confirm(`Enable automatic fee changes for all eligible current and future channels except exclusions and protected zero fees? Zeus will start on the next check and continue while the dashboard is running, even with the browser closed. ${feeLabel(params)}. Fee bounds override movement limits. Manual edits may be replaced.`)))return;
+ $('feeSwitch').disabled=true;
+ try{
+  await call(enable?'fee_enable':'fee_disable',enable?{node,...params,all_eligible:true,revision:feeView.profile.revision,confirm:true}:{node});
+  if(tab==='autoFees'&&data.node===node){
+   $('feeSwitch').checked=enable;
+   $('feeMode').textContent=enable?'On':'Off';
+   if(feeView)feeView.profile.enabled=enable;
+   await showFees(!!feeEdited());
+  }
+ }catch(e){$('feeSwitch').disabled=false;$('feeMessage').textContent=e.message}
+}
+$('feeSwitch').onchange=e=>toggleFees(e.target.checked);
+
+const competitionLabels={capital:'Capacity · sat',liquidity:'Est. liquidity · sat',cap25:'Cap P25',cap50:'Cap P50',cap75:'Cap P75',capRank:'Our cap percentile',prob25:'Prob P25',prob50:'Prob P50',prob75:'Prob P75',probRank:'Our prob percentile'};
+function competitionFields(sat){
+ return Object.fromEntries(Object.entries(competitionLabels).map(([k,label])=>[k+sat,label]));
+}
+for(const [k,label] of Object.entries(competitionLabels)){
+ rateHints[k]=k==='capital'?'Total public channel capacity of eligible competing incoming policies.':k==='liquidity'?'Estimated incoming balance on directions able to carry this amount, assuming uniformly distributed balances.':
+ (k.startsWith('cap')?'Weighted by advertised capacity. ':'Weighted by estimated availability, 1 minus payment divided by capacity. ')+
+ (k.endsWith('Rank')?'Our effective fee percentile, ties count half. Summary uses the median channel percentile.':label.slice(-3)+' of effective incoming fees, in ppm including base.');
+}
 const marketGroups={
  flow:['Forwarding','Settled forwards',{earned:'Revenue',forwarded:'Forwarded',real:'Real ppm',forwards:'Forwards'},'real'],
  refill:['Rebalancing','Receiving channels',{moved:'Replenished',fees:'Fees paid',success:'Success',samples:'Settled samples',failed:'Failed'},'samples'],
  costs:['Liquidity costs','Settled parts',{cost:'Rebalance ppm',median:'Median ppm',p90:'P90 ppm',real:'Real ppm',net:'Net ppm'},'cost'],
- pricing:['Peer pricing','Live · advertised ppm',{inbound:'In P50',outbound:'Out P50',lower:'In P25',upper:'In P75',weighted:'Weighted In',own:'Our ppm',rank:'Our percentile',offers:'In policies'},'inbound'],
- effective:['Effective market fees','Live · base included',{effective10000:'10k sat · ppm',effective100000:'100k sat · ppm',effective1000000:'1M sat · ppm',count10000:'10k policies',count100000:'100k policies',count1000000:'1M policies'},'effective100000'],
+ pricing:['Peer pricing — Variable fees (ppm)','Live · excludes base',{inbound:'In P50',outbound:'Out P50',lower:'In P25',upper:'In P75',weighted:'Weighted In',own:'Our ppm',rank:'Our percentile',offers:'In policies'},'inbound'],
+ fixed:['Peer pricing — Base fees (msat)','Live · fixed only',{fixedinbound:'In P50',fixedoutbound:'Out P50',fixedlower:'In P25',fixedupper:'In P75',fixedweighted:'Weighted In',base:'Our base',fixedrank:'Our percentile',offers:'In policies'},'fixedinbound'],
+ effective:['Effective market fees (ppm)','Live · base included',{},'effective100000'],
+ competition:['Market liquidity and competition','Estimates · effective ppm',{},'prob50100000'],
  history:['Fee history','Hourly · 180-day retention',{count:'Snapshots',first:'First shown',last:'Last shown',change:'In change · ppm'},'at']
 };
-const historyFields={inbound:'In P50',outbound:'Out P50',lower:'In P25',upper:'In P75',weighted:'Weighted In',own:'Our ppm',base:'Our base · msat',rank:'Our percentile',effective10000:'10k ppm',effective100000:'100k ppm',effective1000000:'1M ppm',offers:'Policies'};
+function sizeOptions(select,sizes,history=false){
+ const options=(history?'<option value="pricing">Variable fees (ppm)</option><option value="fixed">Base fees (msat)</option>':'')+
+  sizes.map(s=>`<option value="${s}">${history?'Effective ppm · ':''}${sizeLabel(s)}</option>`).join('');
+ if(select.innerHTML===options)return;
+ const old=select.value;
+ select.innerHTML=options;
+ select.value=[...select.options].some(o=>o.value===old)?old:history?'pricing':'100000';
+}
+function rateSummary(total,sizes){
+ const cells=Object.keys(rateLabels);
+ return '<span class="rateRow"><small>Payment</small>'+cells.map(k=>'<small>'+rateLabels[k]+guide(rateLabels[k],rateHints[k])+'</small>').join('')+'</span>'+
+ sizes.map(s=>'<span class="rateRow"><strong>'+sizeLabel(s)+'</strong>'+cells.map(k=>'<b data-label="'+rateLabels[k]+'">'+marketValue(total[k+s],k+s)+'</b>').join('')+'</span>').join('');
+}
 let marketData=null,marketRequest=0;
 const marketSort={};
 $('marketGroups').innerHTML=Object.entries(marketGroups).map(([id,[label,tag,fields,order]])=>{
  marketSort[id]=[order,true];
  return `${marketHeadings[id]?'<h2 class="marketHeading">'+marketHeadings[id]+'</h2>':''}<details class="panel marketCard" id="mc-${id}">
  <summary><span class="mcHeader"><strong>${label}</strong><small>${tag}</small></span><span class="mcNumbers"></span></summary>
- <div class="mcBody"><div class="marketTools">
+ <div class="mcBody">
+ ${id==='effective'?'<form id="feeForm" class="marketTools"><label>Custom payment (sat) <input type="number" id="customSat" min="1" max="2100000000000000" step="1" required placeholder="250000"></label><button>Add amount</button><small role="status" id="sizeStatus"></small></form><div class="marketTools" id="savedSizes"></div><p class="feeNote">Track up to 20 custom amounts hourly. Removing an amount keeps past observations. No payment is sent.</p>':''}
+ <div class="marketTools">
+ ${id==='competition'?'<label>Payment <select id="competitionSize"></select></label><small>Cap weights by capacity. Prob assumes uniform balances. Actual liquidity is unknown.</small>':''}
+ ${id==='effective'?'<label>By channel <select id="rateSize"></select></label>':''}
+ ${id==='history'?'<label>Metric <select id="feeMetric"></select></label>':''}
  ${id==='history'?'<label>History for <select id="feeScope"><option value="">All peers</option></select></label>'+guide('History for','Select all peers or one channel to see locally saved pricing observations.')+'<small id="feeStep"></small>':
  '<input type="search" placeholder="Search alias or channel ID" aria-label="Search '+label+'">'+guide('Search','Filter this table by alias or short channel ID. Summary totals stay unchanged.')+'<label><input type="checkbox"> With activity</label>'+guide('With activity','Show channels with forwards or rebalance attempts during the selected period.')+
  '<small class="mcCount"></small>'}
  </div><div class="ecoScroll"><table aria-label="${label}"><thead></thead><tbody></tbody></table></div></div></details>`;
 }).join('');
-for(const id of ['safety','balance','subset','policy','batch']){
- const button=$(id),label={safety:'Safe Mode',balance:'Rebalance all',subset:'Rebalance selected',policy:'Edit fees',batch:'Review batch'}[id];
+$('mc-history').previousElementSibling.insertAdjacentHTML('beforebegin',`
+ <h2 class="marketHeading">Network-wide benchmark</h2>
+ <details class="panel marketCard" id="networkFees">
+ <summary><span class="mcHeader"><strong>Network-wide pricing</strong><small>Active public directions · effective ppm</small></span><span class="mcNumbers" id="networkLive"></span></summary>
+ <div class="mcBody">
+ <div class="marketTools"><label>Payment <select id="networkSize"></select></label><small id="networkWindow"></small></div>
+ <p class="feeNote">Includes the entire public graph visible to this node. Weighted prices use the square root of capacity times estimated availability. Simple Fees uses competitors into each peer. The network benchmark is for comparison only.</p>
+ <div class="ecoScroll"><table aria-label="Network pricing history"><thead></thead><tbody></tbody></table></div>
+ </div></details>`);
+const networkHelp={
+ Payment:'Payment amount in sat used to convert base and variable fees to a single effective ppm rate.',
+ Observed:'Local time of the saved sample. Daily history shows the last observation of each day.',
+ 'Weighted P25':'Effective ppm at the lower quarter of market weight. Larger channels with more estimated availability carry more weight.',
+ 'Weighted P50':'Weighted median effective ppm, including the base fee at the selected size.',
+ 'Weighted P75':'Effective ppm where cumulative weight reaches 75% of the market, ordered from cheapest to highest.',
+ 'Unweighted P50':'Median effective ppm when each eligible channel direction counts equally.',
+ 'Eligible policies':'Active public channel directions whose advertised limits permit this amount. Actual liquidity is unknown.',
+ 'Weighted nodes':'Distinct source nodes contributing positive weight at this size. Multiple channels from one source count once.',
+ 'Effective nodes':'Equivalent number of equally weighted sources. A smaller value means a few nodes dominate the benchmark.'
+};
+const networkFields={p25:'Weighted P25',p50:'Weighted P50',p75:'Weighted P75',median:'Unweighted P50',policies:'Eligible policies',nodes:'Weighted nodes',effective:'Effective nodes'};
+function networkPrices(){
+ if(!marketData)return;
+ const {network:now={}}=marketData.market,{points=[],step}=marketData.networkSeries||{};
+ const sizes=new Set([...standardSizes,...(marketData.market.custom||[])]);
+ for(const point of points)for(const k of Object.keys(point))if(/^\d+$/.test(k))sizes.add(Number(k));
+ const select=$('networkSize');
+ sizeOptions(select,[...sizes].sort((a,b)=>a-b));
+ const size=select.value,labels=Object.entries(networkFields);
+ $('networkLive').innerHTML='<span><small>Payment'+explain('Payment',networkHelp)+'</small><b>'+sizeLabel(Number(size))+'</b></span>'+labels.map(([k,label])=>'<span><small>'+label+explain(label,networkHelp)+'</small><b>'+num(now[size]?.[k])+'</b></span>').join('');
+ $('networkWindow').textContent=(step===86400?'Daily closing samples':'Hourly samples')+' · '+$('marketDays').selectedOptions[0].textContent;
+ const table=$('networkFees').querySelector('table');
+ table.tHead.innerHTML='<tr><th>Observed</th>'+labels.map(([,label])=>'<th>'+label+'</th>').join('')+'</tr>';
+ guideHeaders(table.tHead.rows[0].cells,networkHelp);
+ table.tBodies[0].innerHTML=points.map(p=>'<tr><td>'+ecoTime(p.at)+'</td>'+labels.map(([k])=>'<td>'+num(p[size]?.[k])+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="8">History starts at the next hourly observation.</td></tr>';
+}
+$('networkSize').onchange=networkPrices;
+async function saveFeeSize(sat,remove=false){
+ const node=data.node;
+ $('sizeStatus').textContent='Saving…';
+ try{
+  await call('fee_size',{node,sat,remove});
+  if(data?.node!==node)return;
+  $('sizeStatus').textContent=remove?'Removed':'Saved';
+  if(!remove)$('customSat').value='';
+  await loadMarket();
+  if(!remove&&marketData?.market?.custom?.includes(sat)){$('rateSize').value=String(sat);$('rateSize').onchange()}
+ }catch(e){$('sizeStatus').textContent=e.message}
+}
+$('feeForm').onsubmit=e=>{
+ e.preventDefault();
+ const sat=$('customSat').valueAsNumber;
+ if(standardSizes.includes(sat)){$('sizeStatus').textContent='Already tracked as a standard amount.';return}
+ if(marketData?.market.custom?.includes(sat)){$('sizeStatus').textContent='Already tracked.';return}
+ saveFeeSize(sat);
+};
+$('savedSizes').onclick=e=>{
+ const button=e.target.closest('button[data-remove-size]');
+ if(button)saveFeeSize(Number(button.dataset.removeSize),true);
+};
+$('rateSize').onchange=()=>{marketSort.effective=['effective'+$('rateSize').value,true];marketTable('effective')};
+$('competitionSize').onchange=()=>{marketSort.competition=['prob50'+$('competitionSize').value,true];marketTable('competition')};
+$('feeMetric').onchange=()=>{marketSort.history=['at',true];marketTable('history')};
+for(const id of ['safety','balance','subset','policy','batch','feePreview','feeReset','feeSave','feeForce']){
+ const button=$(id),label={safety:'Safe Mode',balance:'Rebalance all',subset:'Rebalance selected',policy:'Edit fees',batch:'Review batch'}[id]||button.textContent;
  const group=document.createElement('span');
  group.className='guidedAction';
  button.before(group);
@@ -803,22 +1414,46 @@ function marketValue(v,k){
  if(v==null)return '—';
  if(['moved','fees','forwarded','earned'].includes(k))return amount(v);
  if(['first','last','at'].includes(k))return ecoTime(v);
- return (k==='change'&&v>0?'+':'')+num(v)+(['rank','success'].includes(k)?'%':'');
+ return (k==='change'&&v>0?'+':'')+num(v)+((['rank','fixedrank','success'].includes(k)||/^(rate|cap|prob)Rank/.test(k))?'%':'');
 }
 function marketTable(id){
  if(!marketData)return;
- const box=$('mc-'+id),history=id==='history',live=['pricing','effective'].includes(id);
+ const box=$('mc-'+id),history=id==='history',live=['pricing','fixed','effective','competition'].includes(id);
  const {points,count}=marketData.series,first=points.at(-1),last=points[0];
- const fields=marketGroups[id][2],summary=history?{count,first:first?.at,last:last?.at,
-  change:count>1&&first.inbound!=null&&last.inbound!=null?last.inbound-first.inbound:null}:live?marketData.market.total:marketData.total;
- box.querySelector('.mcNumbers').innerHTML=Object.entries(fields).map(([k,label])=>
-  `<span><small>${label}${guide(label,marketHints[k])}</small><b>${marketValue(summary[k],k)}</b></span>`).join('');
+ const custom=marketData.market.custom||[];
+ const sizes=standardSizes.concat(custom).sort((a,b)=>a-b);
+ if(id==='competition'){
+  sizeOptions($('competitionSize'),sizes);
+  const sat=$('competitionSize').value;
+  box.querySelector('.mcHeader>small').textContent=sizeLabel(Number(sat))+' · effective ppm';
+  if(!Object.hasOwn(competitionFields(sat),marketSort.competition[0])&&marketSort.competition[0]!=='name')marketSort.competition=['prob50'+sat,true];
+ }
+ if(id==='effective'){
+  sizeOptions($('rateSize'),sizes);
+  const buttons=custom.map(s=>`<button type="button" data-remove-size="${s}">Remove ${sizeLabel(s)}</button>`).join('');
+  if($('savedSizes').innerHTML!==buttons)$('savedSizes').innerHTML=buttons;
+  if(!Object.hasOwn(rateFields($('rateSize').value),marketSort.effective[0])&&marketSort.effective[0]!=='name')marketSort.effective=['effective'+$('rateSize').value,true];
+ }
+ if(history){
+  const amounts=new Set(sizes);
+  for(const point of points)for(const k of Object.keys(point))if(/^effective\d+$/.test(k))amounts.add(Number(k.slice(9)));
+  sizeOptions($('feeMetric'),[...amounts].sort((a,b)=>a-b),true);
+ }
+ const metric=$('feeMetric').value;
+ const incomingKey=metric==='fixed'?'fixedinbound':metric==='pricing'?'inbound':'effective'+metric;
+ const fields=history?{...marketGroups.history[2],change:'In change · '+(metric==='fixed'?'msat':'ppm')}:
+  id==='competition'?competitionFields($('competitionSize').value):id==='effective'?rateFields($('rateSize').value):marketGroups[id][2];
+ const summary=history?{count,first:first?.at,last:last?.at,
+  change:count>1&&first[incomingKey]!=null&&last[incomingKey]!=null?last[incomingKey]-first[incomingKey]:null}:live?marketData.market.total:marketData.total;
+ box.querySelector('.mcNumbers').innerHTML=id==='effective'?rateSummary(summary,sizes):Object.entries(fields).map(([k,label])=>
+  `<span><small>${label}${guide(label,feeHint(k))}</small><b>${marketValue(summary[k],k)}</b></span>`).join('');
  if(!box.open)return;
  const [key,desc]=marketSort[id];
  let rows;
  if(history){
   rows=points.slice();
   $('feeStep').textContent=marketData.series.step===3600?'Hourly observations':'Last observation each UTC day';
+  $('feeStep').textContent+=' · — means unavailable or unrecorded';
  }else{
   const term=box.querySelector('input[type=search]').value.toLowerCase().trim();
   const active=box.querySelector('input[type=checkbox]').checked;
@@ -830,9 +1465,9 @@ function marketTable(id){
   const x=a[key],y=b[key];
   return x==null||y==null?Number(x==null)-Number(y==null):(desc?-1:1)*(typeof x==='string'?x.localeCompare(y):x-y);
  });
- const columns=history?historyFields:fields;
+ const columns=history?(marketGroups[metric]?.[2]||{...rateFields(metric),...competitionFields(metric)}):fields;
  box.querySelector('thead').innerHTML='<tr>'+Object.entries(history?{at:'Observed',...columns}:{name:'Channel',...columns}).map(([k,label])=>
-  `<th aria-sort="${k===key?(desc?'descending':'ascending'):'none'}"><button data-market="${k}">${label}${k===key?(desc?' ↓':' ↑'):''}</button>${guide(label,marketHints[k])}</th>`).join('')+'</tr>';
+  `<th aria-sort="${k===key?(desc?'descending':'ascending'):'none'}"><button data-market="${k}">${label}${k===key?(desc?' ↓':' ↑'):''}</button>${guide(label,feeHint(k))}</th>`).join('')+'</tr>';
  box.querySelector('tbody').innerHTML=rows.map(c=>'<tr><td>'+(history?ecoTime(c.at):
   '<b>'+esc(c.name)+'</b><small>'+esc(c.scid)+'</small>')+'</td>'+
   Object.keys(columns).map(k=>'<td>'+marketValue(c[k],k)+'</td>').join('')+'</tr>').join('')||
@@ -844,7 +1479,7 @@ for(const id of Object.keys(marketGroups)){
   if(id==='history'&&!box.open&&$('feeScope').value){$('feeScope').value='';loadMarket();return}
   marketTable(id);
  };
- box.oninput=e=>{if(e.target.tagName==='INPUT')marketTable(id)};
+ box.oninput=e=>{if(e.target.tagName==='INPUT'&&e.target.id!=='customSat')marketTable(id)};
  box.onclick=e=>{
   const k=e.target.dataset.market;
   if(!k)return;
@@ -856,6 +1491,7 @@ async function loadMarket(){
  const ticket=++marketRequest,node=data.node;
  const current=()=>ticket===marketRequest&&tab==='statistics'&&data?.node===node;
  const days=Number($('marketDays').value),mode=$('marketSource').value,channel=$('feeScope').value;
+ if(marketData?.node!==node){$('savedSizes').replaceChildren();$('customSat').value='';$('sizeStatus').textContent=''}
  if(marketData?.node!==node||marketData.days!==days||marketData.mode!==mode||marketData.channel!==channel){
   marketData=null;
   for(const el of $('marketGroups').querySelectorAll('thead,tbody,.mcNumbers,.mcCount,#feeStep'))el.replaceChildren();
@@ -880,6 +1516,7 @@ async function loadMarket(){
   for(const c of byId.values())records.push({...c,name:c.scid==='Unattributed'?'Unknown channel':'Historical ID'});
   marketData={...result,node,days,mode,channel,records};
   $('marketState').textContent=ecoTime(result.at)+' · '+result.approximate+' attempts dated by run · '+result.unknown+' incomplete attempts excluded · '+result.skipped+' unusable forwards';
+  networkPrices();
   for(const id of Object.keys(marketGroups))marketTable(id);
  }catch(e){if(current())$('marketState').textContent=(marketData?'Showing previous results. ':'')+e.message}
 }
@@ -934,14 +1571,23 @@ function recoveryHistory(r){
 function problemRows(){
  const issues=[];
  if(!data.sync)issues.push({title:'Chain synchronization unverified',note:'Check your node and chain backend before funding or rebalancing.',tab:'settings'});
- if(data.pending&&!data.liveRun)issues.push({title:'Operation awaiting confirmation',note:data.hold||'Check recent operations before retrying.',tab:'treasury'});
+ const kinds={open:'Channel opening',splice:'Splice',balance:'Rebalance',shift:'Rebalance',close:'Channel close',fees:'Fee update'};
+ for(const op of data.operation_issues||[]){
+  if(data.liveRun?.id===op.id)continue;
+  const impact={blocking:'New channel and payment requests paused',queued:'Splice groups queued',isolated:'Affected peers unavailable',activation:'Awaiting activation'}[op.scope];
+  issues.push({op,title:kinds[op.kind]||'Pending operation',impact,note:op.message||'Waiting for native confirmation.',tab:'treasury'});
+ }
+ if(data.pending&&!data.liveRun&&!data.operation_issues?.length)issues.push({title:'Operation awaiting confirmation',note:data.hold||'Check recent operations before retrying.',tab:'treasury'});
  for(const c of data.channels){
   if(c.closure==='settled')continue;
   const h=c.pending_transfer;
   if(h&&c.closure)issues.push({c,title:'Rebalance awaiting on-chain settlement',note:'CLN is tracking this local force close. Zeus excludes the peer while the payment is pending. Other eligible channels remain available.'});
   else if(h)issues.push({c,title:'Rebalance pending',note:'The self-invoice expired. CLN still holds the outgoing payment. Zeus excludes this peer and checks the outcome automatically. Do not resend the payment.'});
   else if(c.quarantined)issues.push({c,title:'Peer blocked',note:'A local protection rule excludes this peer. Review the local protection settings before resuming activity.'});
-  else if(c.closure||c.inflight||c.state!=='CHANNELD_NORMAL')issues.push({c,title:c.closure?'Settlement pending':c.inflight?'Funding change in progress':'Channel unavailable',note:'Check the funding and channel state before requesting another operation.'});
+  else if(c.closure||c.inflight||c.state!=='CHANNELD_NORMAL')issues.push({c,title:c.closure?'Settlement pending':c.inflight?'Funding change in progress':'Channel unavailable',note:c.closure?'Keep the chain backend online and check the funding spend and wallet settlement. Do not repeat the close.':
+   c.state==='CLOSINGD_SIGEXCHANGE'?'The peers are exchanging closing signatures. Keep the node online and check peer connectivity. Do not repeat the close.':
+   c.inflight||c.state?.includes('AWAITING')?'Check the funding transaction and peer connectivity. Wait for confirmation and lock-in before changing this channel.':
+   'Check the channel state and peer connection on the node. Refresh after the native operation finishes.'});
   else if(!c.online)issues.push({c,title:'Peer disconnected',note:'The peer is disconnected. Check its availability or try reconnecting.',connect:true});
   else if(c.splice_hold)issues.push({c,title:'Splice cooldown',note:holdText(c.splice_hold)});
  }
@@ -950,13 +1596,18 @@ function problemRows(){
 function showProblems(issues){
  const panel=$('problems');
  $('subtitle').textContent=issues.length?'Review current issues and available actions':'No current issues detected';
- const sorted=issues.slice().sort((a,b)=>Number(!!b.c?.pending_transfer)-Number(!!a.c?.pending_transfer));
+ const priority=item=>item.op?3:item.c?.pending_transfer?2:item.c?0:1;
+ const sorted=issues.slice().sort((a,b)=>priority(b)-priority(a));
  panel.innerHTML='<div class="problemActions"><button id="checkProblems">Check again</button><button id="manageRouting">Manage auto rebalancing</button></div>'+
- sorted.map(({c,title,note,connect,tab},i)=>{
+ sorted.map(({c,title,note,connect,tab,op,impact},i)=>{
   const h=c?.pending_transfer;
-  return `<article class="panel problem"><div class="kicker"><h3>${esc(c?alias(c):title)}</h3><span class="channel-warning">${c?esc(title):'Node'}</span></div>
+  return `<article class="panel problem"><div class="kicker"><h3>${esc(c?alias(c):title)}</h3><span class="channel-warning">${c?esc(title):esc(impact||'Node')}</span></div>
+  ${op?`<small>${esc(op.phase||'pending')} · ${esc(new Date(op.created*1000).toLocaleString())} · ${esc(op.id)}</small>
+   ${op.references.length?`<p>${op.references.map(esc).join('<br>')}</p>`:''}
+   ${op.txid?`<small>Transaction · ${esc(op.txid)}</small>`:''}`:''}
   ${c?`<small>${esc(c.scid||short(c.peer))} · ${channelState(c,true)} · ${c.online?'Connected':'Disconnected'}</small>`:''}
   <p>${esc(note)}</p>
+  ${op?`<p>${esc(op.next_step)}</p><small>Rechecked on refresh. No need to resubmit.</small>`:''}
   ${h?line('Payment',amount(h.amount))+line('Submitted',esc(new Date(h.created*1000).toLocaleString()))+line('Outgoing HTLC',esc(h.state))+line('Expiry block',num(h.expiry)+' · '+(h.expiry>data.height?num(h.expiry-data.height)+' blocks remaining':'Awaiting resolution'))+(c.closure?'<p>Keep CLN and the chain backend online. Do not retry this payment.</p>':'<p>Expiry can trigger an on-chain close. A reconnect may allow CLN to resolve the payment without closing.</p>'):''}
   ${recoveryDetails(c)}
   <div class="problemActions"><button data-inspect="${i}">${c?'View channel':tab==='settings'?'Node settings':'Recent operations'}</button>
@@ -982,8 +1633,13 @@ function showProblems(issues){
  $('checkProblems').onclick=refresh;
  $('manageRouting').onclick=()=>switchTab('automation');
  panel.querySelectorAll('[data-inspect]').forEach(b=>b.onclick=()=>{
-  const {c,tab:target}=sorted[b.dataset.inspect];
-  if(!c){switchTab(target);return}
+  const {c,tab:target,op}=sorted[b.dataset.inspect];
+  if(!c){
+   switchTab(target);
+   const receipt=op&&Array.from($('treasury').querySelectorAll('[data-receipt]')).find(el=>el.dataset.receipt===op.id);
+   if(receipt){receipt.open=true;receipt.querySelector('summary').focus();receipt.scrollIntoView({block:'center'})}
+   return;
+  }
   switchTab('channels');$('search').value=c.scid||c.peer;expanded.add(c.id);table();
  });
  panel.querySelectorAll('[data-reconnect]').forEach(b=>b.onclick=()=>{
@@ -999,7 +1655,7 @@ function displayRun(){
  $('viewRun').hidden=!document.documentElement.classList.contains('advanced');
  $('liveRun').hidden=!run||!detail;
  if(!run||!detail)return;
- $('liveMode').textContent=run.mode+' rebalance in progress';
+ $('liveMode').textContent='Auto Rebalance in progress · '+run.mode;
  $('runClock').textContent=Math.floor(run.elapsed/60)+'m '+String(run.elapsed%60).padStart(2,'0')+'s elapsed';
  const metrics=[['Round',run.cycle?run.cycle+' / '+run.rounds:'Planning'],['Attempts',num(run.attempts)],
   ['Settled',num(run.successes)],['Failed',num(run.failures)],['Moved',amount(run.moved)],['Fees',amount(run.fee)]];
@@ -1022,10 +1678,10 @@ setInterval(async()=>{
 },3000);
 function render(){
  modeButton();
- if(!data)return;
+ if(!data){showOffline();return}
  displayRun();
  const items=channels()?data.channels:data.peers;
- $('title').textContent={treasury:'Treasury',channels:'Our channels',nodes:'Available nodes',settings:'Node Settings',automation:'Auto Rebalance',statistics:'Statistics',map:'Network Map',problems:'Problems'}[tab];
+ $('title').textContent={treasury:'Treasury',channels:'Our channels',nodes:'Available nodes',settings:'Node Settings',system:'System',automation:'Auto Rebalance',autoFees:'Auto Fees',records:'Data',statistics:'Statistics',map:'Network Map',problems:'Problems'}[tab];
  $('title').insertAdjacentHTML('beforeend',explain($('title').textContent,sectionHelp));
  forwardSummary();
  $('subtitle').textContent=tab==='treasury'?'Wallet balances and directional liquidity':channels()?
@@ -1034,17 +1690,37 @@ function render(){
  $('version').textContent=(data?.caps?.lnd?'Lightning Fork (LND) · ':'Core Lightning · ')+data.version;$('identity').textContent=short(data.node);$('identity').title=data.node;
  const treasury=tab==='treasury',prefs=tab==='settings';
  $('settings').hidden=!prefs;
- $('systemPanel').hidden=!data.system;
- if(data.system)$('systemHealth').textContent=data.system.backup+(data.system.update?' · GitHub release '+data.system.update:'');
+ $('systemPage').hidden=tab!=='system';
  $('automation').hidden=tab!=='automation';
- $('treasury').hidden=!treasury;$('tablePage').hidden=treasury||prefs||tab==='automation'||tab==='statistics'||tab==='map'||tab==='problems';
+ $('treasury').hidden=!treasury;$('tablePage').hidden=treasury||prefs||tab==='system'||tab==='automation'||tab==='autoFees'||tab==='statistics'||tab==='records'||tab==='map'||tab==='problems';
+ pluginPanels();
+ $('autoFees').hidden=tab!=='autoFees';
  $('market').hidden=tab!=='statistics';
+ $('records').hidden=tab!=='records';
  $('networkMap').hidden=tab!=='map';
  $('problems').hidden=tab!=='problems';
  const issues=problemRows();
  document.querySelector('[data-tab="problems"]').textContent='Problems'+(issues.length?' · '+issues.length:'');
+ if(tab==='system'){$('subtitle').textContent='Updates, backups, recovery and integrations';return}
  if(tab==='problems'){showProblems(issues);return}
- if(tab==='map'){networkMap.open();return}
+ if(tab==='records'){
+  $('subtitle').textContent='Settled activity · 180-day history · Local time';
+  if(recordNode!==data.node){recordNode=data.node;$('recordScope').replaceChildren(new Option('All peers',''));recordPage=1;recordUntil=null;recordKey=''}
+  loadRecords();return;
+ }
+ if(tab==='map'){
+  if(candidateOwner!==data.node){
+   candidateOwner=data.node;mapCandidates.clear();mapPicked.clear();expandOpen(false);
+   $('mapPickNotice').hidden=true;
+  }
+  for(const id of ['balance','policy','subset'])$(id).hidden=true;
+  table();networkMap.open();return;
+ }
+ if(tab==='autoFees'){
+  $('subtitle').textContent='Automations · Advertised forwarding fees';
+  if(!feeView||feeView.node!==data.node||(!feeEdited()&&Date.now()-feeView.at>120000))showFees();
+  return;
+ }
  if(tab==='statistics'){
   $('subtitle').textContent='Automations · Forwarding revenue and liquidity costs';
   loadMarket();return;
@@ -1065,17 +1741,322 @@ function render(){
  table();
  $('activity').innerHTML=historyHtml();describeSections($('activity'));
 }
+const apiTools=(()=>{
+ const local=location.hostname==='127.0.0.1';
+ document.querySelector('[data-system="api"]').hidden=!local;
+ $('apiUrl').textContent=location.origin+'/api/v1/';
+ $('apiConfig').textContent=JSON.stringify({mcpServers:{zeus:{command:'python3',args:['-IBS','/absolute/path/zeus_mcp.py','--port',location.port||'80','--key-file','/absolute/path/zeus.key']}}},null,2);
+ for(const id of ['apiUrl','apiConfig','apiSecret'])$(id+'Copy').onclick=()=>copyText(id,id+'Copy');
+ let generation=0,working=false;
+ function wipe(){
+  $('apiSecret').textContent='';
+  $('apiOnce').hidden=true;
+  $('apiSecretCopy').textContent='Copy key';
+ }
+ function leave(){
+  generation++;wipe();
+  $('apiMessage').textContent='';
+  $('apiMode').value='read';
+  $('apiLabel').value='';
+  $('apiList').replaceChildren();
+ }
+ function list(keys){
+  $('apiList').replaceChildren();
+  if(!keys.length)$('apiList').textContent='No active keys.';
+  for(const key of keys){
+   const row=document.createElement('div'),label=document.createElement('span'),remove=document.createElement('button');
+   row.className='sysRow';
+   label.textContent=key.label+' · '+(key.mode==='read'?'Read-only':'Full control')+' · '+new Date(key.created*1000).toLocaleString();
+   remove.textContent='Revoke';
+   remove.onclick=()=>{
+    if(confirm('Revoke access for '+key.label+'? Running jobs will continue.'))execute('revoke',{id:key.id});
+   };
+   row.append(label,remove);$('apiList').append(row);
+  }
+ }
+ async function execute(operation,fields={}){
+  if(working||!local)return;
+  working=true;
+  const current=generation;
+  $('apiMessage').textContent='';
+  $('apiCreate').disabled=true;
+  try{
+   if(operation==='schema'){
+    const spec=await call('api_keys',{operation});
+    if(current!==generation)return;
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(spec,null,2)],{type:'application/json'}));
+    a.download='zeus-openapi.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    return;
+   }
+   if(operation!=='list'){
+    const result=await call('api_keys',{operation,...fields});
+    if(current!==generation)return;
+    wipe();
+    if(operation==='create'){
+     $('apiSecret').textContent=result.token;
+     $('apiOnce').hidden=false;
+     $('apiLabel').value='';$('apiMode').value='read';
+    }
+   }
+   const result=await call('api_keys',{operation:'list'});
+   if(current===generation)list(result.keys);
+  }catch(e){if(current===generation)$('apiMessage').textContent=e.message}
+  finally{
+   working=false;$('apiCreate').disabled=false;
+   if(current!==generation&&!$('sysApi').hidden&&!$('systemPage').hidden)execute('list');
+  }
+ }
+ $('apiDismiss').onclick=wipe;
+ $('apiSchema').onclick=()=>execute('schema');
+ $('apiCreate').onclick=()=>{
+  const mode=$('apiMode').value,label=$('apiLabel').value.trim();
+  if(!label){$('apiLabel').focus();$('apiMessage').textContent='Enter a key name.';return}
+  if(mode==='full'&&!confirm('Full control can disable Safe Mode, spend funds, change settings and start automations. Grant this access?'))return;
+  execute('create',{label,mode,confirm:mode==='full'});
+ };
+ window.addEventListener('pagehide',leave);
+ return {leave,load:()=>execute('list')};
+})();
+
+function pluginPanels(){
+ const labels={below:'Below band',inside:'In band',above:'Above band',local_percent:'Local balance',channels:'Channels',peers:'Peers',online:'Online'};
+ const rows=(data.plugin_panels||[]).filter(p=>p.slot===tab);
+ $('pluginPanels').hidden=!rows.length;
+ $('pluginPanels').innerHTML=rows.map(p=>`<section class="panel pluginCard">
+ <div class="pluginLine"><h2>${esc(p.name)}</h2><small>Plugin · ${num(p.threshold)}–${100-p.threshold}% local</small></div>
+ <div class="pluginValues">${Object.entries(p.values).map(([k,v])=>`<div><small>${esc(labels[k])}</small><b>${num(v)}${k==='local_percent'&&v!=null?'%':''}</b></div>`).join('')}</div></section>`).join('');
+}
+const dashboardPlugins=(()=>{
+ const slots={autoFees:'Auto Fees',automation:'Auto Rebalance',statistics:'Statistics',records:'Data',map:'Network Map',treasury:'Treasury'};
+ const url='https://raw.githubusercontent.com/EarthSkyman/zeus-control-plugins/main/catalog.json';
+ let current,owner,working=false;
+ const notice=text=>$('pluginNotice').textContent=text;
+ function paint(){
+  const runner=current.runner;
+  const isolation=runner?.isolated?'Isolation check passed':runner?.reason==='missing_libseccomp'?
+   'Isolation unavailable · libseccomp2 missing':'Isolation check unavailable';
+  $('pluginRunner').textContent='Executable plugins disabled · '+isolation;
+  $('pluginRows').innerHTML=current.plugins.map(p=>{
+   const button=(op,label,disabled=false)=>`<button type="button" data-op="${op}" ${disabled?'disabled':''}>${label}</button>`;
+   return `<article class="pluginCard" data-plugin="${esc(p.id)}">
+   <div class="pluginLine"><h3>${esc(p.name)} · ${esc(p.version)}</h3><strong>${!p.compatible?'Incompatible':p.enabled?'Enabled':p.installed?'Disabled':'Available'}</strong></div>
+   <small>${esc(slots[p.slot])} · ${esc(p.backends.join(' + ').toUpperCase())} · Read only</small>
+   <p>${esc(p.description)}</p>
+   <div class="pluginLine">${p.installed?
+    button(p.enabled?'disable':'enable',p.enabled?'Disable':'Enable',!p.compatible)+
+    (p.update?button('update','Update to '+esc(p.update)):'')+
+    `<label>Lower bound (%) <input type="number" min="1" max="49" required value="${p.threshold}"></label>`+
+    button('configure','Save band')+button('remove','Uninstall'):button('install','Install',!p.compatible)}</div></article>`;
+  }).join('')||'<p>No plugins in the catalog.</p>';
+ }
+ async function run(operation,args={}){
+  if(working||!data)return;
+  working=true;
+  const node=data.node;
+  notice(operation?'Saving…':'Loading…');
+  try{
+   if(reading)await reading;
+   if(operation&&(!current||node!==owner))throw Error('Refresh the plugin list.');
+   if(operation==='catalog'&&!args.catalog){
+    const res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000)});
+    if(!res.ok)throw Error('Catalog unavailable. Import a signed catalog file or retry later.');
+    args.catalog=await res.text();
+   }
+   if(args.catalog?.length>24000)throw Error('Catalog too large.');
+   const result=await call(operation?'plugin_change':'plugin_list',operation?
+    {node,operation,revision:current.revision,confirm:true,...args}:{node});
+   if(node!==data.node)return;
+   current=result;owner=node;data.plugin_panels=result.panels;
+   paint();pluginPanels();
+   notice('Signed catalog · Revision '+result.sequence+(operation==='install'||operation==='update'?' · Enable to display this plugin.':''));
+  }catch(e){notice(e.message==='Failed to fetch'?'GitHub unavailable. You can import a signed catalog file.':e.message)}
+  finally{working=false}
+ }
+ $('pluginRows').onclick=e=>{
+  const btn=e.target.closest('[data-op]');
+  if(!btn||working)return;
+  const card=btn.closest('article'),op=btn.dataset.op,args={plugin:card.dataset.plugin};
+  if(op==='configure'){
+   const input=card.querySelector('input');
+   if(!input.reportValidity())return;
+   args.threshold=input.valueAsNumber;
+  }else if(!confirm(btn.textContent+' · '+card.querySelector('h3').textContent+'?'))return;
+  if(op==='remove')args.keep=confirm('Keep settings for a future installation? Choose Cancel to erase them.');
+  run(op,args);
+ };
+ $('pluginCheck').onclick=()=>run('catalog');
+ $('pluginRefresh').onclick=()=>run();
+ $('pluginExport').onclick=()=>{
+  if(!current||owner!==data.node)return notice('Refresh the plugin list.');
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(current.backup)],{type:'application/json'}));
+  link.download='zeus-plugin-settings.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+ };
+ $('pluginRestore').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(!file||!confirm('Restore plugin settings and disable restored plugins?'))return;
+  if(file.size>24000)return notice('File too large.');
+  await run('restore',{backup:await file.text()});
+ };
+ $('pluginFile').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(!file)return;
+  if(file.size>24000)return notice('Catalog too large.');
+  try{await run('catalog',{catalog:await file.text()})}catch{notice('Could not read the file.')}
+ };
+ return ()=>run();
+})();
+const systemTools=(()=>{
+ let state, report, working=false, watching=false;
+ const send=(operation,fields={})=>call('system',{operation,...fields});
+ const date=seconds=>new Date(seconds*1000).toLocaleString();
+ const message=text=>{
+  $('sysMessage').hidden=!text;
+  $('sysMessage').textContent=text;
+ };
+ const controls=()=>{
+  const locked=working||watching;
+  $('sysCheck').disabled=locked||!state?.trusted;
+  $('sysReview').disabled=locked;
+  $('sysPause').disabled=locked;
+  $('sysInstall').disabled=locked||!!(report?.warnings.length&&!$('sysRisk').checked);
+  $('sysCancel').disabled=locked;
+  $('sysCreate').disabled=$('sysVerify').disabled=locked||!state?.backup;
+ };
+ function showStatus(s){
+  state=s;
+  const {latest,progress}=s;
+  $('sysInstalled').textContent='Installed · '+s.version;
+  $('sysAvailable').textContent=!s.managed?'Use the host installation method to update this instance.':
+   !s.trusted?'Release verification key unavailable. Check local Setup.':
+   !latest.checked?'Check GitHub to look for a newer version.':
+   (latest.version?'Available · '+latest.version:'No newer version found')+' · Checked '+date(latest.checked);
+  $('sysReview').hidden=!s.trusted||!latest.version||!!report||watching;
+  $('sysReview').textContent='Review '+latest.version;
+  $('sysProgress').hidden=!progress.state;
+  const labels={verifying:'Downloading and verifying',installing:'Installing',installed:'Installed',failed:'Update failed. Check the installed version and review again.'};
+  if(progress.state)$('sysProgress').textContent=labels[progress.state]+' · '+progress.target+' · '+date(progress.at);
+  $('sysBuild').textContent='Dashboard '+s.version+(data?' · '+(data.caps?.lnd?'LND':'CLN')+' '+data.version:'');
+  $('sysNode').textContent=data?data.alias+' · '+data.node:'Node identity unavailable';
+  $('sysBackupStatus').textContent=s.backup?(data?.system?.backup||'Verify the saved backup on this host.'):'No backup plan configured for this installation.';
+  $('sysRecoveryText').textContent=!data?'Node unavailable. Verify the backend and node identity in Setup before recovery.':data.caps?.lnd?'LND recovery requires your original wallet seed and a channel backup.':'CLN recovery material includes the node secret and emergency channel data.';
+  controls();
+ }
+ function review(r){
+  report=r;
+  $('sysFindings').hidden=!r;
+  $('sysReview').hidden=!!r||!state?.latest.version||!state.trusted;
+  $('sysRisk').checked=false;
+  if(!r)return;
+  $('sysReviewTitle').textContent='Review '+r.target;
+  const items=$('sysIssues');
+  items.replaceChildren();
+  function line(text){
+   const el=document.createElement('p');el.textContent=text;items.append(el);
+  }
+  line('Node · '+r.node);
+  r.blocks.forEach(x=>line('Blocked · '+x));
+  r.warnings.forEach(x=>line('Pending · '+x));
+  if(r.offline.length)line('Disconnected · '+r.offline.join(', ')+'. Disconnection alone does not block installation.');
+  if(r.schedules.length)line('Active schedules · '+r.schedules.join(', ')+'. Pausing cancels queued rebalances and fee batches. Schedules stay off until restarted.');
+  const ready=!r.blocks.length&&!r.schedules.length;
+  if(ready&&!r.warnings.length)line('Ready to install. You may need to sign in again.');
+  $('sysPause').hidden=!r.schedules.length;
+  $('sysPause').textContent=r.blocks.length?'Pause active schedules':'Pause active schedules to continue';
+  $('sysInstall').hidden=!ready;
+  $('sysInstall').textContent=(r.warnings.length?'Install anyway · ':'Install ')+r.target;
+  $('sysRiskLabel').hidden=!ready||!r.warnings.length;
+  controls();
+ }
+ async function watch(target){
+  watching=true;controls();
+  message('Waiting for signed update verification and dashboard restart…');
+  for(let i=0;i<90;i++){
+   await new Promise(resolve=>setTimeout(resolve,2000));
+   if(!token){sessionStorage.setItem('zc.returnSystem','1');break;}
+   try{
+    const s=await send('status');
+    if(s.version===target&&s.progress.state==='installed'){
+     sessionStorage.setItem('zc.returnSystem','1');
+     location.reload();return;
+    }
+    if(s.progress.target===target&&s.progress.state==='failed'){
+     $('sysReview').hidden=!s.latest.version;
+     showStatus(s);message('Update failed. Check the installed version before retrying.');break;
+    }
+   }catch{} // The web service is unavailable during the switch.
+   if(i===89)message('Update outcome unknown. Refresh and check the installed version before retrying.');
+  }
+  watching=false;controls();
+ }
+ async function execute(operation){
+  if(working||watching)return;
+  const target=state?.latest.version;
+  const prompts={pause:'Pause schedules and cancel queued rebalance and fee work? Submitted operations still need verification. Schedules stay off until you restart them.',
+   install:'Install '+target+' and restart only the dashboard? Verify recovery material first.',
+   createBackup:'Create an encrypted backup using the configured destination?'};
+  if(prompts[operation]&&!confirm(prompts[operation]))return;
+  working=true;controls();message('Working…');
+  try{
+   const result=await send(operation,{version:target,digest:report?.digest,confirm:!!prompts[operation],acceptRisk:$('sysRisk').checked});
+   message('');
+   if(operation==='status')showStatus(result);
+   if(operation==='check'){review(null);showStatus({...state,latest:result})}
+   if(operation==='review'||operation==='pause'){
+    review(result);
+    if(operation==='pause')message('Schedules paused. Check your node before resuming schedules or requesting new batches.');
+   }
+   if(operation==='install'&&result.started){review(null);$('sysReview').hidden=true;await watch(target)}
+   if(operation==='verifyBackup'||operation==='createBackup')
+    $('sysBackupStatus').textContent=(result.current?'Backup verified and current':'Backup outdated. Create a fresh copy')+' · Saved '+date(result.saved);
+  }catch(e){
+   if(['pause','install','check'].includes(operation))review(null);
+   message(e.message);
+  }finally{working=false;controls()}
+ }
+ const pages={plugins:'sysPlugins',api:'sysApi',updates:'sysUpdates',backups:'sysBackups',recovery:'sysRecovery',about:'sysAbout'};
+ const tabs=document.querySelectorAll('[data-system]');
+ tabs.forEach(b=>b.onclick=()=>{
+  tabs.forEach(t=>{
+   t.setAttribute('aria-pressed',String(t===b));
+   $(pages[t.dataset.system]).hidden=t!==b;
+  });
+  if(b.dataset.system==='plugins')dashboardPlugins();
+  if(b.dataset.system==='api')apiTools.load();else apiTools.leave();
+  if(!working)message('');
+ });
+ for(const [id,op] of Object.entries({sysCheck:'check',sysReview:'review',sysPause:'pause',sysInstall:'install',sysVerify:'verifyBackup',sysCreate:'createBackup'}))
+  $(id).onclick=()=>execute(op);
+ $('sysCancel').onclick=()=>{review(null);message('')};
+ $('sysRisk').onchange=controls;
+ return ()=>{if(!working){review(null);execute('status')}};
+})();
+
 function switchTab(name){
+ if(tab==='map'&&name!=='map')networkMap.leaveReplay();
+ if(name==='records'){
+  recordKey='';
+  if(tab!=='map'){recordUntil=null;recordPage=1}
+ }
+ if(name==='autoFees'){feeView=null;$('feeSwitch').disabled=true;$('feeMode').textContent='Checking…';$('feeRows').replaceChildren();$('feeTotals').replaceChildren()}
+ if(name==='system'){systemTools();if(!$('sysPlugins').hidden)dashboardPlugins();if(!$('sysApi').hidden)apiTools.load()}
+ else apiTools.leave();
  if(name!=='problems')retryPeer=null;
  $('overrideMinimum').checked=false;
- if(['map','problems'].includes(name)&&!document.documentElement.classList.contains('advanced'))return;
+ if(['map','problems','records'].includes(name)&&!document.documentElement.classList.contains('advanced'))return;
  if(tab==='automation'&&name!=='automation'){
   $('autoForm').querySelector('#resetRouting')?.remove();
   generation++;clearTimeout(quoteTimer);
   $('autoFields').replaceChildren();
  }
  if(name==='automation'&&tab!=='automation')$('body').replaceChildren();
- tab=name;page=0;expanded.clear();picked.clear();$('search').value='';$('toolsError').textContent='';
+ if(tab==='map'&&name!=='map'){
+  $('activity').before($('nodeTable'));$('mapPickNotice').hidden=true;
+ }
+ if(name==='map')$('mapOpenBody').append($('nodeTable'));
+ picked=name==='map'?mapPicked:new Map();
+ tab=name;page=0;expanded.clear();$('search').value='';$('toolsError').textContent='';
  key='capacity';descending=true;
  $('sort').innerHTML=Object.entries(channels()?ours:others).map(([v,n])=>`<option value="${v}">${n}</option>`).join('');
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===name));
@@ -1653,19 +2634,259 @@ const networkMap=(()=>{
  };
  spacingInput.onblur=()=>{spacingInput.value=spread};
  spacingInput.onkeydown=e=>{if(e.key==='Enter')spacingInput.blur()};
+ const emphasize=$('mapEmphasize'),perspective=$('mapPerspective'),fade=$('mapFade'),backdrop=$('mapBackdrop');
+ const effects=$('mapEffects'),depthPanel=$('mapDepth');
+ hint($('mapEmphasizeLabel'),'Emphasize me','Enlarge your marker. Turn off to size it by capacity like other nodes. Your ring stays visible in both modes.');
+ hint($('mapPerspectiveLabel'),'Stronger perspective','Near nodes appear larger and move farther as you rotate. The underlying layout stays fixed.');
+ hint($('mapFadeLabel'),'Fade distant objects','Dim distant nodes and channels to reduce overlap. Selected links stay prominent.');
+ hint($('mapBackdropLabel'),'Shaded background','Replace the dot grid with a soft gradient in 3D.');
+ // Replay uses a separate transparent layer so the graph only redraws on view changes.
+ const light=$('trafficLight'),glow=light.getContext('2d'),hud=$('trafficHud');
+ const from=$('trafficFrom'),through=$('trafficTo'),speed=$('trafficSpeed'),lists=$('trafficLists');
+ const status=$('trafficStatus'),toggle=$('trafficToggle'),traffic=$('trafficAll');
+ const columns={rebalance:$('trafficRebalances'),forward:$('trafficForwards')};
+ let batch=null,history=[],generation=0,loading=false;
+ for(let i=1;i<=10;i++)speed.add(new Option(i+' s',i));
+ const live=$('trafficLive');
+ hint($('trafficLiveLabel'),'Live traffic','Animate new settled activity on each dashboard refresh while the live map is visible. Uses Replay speed and Data exclusions. Dates apply only to history.');
+ let watching=null,inView=false;
+ function watch(){
+  return live.checked&&inView&&!document.hidden&&tab==='map'&&snapshot&&!historic&&!trace&&owner===data?.node?watching:null;
+ }
+ function syncWatch(){
+  if(!live.checked||!inView||document.hidden||tab!=='map'||!snapshot||historic||trace||owner!==data?.node){
+   watching=null;
+   if(batch?.live)stopReplay('Live traffic paused.');
+  }else if(!watching){
+   watching={seen:null};
+   setTimeout(()=>{if(watch())refresh()},0);
+  }
+ }
+ new IntersectionObserver(([entry])=>{inView=entry.isIntersecting;syncWatch()}).observe(canvas);
+ document.addEventListener('visibilitychange',syncWatch);
+ live.onchange=()=>{saveReplay();syncWatch()};
+ function observeTraffic(session,feed){
+  if(session!==watch()||!feed)return;
+  // Baseline each viewing session and exclusion revision. Ignore overlapping observations.
+  const baseline=!session.seen||session.revision!==feed.revision;
+  const fresh=baseline?[]:feed.rows.filter(r=>!session.seen.has(r.ref));
+  session.revision=feed.revision;
+  session.seen??=new Map();
+  for(const row of feed.rows)session.seen.set(row.ref,Date.now());
+  for(const [ref,at] of session.seen)if(Date.now()-at>3600000)session.seen.delete(ref);
+  if(baseline&&batch?.live)stopReplay('Live traffic updated.');
+  if(fresh.length&&!loading&&(!batch||batch.live))startReplay(fresh,true);
+ }
+ const replayKey=()=>'zeus.replay.'+owner;
+ function restoreReplay(){
+  let pref;
+  try{pref=JSON.parse(localStorage.getItem(replayKey()))}catch{}
+  live.checked=pref?.live===true;
+  from.value=pref?.from||'';through.value=pref?.through||'';
+  speed.value=pref?.speed||'3';
+  if(!speed.value)speed.value='3';
+  lists.hidden=true;toggle.setAttribute('aria-expanded','false');
+  status.textContent='Blank dates use all retained activity · Local time · Data exclusions apply';
+ }
+ function saveReplay(){
+  try{localStorage.setItem(replayKey(),JSON.stringify({from:from.value,through:through.value,speed:speed.value,live:live.checked}))}
+  catch{notice('Replay settings could not be saved in this browser.')}
+ }
+ function peerAt(scid){
+  const edge=snapshot?.edges[scid];
+  return edge?.[0]===owner?edge[1]:edge?.[1]===owner?edge[0]:null;
+ }
+ function routeIds(row){
+  if(row.path.length<2)return null;
+  const ids=[row.forward?peerAt(row.path[0]):owner];
+  for(const [i,scid] of row.path.entries()){
+   const edge=snapshot.edges[scid],last=ids.at(-1);
+   if(!edge||!nodes.has(last))return null;
+   const next=edge[0]===last?edge[1]:edge[1]===last?edge[0]:null;
+   if(!nodes.has(next)||(row.hops?.[i]?.[0]&&row.hops[i][0]!==next))return null;
+   ids.push(next);
+  }
+  return (row.forward?ids.length===3&&ids[1]===owner:ids.at(-1)===owner)?ids:null;
+ }
+ function renderTraffic(more=null){
+  for(const [kind,box] of Object.entries(columns)){
+   if(more&&kind!==more)continue;
+   const rows=history.filter(r=>r.kind===kind).reverse();
+   const limit=more?box.querySelectorAll('[data-row]').length+100:100;
+   const peer=scid=>peerAt(scid)?name(peerAt(scid)):esc(scid||'Unknown');
+   box.innerHTML=rows.slice(0,limit).map(r=>{
+    return '<div class="trafficRow"><span>'+peer(r.path[0])+' → '+peer(r.path.at(-1))+
+     '<small>'+(r.approximate?'≈ ':'')+esc(ecoTime(r.at))+' · '+esc(amount(r.amount))+
+     ' · '+(r.forward?'Earned ':'Paid ')+esc(amount(r.fee))+'</small></span><button data-row="'+r.index+'">Replay</button></div>';
+   }).join('')||'<small>No activity in this range.</small>';
+   if(rows.length>limit)box.insertAdjacentHTML('beforeend','<button data-more="'+kind+'">Show more · '+num(rows.length-limit)+' remaining</button>');
+   if(!more)box.scrollTop=0;
+  }
+ }
+ function stopReplay(message){
+  generation++;loading=false;traffic.disabled=false;
+  if(batch){
+   cancelAnimationFrame(batch.frame);
+   if(!batch.live){
+    ({zoom,dx,dy,yaw,pitch,selected}=batch.camera);
+    three.checked=batch.was3D;
+   }
+   batch=null;hud.hidden=light.hidden=true;showInfo();paint();
+  }
+  if(message)status.textContent=message;
+ }
+ function leaveReplay(){
+  watching=null;stopReplay();history=[];lists.hidden=true;toggle.setAttribute('aria-expanded','false');
+  for(const box of Object.values(columns))box.replaceChildren();
+  status.textContent='Blank dates use all retained activity · Local time · Data exclusions apply';
+ }
+ async function loadTraffic(play=false){
+  stopReplay();
+  const ticket=generation,node=owner;
+  history=[];
+  for(const box of Object.values(columns))box.replaceChildren();
+  if(!snapshot||trace){status.textContent='Open a network graph first. Close any route details.';return}
+  const first=from.value?new Date(from.value+'T00:00:00').getTime()/1000:0;
+  const end=through.value?new Date(through.value+'T00:00:00'):null;
+  if(end)end.setDate(end.getDate()+1);
+  const stop=end?end.getTime()/1000:Number.MAX_SAFE_INTEGER;
+  if(!from.validity.valid||!through.validity.valid||!(stop>first)){status.textContent='Choose a valid date range.';return}
+  loading=traffic.disabled=true;
+  const rows=[];
+  try{
+   let until,revision;
+   for(const kind of ['forward','rebalance']){
+    for(let page=1;;page++){
+     status.textContent='Loading activity · '+num(rows.length)+' records';
+     const log=await call('transaction_history',{node,kind,page,days:180,sort:'at',desc:false,replay:[first,stop],until});
+     if(ticket!==generation)return;
+     until=log.until;
+     if(revision!==undefined&&revision!==log.exclusions?.revision)throw Error('Exclusions changed. Reload Replay.');
+     revision=log.exclusions?.revision;
+     for(const r of log.rows)if(r.at>=first&&r.at<stop)rows.push({...r,kind,forward:kind==='forward'});
+     if(page>=log.pages)break;
+    }
+   }
+   history=rows.sort((a,b)=>a.at-b.at);
+   history.forEach((r,i)=>r.index=i);
+   if(!lists.hidden)renderTraffic();
+   status.textContent=num(rows.length)+' records · Local time · Oldest first during replay · Data exclusions apply';
+   if(play)startReplay(rows);
+  }catch(e){if(ticket===generation)status.textContent=e.message}
+  finally{if(ticket===generation)loading=traffic.disabled=false}
+ }
+ function startReplay(rows,isLive=false){
+  if(!isLive)stopReplay();
+  if(!snapshot||trace){status.textContent='Close route details before replay.';return}
+  const queue=[];
+  for(const row of rows){
+   const ids=routeIds(row);
+   if(ids)queue.push({row,ids});
+  }
+  const skipped=rows.length-queue.length;
+  const note=skipped?' · '+skipped+' unavailable on this map':'';
+  if(!queue.length){status.textContent=rows.length?'No complete paths'+note:'No activity in this range.';return}
+  if(isLive&&batch?.live){
+   batch.queue.push(...queue);
+   return;
+  }
+  batch={live:isLive,queue,index:0,camera:{zoom,dx,dy,yaw,pitch,selected},was3D:three.checked,note};
+  hud.hidden=light.hidden=false;
+  if(!isLive){
+   three.checked=true;
+   selected=hover='';showInfo();fit();zoom=1/spread;
+   canvas.scrollIntoView({block:'center'});
+  }
+  batch.frame=requestAnimationFrame(animateTraffic);
+ }
+ function animateTraffic(now){
+  if(!batch)return;
+  if(tab!=='map'||owner!==data?.node){leaveReplay();return}
+  const {queue,index,note}=batch,{row,ids}=queue[index];
+  if(batch.start==null){
+   batch.start=now;batch.ms=Number(speed.value)*1000;
+   const label=(batch.live?'Live · ':'')+(index+1)+' / '+queue.length+' · '+(row.forward?'Routed':'Rebalance')+' · '+ecoTime(row.at)+' · '+amount(row.amount);
+   hud.firstElementChild.textContent=label;
+   status.textContent=label+note;
+  }
+  const t=Math.min(1,(now-batch.start)/batch.ms);
+  if(light.width!==canvas.width||light.height!==canvas.height){light.width=canvas.width;light.height=canvas.height}
+  glow.setTransform(light.width/width,0,0,light.height/height,0,0);
+  glow.clearRect(0,0,width,height);
+  const pts=ids.map(id=>nodes.get(id)),last=pts.length-1;
+  const color=row.forward?'#21daca':'#ff5379';
+  const position=t*last,hop=Math.min(last-1,Math.floor(position));
+  const a=pts[hop],b=pts[hop+1],fraction=position-hop;
+  const x=a.px+(b.px-a.px)*fraction,y=a.py+(b.py-a.py)*fraction;
+  glow.save();glow.lineCap='round';glow.strokeStyle=color;glow.lineWidth=2.5;
+  glow.shadowColor=color;glow.shadowBlur=10;
+  glow.globalAlpha=.4;glow.beginPath();
+  pts.forEach(n=>glow.lineTo(n.px,n.py));glow.stroke();
+  glow.globalAlpha=1;glow.beginPath();
+  for(let i=0;i<=hop;i++)glow.lineTo(pts[i].px,pts[i].py);
+  glow.lineTo(x,y);glow.stroke();
+  function pulse(px,py,r,strength){
+   const g=glow.createRadialGradient(px,py,0,px,py,r);
+   g.addColorStop(0,'white');g.addColorStop(.33,color);g.addColorStop(1,color+'00');
+   glow.globalAlpha=strength;glow.fillStyle=g;glow.fillRect(px-r,py-r,2*r,2*r);
+  }
+  pts.forEach((n,i)=>{
+   const age=(position-i)*batch.ms/last;
+   if(age>=-90&&age<360)pulse(n.px,n.py,n.radius+19,1-Math.abs(age)/(age<0?90:360));
+  });
+  pulse(x,y,16,1);glow.fillStyle='white';glow.beginPath();glow.arc(x,y,4,0,2*Math.PI);glow.fill();
+  glow.restore();
+  if(t===1){
+   if(index+1===queue.length){
+    batch.frame=requestAnimationFrame(()=>{
+     if(index+1===queue.length)stopReplay((batch.live?'Live traffic · ':'Replayed ')+queue.length+note);
+     else{batch.index++;batch.start=null;animateTraffic(performance.now())}
+    });return;
+   }
+   batch.index++;batch.start=null;
+  }
+  batch.frame=requestAnimationFrame(animateTraffic);
+ }
+ toggle.onclick=()=>{
+  lists.hidden=!lists.hidden;toggle.setAttribute('aria-expanded',String(!lists.hidden));
+  if(!lists.hidden){if(batch||loading)renderTraffic();else loadTraffic()}
+ };
+ traffic.onclick=()=>loadTraffic(true);
+ $('trafficStop').onclick=()=>stopReplay('Replay stopped.');
+ lists.onclick=e=>{
+  const b=e.target.closest('button');
+  if(!b||loading)return;
+  if(b.dataset.more)renderTraffic(b.dataset.more);
+  else if(b.dataset.play)startReplay(history.filter(r=>r.kind===b.dataset.play));
+  else if(b.dataset.row)startReplay([history[Number(b.dataset.row)]]);
+ };
+ speed.onchange=saveReplay;
+ from.onchange=through.onchange=()=>{
+  saveReplay();stopReplay('Range changed.');history=[];
+  if(!lists.hidden)loadTraffic();
+ };
  const three=$('map3D'),spatial=()=>three.checked&&!trace;
  const gestures=$('mapGesture'),flatHint=gestures.textContent,flatLabel=canvas.getAttribute('aria-label');
  let yaw=0,pitch=0;
  hint($('map3DLabel'),'3D map','Drag to rotate. Hold Shift while dragging to pan. Use Fit to recenter or Reset view to restore the initial angle. Saved 2D positions stay unchanged.');
+ effects.onclick=()=>{
+  depthPanel.hidden=!depthPanel.hidden;
+  effects.setAttribute('aria-expanded',String(!depthPanel.hidden));
+ };
  function viewControls(){
-  spacingInput.disabled=lines.disabled=hideNames.disabled=three.disabled=!!trace;
+  emphasize.disabled=!!trace;
+  effects.hidden=!spatial();
+  if(effects.hidden){depthPanel.hidden=true;effects.setAttribute('aria-expanded','false')}
+  $('mapStage').classList.toggle('shaded',spatial()&&backdrop.checked);
+  spacingInput.disabled=lines.disabled=hideNames.disabled=!!trace;
+  three.disabled=!!trace||!!(batch&&!batch.live);
   gestures.textContent=spatial()?'Drag to rotate · Middle-drag or Shift-drag to pan · Scroll to zoom · Select a node':flatHint;
   canvas.setAttribute('aria-label',spatial()?'3D network graph. Arrow keys rotate, Shift and arrows pan, plus and minus zoom. Search or use the peer list to select nodes.':flatLabel);
   $('mapReset').title=spatial()?'Restore initial rotation and zoom':'Clear manually dragged positions for this layout';
   $('mapReset').textContent=spatial()?'Reset view':'Reset layout';
  }
  function saveView(){
-  try{localStorage.setItem('zeus.layout.'+owner,JSON.stringify([layout.value,center.checked,three.checked,hideNames.checked,spread,lines.checked]))}
+  try{localStorage.setItem('zeus.layout.'+owner,JSON.stringify([layout.value,center.checked,batch&&!batch.live?batch.was3D:three.checked,hideNames.checked,spread,lines.checked,emphasize.checked,perspective.checked,fade.checked,backdrop.checked]))}
   catch{notice('Map preferences could not be saved in this browser.')}
  }
  lines.onchange=()=>{
@@ -1673,6 +2894,9 @@ const networkMap=(()=>{
   if(!lines.checked&&selected)pick('');
   else paint();
  };
+ for(const control of [emphasize,perspective,fade,backdrop]){
+  control.onchange=()=>{saveView();viewControls();paint()};
+ }
  hideNames.onchange=()=>{saveView();paint()};
  three.onchange=()=>{saveView();drag=null;hover='';viewControls();fit()};
  function orbit(x,y){
@@ -1685,7 +2909,8 @@ const networkMap=(()=>{
   const [x,y,z]=n.xyz;
   const u=x*Math.cos(yaw)+z*Math.sin(yaw),v=z*Math.cos(yaw)-x*Math.sin(yaw);
   const depth=y*Math.sin(pitch)+v*Math.cos(pitch);
-  const lens=3.2/(3.2-depth);
+  // The graph fits a unit sphere. Keep its silhouette inside Fit with a closer camera.
+  const lens=perspective.checked?Math.sqrt(1.65**2-1)/(1.65-depth):3.2/(3.2-depth);
   const size=Math.max(1,Math.min(width-48,height-124))*.47*zoom*lens*spread;
   return {x:u*size,y:(y*Math.cos(pitch)-v*Math.sin(pitch))*size,depth,lens};
  }
@@ -1789,7 +3014,7 @@ const networkMap=(()=>{
   }
   const sorted=[...nodes.values()].sort((a,b)=>b.capacity-a.capacity||a.id.localeCompare(b.id));
   const max=sorted[0]?.capacity||1;
-  for(const n of sorted)n.r=n.id===owner?11:3.6+7*Math.sqrt(n.capacity/max);
+  for(const n of sorted)n.r=3.6+7*Math.sqrt(n.capacity/max);
   position(sorted);
   $('mapNames').replaceChildren(...sorted.map(n=>new Option(title(n.id)+' · '+short(n.id),n.id)));
   if(!nodes.has(selected))selected='';
@@ -1799,7 +3024,8 @@ const networkMap=(()=>{
  // Fill historic gaps only where the previous or following endpoint proves direction.
  function resolveRoute(){
   const path=trace.path,ids=Array(path.length+1).fill(null);
-  ids[0]=ids[path.length]=owner;
+  if(trace.forward)ids[1]=owner;
+  else ids[0]=ids[path.length]=owner;
   for(const [i,hop] of (trace.hops||[]).entries())if(hop[0])ids[i+1]=hop[0];
   for(const order of [path.map((_,i)=>i),path.map((_,i)=>i).reverse()]){
    for(const i of order){
@@ -1812,7 +3038,8 @@ const networkMap=(()=>{
   }
   const failed=trace.outcome==='failed'&&trace.channel?path.indexOf(trace.channel):-1;
   steps=path.map((scid,i)=>{
-   const msat=trace.hops?.[i]?.[1]??(i===path.length-1?trace.amount:null),next=trace.hops?.[i+1]?.[1];
+   const msat=trace.forward?trace.amount+(i?0:trace.fee):trace.hops?.[i]?.[1]??(i===path.length-1?trace.amount:null);
+   const next=trace.forward?(i?null:trace.amount):trace.hops?.[i+1]?.[1];
    const state=trace.outcome==='settled'?'Ok':failed<0?'Grey':i<failed?'Try':i===failed?'Red':'Grey';
    return {scid,i,a:ids[i],b:ids[i+1],state,msat,fee:next!=null&&msat!=null?msat-next:null};
   });
@@ -1823,7 +3050,8 @@ const networkMap=(()=>{
   const dot=k=>'<i style="background:'+colors[k]+'"></i>';
   const labels=trace?[['Ok','Settled'],['Try','Attempted'],['Red','Reported failure'],['Grey','Unconfirmed']]:
     [['Red','My node & channel peers'],['Link','My channels'],['Grey','Other'],['Yellow','Disconnected']];
-  $('mapLegend').innerHTML=labels.map(([k,t])=>'<span>'+dot(k)+t+'</span>').join('');
+  $('mapLegend').innerHTML=labels.map(([k,t])=>'<span>'+dot(k)+t+'</span>').join('')+
+   (trace?'':'<span class="batchKey"><i></i>Open Channels selection</span>');
   $('mapStamp').textContent=(historic?'Historic':'Last observation')+' · '+ecoTime(snapshot.at);
   $('subtitle').textContent=num(nodes.size)+' nodes · '+num(edges.length)+' channels · Every '+snapshot.minutes+' min';
   viewControls();
@@ -1831,12 +3059,12 @@ const networkMap=(()=>{
   $('mapCriterion').hidden=!!trace;
   if(trace){
    const paid=trace.outcome==='settled';
-   info.innerHTML='<div class="mapBack"><button data-return>← Logs</button><button data-clear>Clear route</button></div>'+
-    '<small>'+esc(ecoTime(trace.at))+' · Run '+esc(trace.run.slice(0,8))+'</small><h2>'+esc({settled:'Settled',failed:'Failed',unresolved:'Unresolved'}[trace.outcome])+' route'+guide('Route','Numbers follow the logged channel order. Dashed segments have no confirmed traversal. Missing historical identities stay unknown. Hop fees are differences between successive amounts.')+'</h2>'+
-    line(paid?'Delivered':'Requested',amount(trace.amount))+(paid?line('Fees paid',amount(trace.fee)):'')+
+   info.innerHTML='<div class="mapBack"><button data-return>← '+(trace.fromData?'Data':'Logs')+'</button><button data-clear>Clear route</button></div>'+
+    '<small>'+esc(ecoTime(trace.at))+(trace.fromData?'':' · Run '+esc(trace.run.slice(0,8)))+'</small><h2>'+esc({settled:'Settled',failed:'Failed',unresolved:'Unresolved'}[trace.outcome])+' route'+guide('Route','Numbers follow the logged channel order. Dashed segments have no confirmed traversal. Missing historical identities stay unknown. Hop fees are differences between successive amounts.')+'</h2>'+
+    line(trace.forward?'Forwarded':paid?'Delivered':'Requested',amount(trace.amount))+(paid?line(trace.forward?'Fees earned':'Fees paid',amount(trace.fee)):'')+
     (trace.reason?'<p>'+esc(trace.reason)+'</p>':'')+
     (trace.outcome==='failed'&&!steps.some(s=>s.state==='Red')?'<p>Failure location unknown.</p>':'')+
-    '<p>'+(trace.hops?.every(h=>h[0])?'Recorded hop identities.':'Reconstructed from channel IDs where possible.')+' '+(paid?'':'Amounts are planned.')+'</p>'+
+    '<p>'+(trace.forward?'Incoming peer → your node → outgoing peer. Other hops are unknown.':trace.hops?.every(h=>h[0])?'Recorded hop identities.':'Reconstructed from channel IDs where possible.')+' '+(paid?'':'Amounts are planned.')+'</p>'+
     steps.map(s=>'<button class="mapPeer '+(active===s.i?'active':'')+'" data-hop="'+s.i+'"><span>'+dot(s.state)+(s.i+1)+'. '+name(s.a)+' → '+name(s.b)+'<small>'+esc(s.scid)+' · '+({Ok:'Settled',Red:'Reported failure',Try:'Attempted',Grey:'Unconfirmed'})[s.state]+'</small></span><span>'+amount(s.msat)+(s.fee!=null?'<small>'+amount(s.fee)+' fee</small>':'')+'</span></button>').join('');
    return;
   }
@@ -1874,11 +3102,16 @@ const networkMap=(()=>{
    const point=space?project(n):null;
    n.px=cx+(space?point.x:n.x*scale);n.py=cy+(space?point.y:n.y*scale);
    n.depth=point?.depth??0;
-   n.radius=n.r*Math.min(1.7,Math.max(.58,markerScale**.46))*(point?.lens??1);
+   n.radius=(n.id===owner&&emphasize.checked?11:n.r)*Math.min(1.7,Math.max(.58,markerScale**.46))*(point?.lens??1);
   }
   if(space)order.sort((a,b)=>a.depth-b.depth);
+  const fading=space&&fade.checked;
   function stroke(a,b,color,weight,opacity){
    ctx.globalAlpha=space?opacity*(.76+.12*(a.depth+b.depth)):opacity;ctx.strokeStyle=color;ctx.lineWidth=weight;
+   if(fading&&a!==focus&&b!==focus){
+    const proximity=(2+a.depth+b.depth)/4;
+    ctx.globalAlpha*=.14+.86*proximity**2;
+   }
    ctx.beginPath();ctx.moveTo(a.px,a.py);ctx.lineTo(b.px,b.py);ctx.stroke();
   }
   if(lines.checked)for(const e of edges){
@@ -1898,12 +3131,20 @@ const networkMap=(()=>{
   }
   for(const n of order){
    ctx.globalAlpha=trace?.09:focus&&n!==focus&&!focus.peers.has(n.id)?.18:1;
-   if(space&&n!==focus&&n.id!==owner)ctx.globalAlpha*=.8+.2*n.depth;
+   if(space&&n!==focus&&n.id!==owner)ctx.globalAlpha*=fading?.62+.38*n.depth:.8+.2*n.depth;
    if(n.id===owner||n===focus)circle(n,n.radius+3,c.inset,n===focus?c.ink:c.Red);
    circle(n,n.radius,c[tone(n)],c.inset);
   }
   ctx.globalAlpha=1;
   if(trace){drawTrace(c,cx,cy);return}
+  // Keep checked peers visible even when focus or depth fades the other markers.
+  for(const id of mapPicked.keys()){
+   const n=nodes.get(id);
+   if(!n)continue;
+   ctx.beginPath();ctx.arc(n.px,n.py,n.radius+6,0,Math.PI*2);
+   ctx.strokeStyle=c.inset;ctx.lineWidth=4;ctx.stroke();
+   ctx.strokeStyle=c.Ok;ctx.lineWidth=2;ctx.stroke();
+  }
   const boxes=[];
   ctx.font='600 12px system-ui';ctx.textBaseline='middle';
   const targets=hideNames.checked?(hover&&focus?[focus]:[]):focus?[focus,...[...focus.peers].map(k=>nodes.get(k))]:[nodes.get(owner),...[...nodes.values()].filter(n=>n.id!==owner).sort((a,b)=>b.capacity-a.capacity).slice(0,small?3:12*zoom)];
@@ -1912,7 +3153,7 @@ const networkMap=(()=>{
    const x=Math.min(width-w-4,Math.max(4,n.px-w/2));
    if(n.px<0||n.px>width||n.py<0||n.py>height)continue;
    for(const sign of [1,-1]){
-    const y=n.py+sign*(n.radius+13);
+    const y=n.py+sign*(n.radius+(mapPicked.has(n.id)?20:13));
     if(y<10||y>height-10||boxes.some(([l,r,v])=>x<r&&x+w>l&&Math.abs(v-y)<21))continue;
     ctx.fillStyle=n===focus?c.ink:c.surface;ctx.beginPath();ctx.roundRect(x,y-10,w,20,5);ctx.fill();
     ctx.fillStyle=n===focus?c.surface:c.ink;ctx.fillText(t,x+5,y,w-10);boxes.push([x,x+w,y]);break;
@@ -1920,8 +3161,10 @@ const networkMap=(()=>{
   }
  }
  function drawTrace(c,cx,cy){
-  const count=steps.length;
-  const points=steps.map(s=>{
+  const markers=trace.forward?[...steps,{i:2,a:steps[1].b,state:'Ok'}]:steps;
+  const count=markers.length;
+  const points=markers.map(s=>{
+   if(trace.forward)return {x:cx+(s.i-1)*width*.32*zoom,y:cy};
    const a=s.i*2*Math.PI/count-Math.PI/2;
    return {x:cx+Math.cos(a)*width*.34*zoom,y:cy+Math.sin(a)*(height-182)*.48*zoom};
   });
@@ -1938,10 +3181,10 @@ const networkMap=(()=>{
   }
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px system-ui';
   points.forEach(({x,y},i)=>{
-   const s=steps[i];
-   ctx.beginPath();ctx.arc(x,y,13,0,Math.PI*2);ctx.fillStyle=i?c.surface:c.Red;ctx.fill();
+   const s=markers[i],local=i===(trace.forward?1:0);
+   ctx.beginPath();ctx.arc(x,y,13,0,Math.PI*2);ctx.fillStyle=local?c.Red:c.surface;ctx.fill();
    ctx.lineWidth=2;ctx.strokeStyle=active===i?c[s.state]:c.ink;ctx.stroke();
-   ctx.fillStyle=i?c.ink:'white';ctx.fillText(String(i+1),x,y);
+   ctx.fillStyle=local?'white':c.ink;ctx.fillText(String(i+1),x,y);
    const w=Math.min(155,width*.28,ctx.measureText(title(s.a)).width+12);
    const left=Math.max(2,Math.min(width-w-2,x-w/2)),top=y+(y<cy?-36:16);
    ctx.fillStyle=c.surface;ctx.beginPath();ctx.roundRect(left,top,w,21,5);ctx.fill();
@@ -2001,6 +3244,11 @@ const networkMap=(()=>{
    try{localStorage.setItem(placementKey(),JSON.stringify(positions))}catch{}
   }
  };
+ canvas.ondblclick=e=>{
+  if(trace||!snapshot||e.button!==0||e.shiftKey)return;
+  const n=hit(e.offsetX,e.offsetY);
+  if(n&&n.id===selected)addMapNode(n.id);
+ };
  canvas.onauxclick=e=>{if(e.button===1)e.preventDefault()};
  canvas.onpointercancel=canvas.onlostpointercapture=()=>{if(drag){drag=null;canvas.style.cursor='grab'}};
  canvas.onpointerleave=()=>{hover='';paint()};
@@ -2037,9 +3285,9 @@ const networkMap=(()=>{
   const b=e.target.closest('button');
   if(!b)return;
   if(b.hasAttribute('data-return')){
-   const outcome=trace.outcome;
+   const {outcome,fromData}=trace;
    if(full.getAttribute('aria-pressed')==='true')full.click();
-   pick('');fit();switchTab('automation');
+   pick('');fit();if(fromData){switchTab('records');return}switchTab('automation');
    document.querySelector('[data-outcome="'+outcome+'"]').scrollIntoView();return;
   }
   if(b.hasAttribute('data-clear')){pick('');fit()}
@@ -2051,6 +3299,7 @@ const networkMap=(()=>{
   $('mapTime').replaceChildren(...snapshot.times.filter(t=>day(t)===$('mapDay').value).map(t=>new Option(new Date(t*1000).toLocaleTimeString(),t)));
  }
  function tabs(){
+  syncWatch();
   $('mapLive').setAttribute('aria-pressed',String(!historic));
   $('mapHistoric').setAttribute('aria-pressed',String(historic));
   $('mapDates').hidden=!historic;
@@ -2071,6 +3320,7 @@ const networkMap=(()=>{
    if(settings){dirty=false;$('mapOptions').hidden=true;$('mapPrefs').setAttribute('aria-expanded','false')}
    if(!dirty){$('mapMinutes').value=result.minutes;$('mapThreshold').value=result.threshold}
    if(result.nodes||settings||snapshot?.threshold!==result.threshold||snapshot?.minutes!==result.minutes){
+    if(batch)stopReplay('Map changed. Replay stopped.');
     snapshot={...snapshot,...result};
     notice('');tabs();build();
    }else if(snapshot){notice('');tabs();paint()}
@@ -2084,13 +3334,16 @@ const networkMap=(()=>{
  }
  function open(row=null){
   if(owner!==data.node){
-   owner=data.node;recover=null;checked=0;request++;fetching=false;dirty=false;
+   leaveReplay();owner=data.node;restoreReplay();recover=null;checked=0;request++;fetching=false;dirty=false;
    selected=hover='';snapshot=null;historic=false;trace=null;nodes.clear();edges=[];info.replaceChildren();
    search.value='';$('mapNames').replaceChildren();$('mapStamp').textContent='';tabs();
+   emphasize.checked=true;perspective.checked=fade.checked=backdrop.checked=false;
    layout.value='capacity';center.checked=true;three.checked=false;hideNames.checked=true;lines.checked=true;spread=1;yaw=pitch=0;
    try{
     const pref=JSON.parse(localStorage.getItem('zeus.layout.'+owner));
     if(Array.isArray(pref)&&[...layout.options].some(o=>o.value===pref[0])){
+     emphasize.checked=pref[6]!==false;perspective.checked=pref[7]===true;
+     fade.checked=pref[8]===true;backdrop.checked=pref[9]===true;
      layout.value=pref[0];center.checked=pref[1]!==false;
      three.checked=pref[2]===true;hideNames.checked=pref[3]!==false;lines.checked=pref[5]!==false;
      if(Number.isFinite(pref[4])&&pref[4]>=.5&&pref[4]<=10)spread=pref[4];
@@ -2100,16 +3353,17 @@ const networkMap=(()=>{
    fit();
   }
   if(row){
-   trace=row;active=-1;selected=hover='';historic=false;info.scrollTop=0;fit();
+   leaveReplay();trace=row;active=-1;selected=hover='';historic=false;info.scrollTop=0;fit();
    if(snapshot){resolveRoute();showInfo();tabs()}
    recover=row;if(!fetching||snapshot)load();return;
   }
+  syncWatch();
   if(snapshot){
    if(units!==denomination||(!trace&&info.querySelector('[data-return]')))showInfo();
    $('subtitle').textContent=num(nodes.size)+' nodes · '+num(edges.length)+' channels · Every '+snapshot.minutes+' min';
    paint();
   }else $('subtitle').textContent='Lightning · Network observations';
-  if(!fetching&&(!snapshot||(!historic&&Date.now()-checked>55000)))load();
+  if(!batch&&!fetching&&(!snapshot||(!historic&&Date.now()-checked>55000)))load();
  }
  $('mapDay').onchange=()=>{timesForDay();load(Number($('mapTime').value))};
  $('mapTime').onchange=()=>load(Number($('mapTime').value));
@@ -2123,8 +3377,352 @@ const networkMap=(()=>{
  };
  new ResizeObserver(paint).observe(canvas);
  new MutationObserver(paint).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
- return {open};
+ return {open,paint,leaveReplay,watch,observeTraffic,archive(at){trace=recover=null;selected=hover='';historic=true;load(at)}};
 })();
+
+let exclusionDraft=null;
+function filterChanged(d){
+ return d.selected.size!==d.saved.length||d.saved.some(k=>!d.selected.has(k));
+}
+function updateExclusionButtons(){
+ const d=exclusionDraft,changed=filterChanged(d);
+ $('saveExclusions').disabled=$('resetExclusions').disabled=d.busy||!changed;
+ $('exclusionCount').textContent=num(d.selected.size)+' selected'+(changed?' · Unsaved changes':'');
+}
+function listDataPeers(){
+ const d=exclusionDraft,query=$('exclusionSearch').value.trim().toLowerCase();
+ const keys=new Set([...d.names.keys(),...d.selected]);
+ if(/^0[23][a-f0-9]{64}$/.test(query)&&query!==d.node)keys.add(query);
+ const matches=[...keys].filter(k=>k!==d.node&&/^0[23][a-f0-9]{64}$/.test(k)&&
+  (!$('onlyExcluded').checked||d.selected.has(k))&&(k.includes(query)||(d.names.get(k)||'').toLowerCase().includes(query)));
+ matches.sort((a,b)=>Number(d.selected.has(b))-Number(d.selected.has(a))||(d.names.get(a)||a).localeCompare(d.names.get(b)||b));
+ $('exclusionPeers').innerHTML=matches.map(k=>'<label><input type="checkbox" value="'+k+'" '+(d.selected.has(k)?'checked':'')+'><span>'+
+  esc(d.names.get(k)||'Peer')+'<small>'+k+'</small></span></label>').join('')||'<small>No matching peers.</small>';
+ updateExclusionButtons();
+}
+function showExclusions(node,log){
+ const policy=log.exclusions;
+ $('dataExclusions').hidden=$('exclusionSummary').hidden=!policy;
+ if(!policy)return;
+ $('exclusionSummary').hidden=!policy.peers.length;
+ $('exclusionSummary').textContent='Excluded peers · '+num(policy.peers.length)+' · Records hidden in this period · '+num(log.hidden);
+ if(exclusionDraft?.node!==node||(!filterChanged(exclusionDraft)&&exclusionDraft.revision!==policy.revision)){
+  exclusionDraft={node,revision:policy.revision,saved:policy.peers,selected:new Set(policy.peers)};
+  $('exclusionSearch').value='';$('onlyExcluded').checked=false;$('exclusionStatus').textContent='';
+ }
+ const d=exclusionDraft;
+ d.names=new Map(Object.entries(log.knownPeers||{}));
+ for(const c of [...data.peers,...data.channels])if(c.peer)d.names.set(c.peer,c.alias||d.names.get(c.peer));
+ if(d.revision!==policy.revision)$('exclusionStatus').textContent='Saved list changed elsewhere. Discard edits to reload.';
+ listDataPeers();
+}
+$('exclusionSearch').oninput=$('onlyExcluded').onchange=listDataPeers;
+$('exclusionPeers').onchange=e=>{
+ const c=e.target,d=exclusionDraft;
+ if(c.checked)d.selected.add(c.value);else d.selected.delete(c.value);
+ updateExclusionButtons();
+};
+$('resetExclusions').onclick=()=>{
+ exclusionDraft=null;recordKey='';loadRecords();
+};
+$('saveExclusions').onclick=async()=>{
+ const d=exclusionDraft;
+ if(!d||d.busy||d.node!==data.node||!filterChanged(d))return;
+ d.busy=true;$('dataExclusions').inert=true;
+ try{
+  const result=await call('save_data_exclusions',{node:d.node,peers:[...d.selected],revision:d.revision});
+  if(exclusionDraft!==d||data.node!==d.node)return;
+  d.revision=result.revision;d.saved=result.peers;
+  $('exclusionStatus').textContent='Exclusions saved for this node.';
+  $('exclusionSearch').value='';$('onlyExcluded').checked=false;
+  recordUntil=null;recordPage=1;recordKey='';
+  if(tab==='records')await loadRecords();
+ }catch(e){$('exclusionStatus').textContent=e.message}
+ finally{d.busy=false;$('dataExclusions').inert=false;if(d===exclusionDraft)updateExclusionButtons()}
+};
+
+let recordSort='at',recordDesc=true,chartPayment=100000;
+const recordHelp={
+ Time:'Local event or observation time. An approximate time is marked with ≈.',
+ 'Settled forwards':'Each successfully forwarded payment part counts once, including separate parts of a larger payment.',
+ 'Successful payments':'Settled rebalance payments, including successful parts of incomplete runs.',
+ Forwarded:'Amount passed to the next peer, excluding fees earned by this node.',
+ Rebalanced:'Liquidity delivered back to this node by successful circular payments.',
+ 'Fees earned':'Fees collected from settled forwards, including fixed and variable charges.',
+ 'Fees paid':'Routing costs paid to other nodes for successful rebalances.',
+ 'Effective rate':'Total fees divided by total volume, multiplied by one million. Larger payments carry more weight.',
+ 'Effective ppm':'Fee for this part divided by its amount, multiplied by one million. Includes the base fee.',
+ 'Incoming peer':'The previous hop visible to this node. The original sender may be further away.',
+ 'Outgoing peer':'The next hop visible to this node. The final recipient may be further away.',
+ 'Attempted outgoing peer':'The next hop the node tried to use before forwarding failed.',
+ Outcome:'A local failure originated here. Other failures may have occurred further along the route.',
+ Map:'Forwards show adjacent hops only. Rebalances show the recorded route when available.',
+ Mode:'How Zeus initiated the rebalance.',
+ 'Sent via':'First channel used to send the circular payment.',
+ 'Returned via':'Last channel on which the payment returned.',
+ 'Return via':'Intended return channel of this attempt.',
+ Requested:'Attempted payment amount. Failed attempts add no settled volume.',
+ 'Reported failure':'Channel reported in the failure response, when available.',
+ 'In P50 · ppm':marketHints.inbound,'Out P50 · ppm':marketHints.outbound,
+ 'In base · msat':'Median fixed fee into peers from competing nodes.',
+ 'Out base · msat':'Median fixed fee from peers to other nodes.',
+ 'Our base · msat':marketHints.base,'Our ppm':marketHints.own,
+ 'Payment · sat':networkHelp.Payment,P25:networkHelp['Weighted P25'],P50:networkHelp['Weighted P50'],
+ P75:networkHelp['Weighted P75'],Policies:networkHelp['Eligible policies'],
+ 'Proposed volume':'Amount the model proposed moving in this forecast.',
+ 'Estimated cost':'Forecast routing cost for the proposed moves.',
+ 'Projected net':'Expected net result of the forecast. Actual earnings may differ.',
+ Channels:'Number of channels included in the saved observation.',
+ 'Local balance':'Total balance on our side of the sampled channels.',
+ Capacity:'Combined size of the sampled channels.',
+ Spendable:'Amount available to send at the time of the snapshot.',
+ 'Channel breakdown':'Expand to inspect balances and estimates by channel.',
+ 'Network map':'Open the graph recorded at this time.'
+};
+function sortableHistory(fields){
+ if(!fields)return;
+ const headers=$('recordHead').querySelectorAll('th');
+ fields.forEach((field,i)=>{
+  const th=headers[i],button=document.createElement('button');
+  button.type='button';
+  button.textContent=th.textContent;
+  if(field===recordSort)th.setAttribute('aria-sort',recordDesc?'descending':'ascending');
+  button.onclick=()=>{
+   recordDesc=field===recordSort?!recordDesc:!['incoming','outgoing','source','status','channel'].includes(field);
+   recordSort=field;recordPage=1;loadRecords();
+  };
+  th.replaceChildren(button);
+ });
+}
+const chartMetrics={
+ forward:{fee:'Fees earned',amount:'Forwarded volume',events:'Settled forwards',ppm:'Effective ppm'},
+ rebalance:{fee:'Fees paid',amount:'Rebalanced volume',events:'Successful payments',ppm:'Effective ppm'},
+ failures:{events:'Failed forwards'},
+ failed_rebalance:{events:'Failed attempts',amount:'Requested volume'},
+ prices:{inbound:'In P50 · ppm',outbound:'Out P50 · ppm',fixedinbound:'In base · msat',fixedoutbound:'Out base · msat',base:'Our base · msat',own:'Our ppm',offers:'Offers'},
+ network:{p50:'P50 · ppm',p25:'P25 · ppm',p75:'P75 · ppm',policies:'Policies'},
+ forecasts:{net:'Projected net',volume:'Proposed volume',cost:'Estimated cost',count:'Offers'},
+ balances:{local:'Local balance',capacity:'Capacity',spendable:'Spendable',channels:'Channels'},
+ maps:{events:'Map snapshots'}
+};
+function renderHistoryChart(kind,log){
+ const {start,step,points,sizes,payment}=log.chart;
+ const metric=$('historyMetric'),plot=$('historyPlot'),choices=chartMetrics[kind];
+ const prior=metric.dataset.kind===kind?metric.value:'';
+ metric.replaceChildren(...Object.entries(choices).map(([k,label])=>new Option(label,k)));
+ metric.dataset.kind=kind;
+ if(prior in choices)metric.value=prior;
+ $('historySizeLabel').hidden=kind!=='network'||!sizes.length;
+ if(kind==='network'){
+  chartPayment=payment;
+  $('historySize').replaceChildren(...sizes.map(v=>new Option(num(v)+' sat',v)));
+  $('historySize').value=payment;
+ }
+ $('historyChart').hidden=false;
+ function draw(){
+  const k=metric.value,event='events' in choices,money=['amount','fee','local','capacity','spendable','volume','cost','net'].includes(k);
+  const values=points.map(p=>p[k]??(event&&k!=='ppm'?0:null));
+  const formatted=v=>v==null?'No sample':money?amount(v):num(v);
+  const samples=values.filter(v=>v!=null);
+  const upper=Math.max(0,...samples),lower=Math.min(0,...samples);
+  const span=upper-lower||1,n=values.length,dx=1000/n;
+  const x=i=>(i+.5)*dx,y=v=>upper===lower?192:12+180*(upper-v)/span;
+  const base=y(0);
+  let marks='',path='',connected=false;
+  values.forEach((v,i)=>{
+   if(v==null){connected=false;return}
+   if(event){
+    if(v)marks+='<rect x="'+(x(i)-Math.max(.5,dx*.38))+'" y="'+Math.min(base,y(v))+'" width="'+Math.max(1,dx*.76)+'" height="'+Math.max(1,Math.abs(y(v)-base))+'"/>';
+   }else{
+    path+=(connected?'L':'M')+x(i)+' '+y(v);
+    if(n<=100||(!connected&&values[i+1]==null))marks+='<circle cx="'+x(i)+'" cy="'+y(v)+'" r="3"/>';
+    connected=true;
+   }
+  });
+  const grid=[12,57,102,147,192,base].map(h=>'<path d="M0 '+h+'H1000" stroke="var(--line)" />').join('');
+  plot.innerHTML='<svg viewBox="0 0 1000 204" preserveAspectRatio="none" aria-hidden="true">'+grid+
+   '<g fill="var(--green)">'+marks+'</g><path d="'+path+'" stroke="var(--green)" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>'+
+   '<line id="historyCursor" y1="0" y2="204" stroke="var(--ink)" stroke-dasharray="4 4"/><circle id="historyDot" r="4" fill="var(--ink)"/></svg>';
+  $('historyHigh').textContent=upper===lower?'':formatted(upper);
+  const mid=(upper+lower)/2;
+  $('historyMiddle').textContent=mid!==upper&&(!money||Number.isInteger(mid))&&(k!=='events'||Number.isInteger(mid))?formatted(mid):'';
+  $('historyLow').textContent=samples.length?formatted(lower):'—';
+  $('historyStart').textContent=ecoTime(start);
+  $('historyEnd').textContent=ecoTime(log.until);
+  $('historyMidDate').textContent=ecoTime((start+log.until)/2);
+  $('historyHelp').textContent=(event?(k==='ppm'?'Total fees divided by total volume per interval. Empty intervals have no rate.':'Totals per interval. Zero means no matching records.'):'Last observation per interval. Gaps indicate missing samples.')+' Hover, tap or use the arrow keys.';
+  let index=n-1;
+  function inspect(i){
+   index=Math.min(n-1,Math.max(0,i));
+   const v=values[index],left=start+index*step;
+   const text=ecoTime(left)+' – '+ecoTime(Math.min(log.until,left+step))+' · '+formatted(v);
+   $('historyValue').textContent=text;
+   plot.setAttribute('aria-valuenow',index);
+   plot.setAttribute('aria-valuetext',text);
+   $('historyCursor').setAttribute('x1',x(index));$('historyCursor').setAttribute('x2',x(index));
+   $('historyDot').setAttribute('cx',x(index));$('historyDot').setAttribute('cy',v==null?-50:y(v));
+  }
+  plot.setAttribute('aria-valuemax',n-1);
+  plot.setAttribute('aria-label',choices[k]);
+  plot.onpointerdown=plot.onpointermove=e=>{
+   const box=plot.getBoundingClientRect();
+   inspect(Math.floor((e.clientX-box.left)*n/box.width));
+  };
+  plot.onkeydown=e=>{
+   const move={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:n-1}[e.key];
+   if(move!=null){e.preventDefault();inspect(move)}
+  };
+  const last=points.findLastIndex(p=>p[k]!=null);
+  inspect(last>=0?last:n-1);
+ }
+ metric.onchange=draw;draw();
+}
+$('historyHours').onchange=()=>loadRecords();
+$('historySize').onchange=()=>{chartPayment=Number($('historySize').value);loadRecords()};
+
+let recordKind='forward',recordPage=1,recordUntil=null,recordNode='',recordKey='',recordSerial=0;
+function chooseRecords(kind){
+ if(recordKind!==kind){recordSort='at';recordDesc=true}
+ recordKind=kind;recordPage=1;recordUntil=null;recordKey='';loadRecords();
+}
+$('forwardTab').onclick=()=>chooseRecords('forward');
+$('rebalanceTab').onclick=()=>chooseRecords('rebalance');
+$('failureTab').onclick=$('failureKind').onchange=()=>chooseRecords($('failureKind').value);
+$('archiveTab').onclick=$('recordSeries').onchange=$('recordScope').onchange=()=>chooseRecords($('recordSeries').value);
+$('recordDays').onchange=()=>{
+ $('historyDays').value=$('recordDays').value;
+ if(Number($('recordDays').value)*24<=Number($('historyHours').value))$('historyHours').value='1';
+ chooseRecords(recordKind);
+};
+$('historyDays').onchange=()=>{
+ const days=$('historyDays'),select=$('recordDays');
+ if(!days.reportValidity()){days.value=select.value;return}
+ const value=String(days.valueAsNumber);
+ select.querySelector('[data-custom]')?.remove();
+ if(!Array.from(select.options).some(o=>o.value===value)){
+  const option=new Option('Last '+value+' days',value);
+  option.dataset.custom='';select.add(option);
+ }
+ select.value=value;select.onchange();
+};
+$('recordPrev').onclick=()=>{recordPage--;loadRecords()};
+$('recordNext').onclick=()=>{recordPage++;loadRecords()};
+async function loadRecords(){
+ const node=data.node,kind=recordKind,days=Number($('recordDays').value),forward=kind==='forward';
+ const failed=kind==='failures'||kind==='failed_rebalance',archive=!failed&&!forward&&kind!=='rebalance';
+ const channel=kind==='prices'?$('recordScope').value:'';
+ const hours=Number($('historyHours').value);
+ const key=[node,kind,days,recordPage,denomination,channel,recordSort,recordDesc,hours,chartPayment].join('/');
+ if(key===recordKey)return;
+ recordKey=key;
+ const ticket=++recordSerial,current=()=>tab==='records'&&data?.node===node&&ticket===recordSerial;
+ $('forwardTab').setAttribute('aria-pressed',String(forward));
+ $('rebalanceTab').setAttribute('aria-pressed',String(kind==='rebalance'));
+ $('failureTab').setAttribute('aria-pressed',String(failed));
+ $('failureTools').hidden=!failed;
+ $('archiveTab').setAttribute('aria-pressed',String(archive));
+ $('archiveTools').hidden=!archive;
+ $('recordScopeLabel').hidden=kind!=='prices';
+ $('recordPager').hidden=$('recordScroll').hidden=true;
+ $('dataExclusions').hidden=$('exclusionSummary').hidden=true;
+ $('historyChart').hidden=false;
+ $('historyPlot').replaceChildren();
+ $('historyValue').textContent='Loading…';
+ $('recordTotals').replaceChildren();$('recordRows').replaceChildren();
+ $('recordNote').textContent='Loading history…';
+ try{
+  const aliases=['incoming','outgoing'].includes(recordSort)?Object.fromEntries(data.channels.filter(c=>c.scid&&c.alias).map(c=>[c.scid,c.alias])):{};
+  const log=await call('transaction_history',{node,kind,channel,days,hours,payment:chartPayment,sort:recordSort,desc:recordDesc,aliases,page:recordPage,...(recordUntil?{until:recordUntil}:{})});
+  if(!current())return;
+  recordUntil=log.until;
+  showExclusions(node,log);
+  $('historyChart').hidden=!log.chart;
+  if(log.chart)renderHistoryChart(kind,log);
+  const peer=scid=>{
+   const name=data.channels.find(c=>c.scid===scid)?.alias;
+   return name?esc(name)+'<small>'+esc(scid)+'</small>':esc(scid||'—');
+  };
+  if(archive||failed){
+   const series={
+    prices:['Hourly advertised fees. Medians use competing peer policies.', ['In P50 · ppm','Out P50 · ppm','In base · msat','Out base · msat','Our base · msat','Our ppm','Offers'],
+      v=>[v.inbound,v.outbound,v.fixedinbound,v.fixedoutbound,v.base,v.own,v.offers].map(num)],
+    network:['Network-wide effective ppm including base fees. Each size uses qualifying policies.', ['Payment · sat','P25','P50','P75','Policies'],
+      v=>Object.keys(v).sort((a,b)=>a-b).map(k=>[k,v[k].p25,v[k].p50,v[k].p75,v[k].policies].map(num))],
+    forecasts:['Advanced rebalance forecasts. These are estimates, separate from settled payments.', ['Offers','Proposed volume','Estimated cost','Projected net'],
+      v=>[num(v.count),amount(v.volume),amount(v.cost),amount(v.net)]],
+    balances:['Hourly samples from Advanced rebalance evaluations. Demand and rate are estimates.', ['Channels','Local balance','Capacity','Spendable','Channel breakdown'],
+      v=>{
+       const list=Object.entries(v),total=i=>amount(list.reduce((t,[,a])=>t+a[i],0));
+       return [num(list.length),total(0),total(1),total(2),'<details><summary>View channels</summary>'+list.map(([id,a])=>'<p>'+peer(id)+' · Local '+amount(a[0])+' / '+amount(a[1])+' · Spendable '+amount(a[2])+' · Demand '+amount(a[3])+' · '+num(a[4])+' ppm</p>').join('')+'</details>'];
+      }],
+    maps:['Open the network graph observed at the selected time.', ['Network map'],(_,i)=>['<button data-archive="'+i+'">Open snapshot</button>']],
+    failed_rebalance:['Failed attempts only. Amounts were requested and are excluded from settled totals. ≈ indicates run time.', ['Mode','Sent via','Return via','Requested','Reported failure','Map'],
+      (_,i)=>{
+       const r=log.rows[i];
+       return [esc(r.source),peer(r.path[0]),peer(r.path.at(-1)),amount(r.amount),esc(r.channel||'—'),
+        r.path.length?'<button data-failed="'+i+'">Show route</button>':'—'];
+      }],
+    failures:['Observed failures only. LND coverage starts with local monitoring. No fees earned.', ['Incoming peer','Attempted outgoing peer','Outcome'],
+      (_,i)=>[peer(log.rows[i].path[0]),peer(log.rows[i].path[1]),log.rows[i].status==='local_failed'?'Local failure':'Failed']]
+   };
+   if(kind==='prices'){
+    $('recordScope').replaceChildren(new Option('All peers',''),...log.scopes.map(([k,id])=>new Option([data.channels.find(c=>c.id===k)?.alias,id||short(k)].filter(Boolean).join(' · '),k)));
+    $('recordScope').value=channel;
+   }
+   const [note,headers,cells]=series[kind];
+   $('recordNote').textContent=num(log.count)+' records through '+ecoTime(log.until)+' · '+note;
+   if(!log.count)return;
+   $('recordHead').innerHTML='<tr><th>Time</th>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr>';
+   $('recordRows').innerHTML=log.rows.map((r,i)=>{
+    const values=cells(r.values,i);
+    return (kind==='network'?values:[values]).map(cols=>'<tr><td>'+(r.approximate?'≈ ':'')+esc(ecoTime(r.at))+'</td>'+cols.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('');
+   }).join('');
+   $('recordRows').onclick=e=>{
+    const attempt=e.target.closest('[data-failed]');
+    if(attempt&&current()){
+     switchTab('map');
+     networkMap.open({...log.rows[Number(attempt.dataset.failed)],fromData:true,outcome:'failed'});
+     return;
+    }
+    const b=e.target.closest('[data-archive]');
+    if(b&&current()){switchTab('map');networkMap.archive(log.rows[Number(b.dataset.archive)].at)}
+   };
+  }else{
+   const metric=(label,value)=>'<div><small>'+label+explain(label,recordHelp)+'</small><b>'+value+'</b></div>';
+   $('recordTotals').innerHTML=metric(forward?'Settled forwards':'Successful payments',num(log.count))+
+    metric(forward?'Forwarded':'Rebalanced',amount(log.volume))+metric(forward?'Fees earned':'Fees paid',amount(log.fees))+
+    metric('Effective rate',log.volume?num(realPpm(log.fees,log.volume))+' ppm':'—');
+   $('recordNote').textContent='Through '+ecoTime(log.until)+' · '+(forward?
+    'Received time where available. Only adjacent peers are visible. Each settled part counts separately.':
+    'Successful Zeus payments, including partial runs. Attempt time shown. ≈ indicates run time.')+
+    (log.skipped?' Incomplete forward records skipped.':'')+(!log.count?' No matching records.':'');
+   if(!log.count)return;
+   const columns=forward?['Time','Incoming peer','Outgoing peer','Forwarded','Fees earned']:['Time','Mode','Sent via','Returned via','Rebalanced','Fees paid'];
+   $('recordHead').innerHTML='<tr>'+[...columns,'Effective ppm','Map'].map(x=>'<th>'+x+'</th>').join('')+'</tr>';
+   $('recordRows').innerHTML=log.rows.map((r,i)=>{
+    const cells=[(r.approximate?'≈ ':'')+esc(ecoTime(r.at)),...(forward?[]:[esc(r.source)]),
+     peer(r.path[0]),peer(r.path.at(-1)),amount(r.amount),amount(r.fee),num(realPpm(r.fee,r.amount)),
+     r.path.length?'<button class="traceButton" data-record="'+i+'">'+(forward?'Show hops':'Show route')+'</button>':'—'];
+    return '<tr>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+   }).join('');
+   $('recordRows').onclick=e=>{
+    const b=e.target.closest('[data-record]');
+    if(!b||!current())return;
+    const r=log.rows[Number(b.dataset.record)];
+    switchTab('map');
+    networkMap.open({...r,fromData:true,forward,outcome:'settled'});
+    $('networkMap').scrollIntoView({block:'nearest'});
+   };
+  }
+  sortableHistory(log.fields);
+  guideHeaders($('recordHead').rows[0].cells,{...recordHelp,
+   Offers:kind==='forecasts'?'Number of proposed rebalance offers.':marketHints.offers});
+  $('recordScroll').hidden=false;$('recordScroll').scrollTop=0;
+  $('recordPager').hidden=log.pages<=1;
+  $('recordPage').textContent=recordPage+' / '+log.pages;
+  $('recordPrev').disabled=recordPage<=1;$('recordNext').disabled=recordPage>=log.pages;
+ }catch(e){if(current()){$('historyChart').hidden=true;$('recordNote').textContent=e.message;recordKey=''}}
+}
 
 async function loadAttempts(panel,page=1){
  const box=panel.querySelector('div'),outcome=panel.dataset.outcome;
@@ -2179,12 +3777,55 @@ function showBalanceBand(profile){
  $('inBand').textContent=total?'In band · '+num(inside)+' of '+num(total)+' ('+fixed(100*inside/total)+')':'No channel balances available';
  $('outBand').textContent=total?'Outside · '+num(outside)+' ('+fixed(100*outside/total)+') · '+num(below)+' below / '+num(above)+' above':'';
 }
+let forceSaving=false;
+function forceControl(){
+ const saved=data?.rebalanceProfile;
+ if(!saved)return;
+ const b=$('forceRebalance'),queued=!!saved.queuedUntil;
+ const stop=saved.running&&data.liveRun&&!saved.profile?.enabled;
+ const blocked=data.pending||data.liveRun||data.isolated?.length||!data.sync;
+ b.textContent=queued?'Cancel queued run':stop?'Stop after current payment':'Force rebalance now';
+ b.disabled=forceSaving||profileSaving||(!queued&&!stop&&(!saved.profile||profileDirty||!!blocked||!!saved.running));
+ $('forceRebalanceNote').textContent=forceSaving?'Sending request…':
+  queued?'Queued on the server. You can close the browser. Start by '+new Date(saved.queuedUntil*1000).toLocaleTimeString()+'.':
+  stop?'One-time run in progress. Recurring automation remains off.':
+  saved.running?'A rebalance is already in progress or awaiting confirmation.':
+  !saved.profile||profileDirty?'Save your settings before running once.':
+  blocked?'Wait for synchronization and pending work.':'Run once on the server with the saved settings.';
+}
+$('forceRebalance').onclick=async()=>{
+ const saved=data.rebalanceProfile,p=saved?.profile;
+ if(!p||forceSaving||profileSaving||$('forceRebalance').disabled)return;
+ if(saved.running&&data.liveRun&&!p.enabled){await saveSimple(false,true);return}
+ const cancel=!!saved.queuedUntil,node=data.node,revision=saved.revision;
+ const fees=p.auto?'The automatic fee limit is recalculated at execution without a fixed total ceiling.':'Maximum routing fees: '+amount(p.max)+'.';
+ const timing=!p.enabled?'Recurring automation stays off.':p.sequential?'The next interval starts when this run finishes.':'Fixed execution times stay unchanged.';
+ if(!confirm(cancel?'Cancel this queued run?':'Send real circular payments across eligible channels using saved settings? '+fees+' '+timing+' The server has five minutes to start.'))return;
+ forceSaving=true;forceControl();$('enabled').disabled=true;
+ let failure;
+ try{
+  ++generation;clearTimeout(quoteTimer);
+  if(reading)await reading;
+  if(quoting)await quoting.catch(()=>{});
+  if(data.node!==node||data.rebalanceProfile.revision!==revision||(!cancel&&profileDirty))throw Error('Settings changed. Review again.');
+  const result=await call(cancel?'cancel_rebalance':'force_rebalance',{node,revision,confirm:true});
+  if(data.node===node){
+   data.rebalanceProfile=result;
+   profileRevision=result.revision;
+   showProfile();
+  }
+ }catch(e){failure=e.message+' Refresh to check the run status.'}
+ finally{
+  forceSaving=false;$('enabled').disabled=profileSaving;forceControl();
+  if(failure)$('forceRebalanceNote').textContent=failure;
+ }
+};
 function showProfile(reset=false){
  const saved=data.rebalanceProfile;
  if(!saved){$('saveNote').textContent='Reload to get the current settings.';return}
  showBalanceBand(saved.profile);
  const last=saved.last,active=!!saved.profile?.enabled;
- $('enabled').disabled=profileSaving;
+ $('enabled').disabled=profileSaving||forceSaving;
  $('enabled').checked=active;
  $('enabled').nextElementSibling.textContent=active?'On':'Off';
  $('nextExecution').textContent=!active?'Off':
@@ -2193,7 +3834,7 @@ function showProfile(reset=false){
    saved.running&&saved.profile.sequential?saved.profile.interval+' min after this run finishes':
    saved.next*1000>Date.now()?new Date(saved.next*1000).toLocaleString():
    saved.running?'Current run in progress · missed times are skipped':'Due · waiting for the next available check';
- $('lastCheck').textContent=active&&last?(saved.running&&data.liveRun?'Current run · ':'Last run · ')+new Date(last.at*1000).toLocaleString()+' · '+last.status+
+ $('lastCheck').textContent=last?(saved.running&&data.liveRun?'Current run · ':'Last run · ')+new Date(last.at*1000).toLocaleString()+' · '+last.status+
    (last.moved!=null?' · '+amount(last.moved)+' moved · '+amount(last.fee)+' fees':''):'';
  const fields=$('autoFields');
  if(profileNode!==data.node||!profileDirty&&profileRevision!==saved.revision){
@@ -2202,6 +3843,7 @@ function showProfile(reset=false){
   fields.replaceChildren();
  }
  if(reset){profileDraft={...autoDefaults,enabled:active};profileDirty=true;fields.replaceChildren()}
+ forceControl();
  if(fields.childElementCount&&fields.dataset.unit===denomination)return;
  fields.dataset.unit=denomination;
  fields.innerHTML=balanceFields(profileDraft);
@@ -2254,7 +3896,7 @@ $('autoForm').oninput=e=>{
  profileDirty=true;
 
  $('saveNote').textContent='Unsaved changes';
- $('saveProfile').disabled=profileSaving;
+ $('saveProfile').disabled=profileSaving;forceControl();
  scheduleEstimate();
 };
 $('autoForm').onclick=e=>{if(e.target.id==='resetRouting')showProfile(true)};
@@ -2276,7 +3918,7 @@ $('autoForm').onsubmit=e=>{
  saveSimple(!!data.rebalanceProfile.profile?.enabled,false);
 };
 async function saveSimple(enabled,stop){
- if(profileSaving||!profileDraft)return;
+ if(profileSaving||forceSaving||!profileDraft)return;
  const node=profileNode,revision=profileRevision,profile={...profileDraft,enabled};
  if(!stop){
   if(!$('autoForm').reportValidity())return;
@@ -2305,9 +3947,10 @@ async function saveSimple(enabled,stop){
  }catch(err){
   expandSimple(true);$('saveNote').textContent=err.message;
  }finally{
-  profileSaving=false;$('enabled').disabled=false;$('saveProfile').disabled=!profileDirty;
+  profileSaving=false;$('enabled').disabled=false;$('saveProfile').disabled=!profileDirty;forceControl();
  }
 }
+const spliceCaution='Batch splicing · Beta. A peer can stall the entire group. If the result is uncertain, check Problems and wait for verification before retrying. Use individual splices for more predictable results.';
 function showReview(q){
  const p=q.plan;
  const title={close:p.force?'Review force close':'Review channel close',splice:(p.replacements?'Review batch splice ':'Review splice ')+p.direction,fees:'Review fee changes',shift:'Review rebalance',balance:'Review batch rebalance',open:p.legs?.length===1?'Open channel':'Review batch'}[p.kind];
@@ -2342,7 +3985,7 @@ function showReview(q){
    '<label class="field">Type CLOSE to confirm<input id="closeConfirm" pattern="CLOSE" required autocomplete="off" spellcheck="false"></label>');
  }else if(p.kind==='splice'&&p.replacements){
   const incoming=p.direction==='in',delta=(incoming?1:-1)*p.sat*1000;
-  html=line('Channels',p.ids.length)+line('Per channel',principal(p.sat))+
+  html='<p class="channel-warning">'+spliceCaution+'</p>'+line('Channels',p.ids.length)+line('Per channel',principal(p.sat))+
    line('Total capacity change',(incoming?'+':'−')+principal(p.total_sat))+
    line('Estimated mining fee',amount(p.estimate))+line('Fee rate',num(p.rate)+' sat/kw')+
    line(incoming?'Estimated wallet debit':'Estimated wallet credit',amount(p.total_sat*1000+(incoming?1:-1)*p.estimate))+
@@ -2513,8 +4156,9 @@ function chooseBatch(){
  modal('Review batch',line('Selected channels',keys.length)+line('Amount per channel',principal(sat))+
   (data.independentBatch?'<p>Funding confirmed. While lock-in is pending, splice in to at least two unrelated, eligible channels. Individual splices and splice-outs must wait.</p>':'')+
   '<label class="field">Operation<select id="batchKind"><option value="">Choose an operation</option>'+
-  option('open','Open parallel channels',openReason)+option('in','Splice in · Add to existing channels',problem||!data.caps.splicein)+
-  option('out','Splice out · Return funds to wallet',problem||data.independentBatch||!data.caps.spliceout)+'</select></label>'+
+  option('open','Open parallel channels',openReason)+option('in','Splice in · Add to existing channels'+(keys.length>1?' · Beta':''),problem||!data.caps.splicein)+
+  option('out','Splice out · Return funds to wallet'+(keys.length>1?' · Beta':''),problem||data.independentBatch||!data.caps.spliceout)+'</select></label>'+
+  '<p id="spliceBeta" class="channel-warning" hidden>'+spliceCaution+'</p>'+
   '<label class="choice" id="partialSpliceOption" hidden><input type="checkbox" id="partialSplice"> Allow partial splicing</label>'+
   '<label class="choice" id="adaptiveOption" hidden><input type="checkbox" id="adaptive" checked> Automatically retry eligible channels</label>'+
   '<p id="recoveryNotice" hidden>Automatic retries require a verified abort. Local Knots verification is unconfigured. An uncertain batch will pause for investigation.</p>'+
@@ -2540,7 +4184,7 @@ function chooseBatch(){
  minimum.disabled=true;
  select.onchange=partial.onchange=adaptive.onchange=fallback.onchange=mitigation.onchange=policy.onchange=minimum.oninput=()=>{
   const splice=select.value==='in'||select.value==='out';
-  $('partialSpliceOption').hidden=!splice||keys.length<2;
+  $('spliceBeta').hidden=$('partialSpliceOption').hidden=!splice||keys.length<2;
   $('adaptiveOption').hidden=$('partialSpliceOption').hidden||!partial.checked;
   $('recoveryNotice').hidden=$('partialSpliceOption').hidden||!!data.recovery_configured;
   $('mitigationOption').hidden=$('partialSpliceOption').hidden;
@@ -2597,7 +4241,7 @@ function chooseBatch(){
 }
 $('batch').onclick=chooseBatch;
 
-$('refresh').onclick=refresh;
+$('refresh').onclick=async()=>{if(tab==='records'){recordUntil=null;recordPage=1;recordKey=''}await refresh();if(tab==='autoFees'&&!feeEdited())showFees()};
 $('search').oninput=()=>{page=0;table()};
 function sortBy(k){descending=k===key?!descending:!['alias','state'].includes(k);key=k;page=0;table()}
 $('sort').onchange=e=>sortBy(e.target.value);$('order').onclick=()=>sortBy(key);
@@ -2639,7 +4283,7 @@ function instanceTitle(){
  document.title=[mode+' (CLN + LND)',data?.alias,location.port].filter(Boolean).join(' · ');
 }
 function setLayout(advanced){
- if(!advanced&&['automation','statistics','map','problems'].includes(tab))switchTab('channels');
+ if(!advanced&&['automation','autoFees','statistics','map','problems','records'].includes(tab))switchTab('channels');
  document.documentElement.classList.toggle('advanced',advanced);
  if(data)displayRun();
  $('modeName').textContent=advanced?'Advanced':'Control';
@@ -2652,6 +4296,18 @@ function setLayout(advanced){
 let savedAdvanced=false;
 try{savedAdvanced=localStorage.getItem('zeus.layout')==='advanced'}catch{}
 setLayout(savedAdvanced);
+$('donate').onclick=()=>{
+ $('copyDonationOffer').textContent='Copy offer';
+ $('copyDonationAddress').textContent='Copy address';
+ for(const id of ['donationOffer','donationAddress']){
+  const canvas=$(id+'QR'),panel=canvas.closest('details');
+  panel.open=false;
+  try{drawPaymentQR($(id).textContent,canvas)}catch{panel.hidden=true}
+ }
+ $('donation').showModal();
+};
+$('copyDonationOffer').onclick=()=>copyText('donationOffer','copyDonationOffer');
+$('copyDonationAddress').onclick=()=>copyText('donationAddress','copyDonationAddress');
 $('mode').onclick=()=>{
  const advanced=!document.documentElement.classList.contains('advanced');
  setLayout(advanced);
@@ -2661,7 +4317,27 @@ compactRail.addEventListener('change',placeRail);
 $('menuOpen').onclick=()=>$('drawer').showModal();
 $('menuClose').onclick=()=>$('drawer').close();
 $('drawer').onclick=e=>{if(e.target===$('drawer')&&e.clientX>=$('drawer').getBoundingClientRect().right)$('drawer').close()};
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+const settingsNav=$('settingsNav'),settingsToggle=$('settingsToggle');
+function closeSettings(restoreFocus=false){
+ if(settingsToggle.getAttribute('aria-expanded')!=='true')return;
+ settingsToggle.setAttribute('aria-expanded','false');
+ if(restoreFocus)settingsToggle.focus();
+}
+settingsToggle.onclick=()=>{
+ settingsToggle.setAttribute('aria-expanded',String(settingsToggle.getAttribute('aria-expanded')!=='true'));
+};
+settingsNav.addEventListener('keydown',e=>{
+ if(e.key==='Escape')closeSettings(true);
+ if(e.key==='ArrowDown'&&e.target===settingsToggle){
+  e.preventDefault();
+  settingsToggle.setAttribute('aria-expanded','true');
+  $('settingsLinks').querySelector('button').focus();
+ }
+});
+document.addEventListener('click',e=>{if(!settingsNav.contains(e.target))closeSettings()});
+document.addEventListener('focusin',e=>{if(!settingsNav.contains(e.target))closeSettings()});
+document.querySelectorAll('nav button[data-tab]').forEach(b=>b.onclick=()=>{
+ closeSettings(settingsNav.contains(b));
  if($('drawer').open)$('drawer').close();
  switchTab(b.dataset.tab);
 });
@@ -2810,6 +4486,7 @@ function preferences(){
  $('settingsHint').textContent=!data.manage_options?'Read-only installation. CLN configuration is externally managed.':list.length+' options · '+bundles+' plugins · Startup changes apply after restart. Advanced settings require Safe Mode off. Sensitive values are hidden.';
  if(lnd)$('settingsHint').textContent=data.manage_options?'Edit the public alias and incoming channel limits here. Restart to apply saved settings. Other LND options remain in lnd.conf.':'LND settings are externally managed in lnd.conf.';
  if(!data.can_restart)$('settingsHint').textContent+=' Restart through the node host. No verified restart service is linked.';
+ else if(data.safe&&(lnd||!data.sync||data.pending||data.activating))$('settingsHint').textContent+=lnd?' LND restart requires Safe Mode off and a warning review.':' Safe Mode requires sync and completed operations before restart. Check Problems.';
  else if(!data.safe)$('settingsHint').textContent+=' Pending payments do not prevent restart. Interruptions may trigger on-chain closes.';
  const sections=new Map();
  for(const x of list.sort((a,b)=>(a.position||99)-(b.position||99))){
@@ -2907,6 +4584,8 @@ async function configure(action,args){
   const restartLabel=data.caps?.lnd?'Restart LND':'Restart CLN';
   modal(restart?restartLabel+'?':'Review setting',restart?
   '<p>All channels will disconnect temporarily. Pending startup settings will take effect. In-flight payments may time out or trigger an on-chain close. LND may require wallet unlock.</p>'+line('Changes',esc(t.changes.join(', ')||'None'))+
+  (t.channel_warnings?.length?'<div role="alert" class="channel-warning"><strong>Channel activity detected. Waiting is safer.</strong>'+
+    t.channel_warnings.map(c=>line(esc(c.name),esc(c.state)+(c.htlcs?' · '+num(c.htlcs)+' HTLCs':'')+(c.funding?' · funding in progress':''))).join('')+'</div>':'')+
   '<label class="field">Type RESTART<input id="confirmRestart" required pattern="RESTART" autocomplete="off"></label>':
   (t.action==='plugin'?line('Plugin',esc(t.key))+line('Next start',t.enabled?'Enabled':'Disabled')+
    Object.entries(t.fields).filter(([k,v])=>v!==null&&v!=='').map(([k,v])=>line(esc(pluginLabel(k)),display(v))).join(''):
@@ -2941,3 +4620,204 @@ async function configure(action,args){
  * SOFTWARE. Minified from qrcode.js with terser 5.39.0 -c -m.
  */
 var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],f={},c=function(t,r){o=function(t){for(var r=new Array(t),e=0;e<t;e+=1){r[e]=new Array(t);for(var n=0;n<t;n+=1)r[e][n]=null}return r}(i=4*e+17),l(0,0),l(i-7,0),l(0,i-7),s(),h(),d(t,r),e>=7&&v(t),null==a&&(a=p(e,n,u)),w(a,r)},l=function(t,r){for(var e=-1;e<=7;e+=1)if(!(t+e<=-1||i<=t+e))for(var n=-1;n<=7;n+=1)r+n<=-1||i<=r+n||(o[t+e][r+n]=0<=e&&e<=6&&(0==n||6==n)||0<=n&&n<=6&&(0==e||6==e)||2<=e&&e<=4&&2<=n&&n<=4)},h=function(){for(var t=8;t<i-8;t+=1)null==o[t][6]&&(o[t][6]=t%2==0);for(var r=8;r<i-8;r+=1)null==o[6][r]&&(o[6][r]=r%2==0)},s=function(){for(var t=B.getPatternPosition(e),r=0;r<t.length;r+=1)for(var n=0;n<t.length;n+=1){var i=t[r],a=t[n];if(null==o[i][a])for(var u=-2;u<=2;u+=1)for(var f=-2;f<=2;f+=1)o[i+u][a+f]=-2==u||2==u||-2==f||2==f||0==u&&0==f}},v=function(t){for(var r=B.getBCHTypeNumber(e),n=0;n<18;n+=1){var a=!t&&1==(r>>n&1);o[Math.floor(n/3)][n%3+i-8-3]=a}for(n=0;n<18;n+=1){a=!t&&1==(r>>n&1);o[n%3+i-8-3][Math.floor(n/3)]=a}},d=function(t,r){for(var e=n<<3|r,a=B.getBCHTypeInfo(e),u=0;u<15;u+=1){var f=!t&&1==(a>>u&1);u<6?o[u][8]=f:u<8?o[u+1][8]=f:o[i-15+u][8]=f}for(u=0;u<15;u+=1){f=!t&&1==(a>>u&1);u<8?o[8][i-u-1]=f:u<9?o[8][15-u-1+1]=f:o[8][15-u-1]=f}o[i-8][8]=!t},w=function(t,r){for(var e=-1,n=i-1,a=7,u=0,f=B.getMaskFunction(r),c=i-1;c>0;c-=2)for(6==c&&(c-=1);;){for(var g=0;g<2;g+=1)if(null==o[n][c-g]){var l=!1;u<t.length&&(l=1==(t[u]>>>a&1)),f(n,c-g)&&(l=!l),o[n][c-g]=l,-1==(a-=1)&&(u+=1,a=7)}if((n+=e)<0||i<=n){n-=e,e=-e;break}}},p=function(t,r,e){for(var n=A.getRSBlocks(t,r),o=b(),i=0;i<e.length;i+=1){var a=e[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var u=0;for(i=0;i<n.length;i+=1)u+=n[i].dataCount;if(o.getLengthInBits()>8*u)throw"code length overflow. ("+o.getLengthInBits()+">"+8*u+")";for(o.getLengthInBits()+4<=8*u&&o.put(0,4);o.getLengthInBits()%8!=0;)o.putBit(!1);for(;!(o.getLengthInBits()>=8*u||(o.put(236,8),o.getLengthInBits()>=8*u));)o.put(17,8);return function(t,r){for(var e=0,n=0,o=0,i=new Array(r.length),a=new Array(r.length),u=0;u<r.length;u+=1){var f=r[u].dataCount,c=r[u].totalCount-f;n=Math.max(n,f),o=Math.max(o,c),i[u]=new Array(f);for(var g=0;g<i[u].length;g+=1)i[u][g]=255&t.getBuffer()[g+e];e+=f;var l=B.getErrorCorrectPolynomial(c),h=k(i[u],l.getLength()-1).mod(l);for(a[u]=new Array(l.getLength()-1),g=0;g<a[u].length;g+=1){var s=g+h.getLength()-a[u].length;a[u][g]=s>=0?h.getAt(s):0}}var v=0;for(g=0;g<r.length;g+=1)v+=r[g].totalCount;var d=new Array(v),w=0;for(g=0;g<n;g+=1)for(u=0;u<r.length;u+=1)g<i[u].length&&(d[w]=i[u][g],w+=1);for(g=0;g<o;g+=1)for(u=0;u<r.length;u+=1)g<a[u].length&&(d[w]=a[u][g],w+=1);return d}(o,n)};f.addData=function(t,r){var e=null;switch(r=r||"Byte"){case"Numeric":e=M(t);break;case"Alphanumeric":e=x(t);break;case"Byte":e=m(t);break;case"Kanji":e=L(t);break;default:throw"mode:"+r}u.push(e),a=null},f.isDark=function(t,r){if(t<0||i<=t||r<0||i<=r)throw t+","+r;return o[t][r]},f.getModuleCount=function(){return i},f.make=function(){if(e<1){for(var t=1;t<40;t++){for(var r=A.getRSBlocks(t,n),o=b(),i=0;i<u.length;i++){var a=u[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var g=0;for(i=0;i<r.length;i++)g+=r[i].dataCount;if(o.getLengthInBits()<=8*g)break}e=t}c(!1,function(){for(var t=0,r=0,e=0;e<8;e+=1){c(!0,e);var n=B.getLostPoint(f);(0==e||t>n)&&(t=n,r=e)}return r}())},f.createTableTag=function(t,r){t=t||2;var e="";e+='<table style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: "+(r=void 0===r?4*t:r)+"px;",e+='">',e+="<tbody>";for(var n=0;n<f.getModuleCount();n+=1){e+="<tr>";for(var o=0;o<f.getModuleCount();o+=1)e+='<td style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: 0px;",e+=" width: "+t+"px;",e+=" height: "+t+"px;",e+=" background-color: ",e+=f.isDark(n,o)?"#000000":"#ffffff",e+=";",e+='"/>';e+="</tr>"}return e+="</tbody>",e+="</table>"},f.createSvgTag=function(t,r,e,n){var o={};"object"==typeof arguments[0]&&(t=(o=arguments[0]).cellSize,r=o.margin,e=o.alt,n=o.title),t=t||2,r=void 0===r?4*t:r,(e="string"==typeof e?{text:e}:e||{}).text=e.text||null,e.id=e.text?e.id||"qrcode-description":null,(n="string"==typeof n?{text:n}:n||{}).text=n.text||null,n.id=n.text?n.id||"qrcode-title":null;var i,a,u,c,g=f.getModuleCount()*t+2*r,l="";for(c="l"+t+",0 0,"+t+" -"+t+",0 0,-"+t+"z ",l+='<svg version="1.1" xmlns="http://www.w3.org/2000/svg"',l+=o.scalable?"":' width="'+g+'px" height="'+g+'px"',l+=' viewBox="0 0 '+g+" "+g+'" ',l+=' preserveAspectRatio="xMinYMin meet"',l+=n.text||e.text?' role="img" aria-labelledby="'+y([n.id,e.id].join(" ").trim())+'"':"",l+=">",l+=n.text?'<title id="'+y(n.id)+'">'+y(n.text)+"</title>":"",l+=e.text?'<description id="'+y(e.id)+'">'+y(e.text)+"</description>":"",l+='<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>',l+='<path d="',a=0;a<f.getModuleCount();a+=1)for(u=a*t+r,i=0;i<f.getModuleCount();i+=1)f.isDark(a,i)&&(l+="M"+(i*t+r)+","+u+c);return l+='" stroke="transparent" fill="black"/>',l+="</svg>"},f.createDataURL=function(t,r){t=t||2,r=void 0===r?4*t:r;var e=f.getModuleCount()*t+2*r,n=r,o=e-r;return I(e,e,(function(r,e){if(n<=r&&r<o&&n<=e&&e<o){var i=Math.floor((r-n)/t),a=Math.floor((e-n)/t);return f.isDark(a,i)?0:1}return 1}))},f.createImgTag=function(t,r,e){t=t||2,r=void 0===r?4*t:r;var n=f.getModuleCount()*t+2*r,o="";return o+="<img",o+=' src="',o+=f.createDataURL(t,r),o+='"',o+=' width="',o+=n,o+='"',o+=' height="',o+=n,o+='"',e&&(o+=' alt="',o+=y(e),o+='"'),o+="/>"};var y=function(t){for(var r="",e=0;e<t.length;e+=1){var n=t.charAt(e);switch(n){case"<":r+="&lt;";break;case">":r+="&gt;";break;case"&":r+="&amp;";break;case'"':r+="&quot;";break;default:r+=n}}return r};return f.createASCII=function(t,r){if((t=t||1)<2)return function(t){t=void 0===t?2:t;var r,e,n,o,i,a=1*f.getModuleCount()+2*t,u=t,c=a-t,g={"██":"█","█ ":"▀"," █":"▄","  ":" "},l={"██":"▀","█ ":"▀"," █":" ","  ":" "},h="";for(r=0;r<a;r+=2){for(n=Math.floor((r-u)/1),o=Math.floor((r+1-u)/1),e=0;e<a;e+=1)i="█",u<=e&&e<c&&u<=r&&r<c&&f.isDark(n,Math.floor((e-u)/1))&&(i=" "),u<=e&&e<c&&u<=r+1&&r+1<c&&f.isDark(o,Math.floor((e-u)/1))?i+=" ":i+="█",h+=t<1&&r+1>=c?l[i]:g[i];h+="\n"}return a%2&&t>0?h.substring(0,h.length-a-1)+Array(a+1).join("▀"):h.substring(0,h.length-1)}(r);t-=1,r=void 0===r?2*t:r;var e,n,o,i,a=f.getModuleCount()*t+2*r,u=r,c=a-r,g=Array(t+1).join("██"),l=Array(t+1).join("  "),h="",s="";for(e=0;e<a;e+=1){for(o=Math.floor((e-u)/t),s="",n=0;n<a;n+=1)i=1,u<=n&&n<c&&u<=e&&e<c&&f.isDark(o,Math.floor((n-u)/t))&&(i=0),s+=i?g:l;for(o=0;o<t;o+=1)h+=s+"\n"}return h.substring(0,h.length-1)},f.renderTo2dContext=function(t,r){r=r||2;for(var e=f.getModuleCount(),n=0;n<e;n++)for(var o=0;o<e;o++)t.fillStyle=f.isDark(n,o)?"black":"white",t.fillRect(n*r,o*r,r,r)},f};t.stringToBytes=(t.stringToBytesFuncs={default:function(t){for(var r=[],e=0;e<t.length;e+=1){var n=t.charCodeAt(e);r.push(255&n)}return r}}).default,t.createStringToBytes=function(t,r){var e=function(){for(var e=S(t),n=function(){var t=e.read();if(-1==t)throw"eof";return t},o=0,i={};;){var a=e.read();if(-1==a)break;var u=n(),f=n()<<8|n();i[String.fromCharCode(a<<8|u)]=f,o+=1}if(o!=r)throw o+" != "+r;return i}(),n="?".charCodeAt(0);return function(t){for(var r=[],o=0;o<t.length;o+=1){var i=t.charCodeAt(o);if(i<128)r.push(i);else{var a=e[t.charAt(o)];"number"==typeof a?(255&a)==a?r.push(a):(r.push(a>>>8),r.push(255&a)):r.push(n)}}return r}};var r,e,n,o,i,a=1,u=2,f=4,c=8,g={L:1,M:0,Q:3,H:2},l=0,h=1,s=2,v=3,d=4,w=5,p=6,y=7,B=(r=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]],e=1335,n=7973,i=function(t){for(var r=0;0!=t;)r+=1,t>>>=1;return r},(o={}).getBCHTypeInfo=function(t){for(var r=t<<10;i(r)-i(e)>=0;)r^=e<<i(r)-i(e);return 21522^(t<<10|r)},o.getBCHTypeNumber=function(t){for(var r=t<<12;i(r)-i(n)>=0;)r^=n<<i(r)-i(n);return t<<12|r},o.getPatternPosition=function(t){return r[t-1]},o.getMaskFunction=function(t){switch(t){case l:return function(t,r){return(t+r)%2==0};case h:return function(t,r){return t%2==0};case s:return function(t,r){return r%3==0};case v:return function(t,r){return(t+r)%3==0};case d:return function(t,r){return(Math.floor(t/2)+Math.floor(r/3))%2==0};case w:return function(t,r){return t*r%2+t*r%3==0};case p:return function(t,r){return(t*r%2+t*r%3)%2==0};case y:return function(t,r){return(t*r%3+(t+r)%2)%2==0};default:throw"bad maskPattern:"+t}},o.getErrorCorrectPolynomial=function(t){for(var r=k([1],0),e=0;e<t;e+=1)r=r.multiply(k([1,C.gexp(e)],0));return r},o.getLengthInBits=function(t,r){if(1<=r&&r<10)switch(t){case a:return 10;case u:return 9;case f:case c:return 8;default:throw"mode:"+t}else if(r<27)switch(t){case a:return 12;case u:return 11;case f:return 16;case c:return 10;default:throw"mode:"+t}else{if(!(r<41))throw"type:"+r;switch(t){case a:return 14;case u:return 13;case f:return 16;case c:return 12;default:throw"mode:"+t}}},o.getLostPoint=function(t){for(var r=t.getModuleCount(),e=0,n=0;n<r;n+=1)for(var o=0;o<r;o+=1){for(var i=0,a=t.isDark(n,o),u=-1;u<=1;u+=1)if(!(n+u<0||r<=n+u))for(var f=-1;f<=1;f+=1)o+f<0||r<=o+f||0==u&&0==f||a==t.isDark(n+u,o+f)&&(i+=1);i>5&&(e+=3+i-5)}for(n=0;n<r-1;n+=1)for(o=0;o<r-1;o+=1){var c=0;t.isDark(n,o)&&(c+=1),t.isDark(n+1,o)&&(c+=1),t.isDark(n,o+1)&&(c+=1),t.isDark(n+1,o+1)&&(c+=1),0!=c&&4!=c||(e+=3)}for(n=0;n<r;n+=1)for(o=0;o<r-6;o+=1)t.isDark(n,o)&&!t.isDark(n,o+1)&&t.isDark(n,o+2)&&t.isDark(n,o+3)&&t.isDark(n,o+4)&&!t.isDark(n,o+5)&&t.isDark(n,o+6)&&(e+=40);for(o=0;o<r;o+=1)for(n=0;n<r-6;n+=1)t.isDark(n,o)&&!t.isDark(n+1,o)&&t.isDark(n+2,o)&&t.isDark(n+3,o)&&t.isDark(n+4,o)&&!t.isDark(n+5,o)&&t.isDark(n+6,o)&&(e+=40);var g=0;for(o=0;o<r;o+=1)for(n=0;n<r;n+=1)t.isDark(n,o)&&(g+=1);return e+=Math.abs(100*g/r/r-50)/5*10},o),C=function(){for(var t=new Array(256),r=new Array(256),e=0;e<8;e+=1)t[e]=1<<e;for(e=8;e<256;e+=1)t[e]=t[e-4]^t[e-5]^t[e-6]^t[e-8];for(e=0;e<255;e+=1)r[t[e]]=e;var n={glog:function(t){if(t<1)throw"glog("+t+")";return r[t]},gexp:function(r){for(;r<0;)r+=255;for(;r>=256;)r-=255;return t[r]}};return n}();function k(t,r){if(void 0===t.length)throw t.length+"/"+r;var e=function(){for(var e=0;e<t.length&&0==t[e];)e+=1;for(var n=new Array(t.length-e+r),o=0;o<t.length-e;o+=1)n[o]=t[o+e];return n}(),n={getAt:function(t){return e[t]},getLength:function(){return e.length},multiply:function(t){for(var r=new Array(n.getLength()+t.getLength()-1),e=0;e<n.getLength();e+=1)for(var o=0;o<t.getLength();o+=1)r[e+o]^=C.gexp(C.glog(n.getAt(e))+C.glog(t.getAt(o)));return k(r,0)},mod:function(t){if(n.getLength()-t.getLength()<0)return n;for(var r=C.glog(n.getAt(0))-C.glog(t.getAt(0)),e=new Array(n.getLength()),o=0;o<n.getLength();o+=1)e[o]=n.getAt(o);for(o=0;o<t.getLength();o+=1)e[o]^=C.gexp(C.glog(t.getAt(o))+r);return k(e,0).mod(t)}};return n}var A=function(){var t=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]],r=function(t,r){var e={};return e.totalCount=t,e.dataCount=r,e},e={};return e.getRSBlocks=function(e,n){var o=function(r,e){switch(e){case g.L:return t[4*(r-1)+0];case g.M:return t[4*(r-1)+1];case g.Q:return t[4*(r-1)+2];case g.H:return t[4*(r-1)+3];default:return}}(e,n);if(void 0===o)throw"bad rs block @ typeNumber:"+e+"/errorCorrectionLevel:"+n;for(var i=o.length/3,a=[],u=0;u<i;u+=1)for(var f=o[3*u+0],c=o[3*u+1],l=o[3*u+2],h=0;h<f;h+=1)a.push(r(c,l));return a},e}(),b=function(){var t=[],r=0,e={getBuffer:function(){return t},getAt:function(r){var e=Math.floor(r/8);return 1==(t[e]>>>7-r%8&1)},put:function(t,r){for(var n=0;n<r;n+=1)e.putBit(1==(t>>>r-n-1&1))},getLengthInBits:function(){return r},putBit:function(e){var n=Math.floor(r/8);t.length<=n&&t.push(0),e&&(t[n]|=128>>>r%8),r+=1}};return e},M=function(t){var r=a,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+2<r.length;)t.put(o(r.substring(n,n+3)),10),n+=3;n<r.length&&(r.length-n==1?t.put(o(r.substring(n,n+1)),4):r.length-n==2&&t.put(o(r.substring(n,n+2)),7))}},o=function(t){for(var r=0,e=0;e<t.length;e+=1)r=10*r+i(t.charAt(e));return r},i=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);throw"illegal char :"+t};return n},x=function(t){var r=u,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+1<r.length;)t.put(45*o(r.charAt(n))+o(r.charAt(n+1)),11),n+=2;n<r.length&&t.put(o(r.charAt(n)),6)}},o=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);if("A"<=t&&t<="Z")return t.charCodeAt(0)-"A".charCodeAt(0)+10;switch(t){case" ":return 36;case"$":return 37;case"%":return 38;case"*":return 39;case"+":return 40;case"-":return 41;case".":return 42;case"/":return 43;case":":return 44;default:throw"illegal char :"+t}};return n},m=function(r){var e=f,n=t.stringToBytes(r),o={getMode:function(){return e},getLength:function(t){return n.length},write:function(t){for(var r=0;r<n.length;r+=1)t.put(n[r],8)}};return o},L=function(r){var e=c,n=t.stringToBytesFuncs.SJIS;if(!n)throw"sjis not supported.";!function(){var t=n("友");if(2!=t.length||38726!=(t[0]<<8|t[1]))throw"sjis not supported."}();var o=n(r),i={getMode:function(){return e},getLength:function(t){return~~(o.length/2)},write:function(t){for(var r=o,e=0;e+1<r.length;){var n=(255&r[e])<<8|255&r[e+1];if(33088<=n&&n<=40956)n-=33088;else{if(!(57408<=n&&n<=60351))throw"illegal char at "+(e+1)+"/"+n;n-=49472}n=192*(n>>>8&255)+(255&n),t.put(n,13),e+=2}if(e<r.length)throw"illegal char at "+(e+1)}};return i},D=function(){var t=[],r={writeByte:function(r){t.push(255&r)},writeShort:function(t){r.writeByte(t),r.writeByte(t>>>8)},writeBytes:function(t,e,n){e=e||0,n=n||t.length;for(var o=0;o<n;o+=1)r.writeByte(t[o+e])},writeString:function(t){for(var e=0;e<t.length;e+=1)r.writeByte(t.charCodeAt(e))},toByteArray:function(){return t},toString:function(){var r="";r+="[";for(var e=0;e<t.length;e+=1)e>0&&(r+=","),r+=t[e];return r+="]"}};return r},S=function(t){var r=t,e=0,n=0,o=0,i={read:function(){for(;o<8;){if(e>=r.length){if(0==o)return-1;throw"unexpected end of file./"+o}var t=r.charAt(e);if(e+=1,"="==t)return o=0,-1;t.match(/^\s$/)||(n=n<<6|a(t.charCodeAt(0)),o+=6)}var i=n>>>o-8&255;return o-=8,i}},a=function(t){if(65<=t&&t<=90)return t-65;if(97<=t&&t<=122)return t-97+26;if(48<=t&&t<=57)return t-48+52;if(43==t)return 62;if(47==t)return 63;throw"c:"+t};return i},I=function(t,r,e){for(var n=function(t,r){var e=t,n=r,o=new Array(t*r),i={setPixel:function(t,r,n){o[r*e+t]=n},write:function(t){t.writeString("GIF87a"),t.writeShort(e),t.writeShort(n),t.writeByte(128),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(255),t.writeByte(255),t.writeByte(255),t.writeString(","),t.writeShort(0),t.writeShort(0),t.writeShort(e),t.writeShort(n),t.writeByte(0);var r=a(2);t.writeByte(2);for(var o=0;r.length-o>255;)t.writeByte(255),t.writeBytes(r,o,255),o+=255;t.writeByte(r.length-o),t.writeBytes(r,o,r.length-o),t.writeByte(0),t.writeString(";")}},a=function(t){for(var r=1<<t,e=1+(1<<t),n=t+1,i=u(),a=0;a<r;a+=1)i.add(String.fromCharCode(a));i.add(String.fromCharCode(r)),i.add(String.fromCharCode(e));var f,c,g,l=D(),h=(f=l,c=0,g=0,{write:function(t,r){if(t>>>r!=0)throw"length over";for(;c+r>=8;)f.writeByte(255&(t<<c|g)),r-=8-c,t>>>=8-c,g=0,c=0;g|=t<<c,c+=r},flush:function(){c>0&&f.writeByte(g)}});h.write(r,n);var s=0,v=String.fromCharCode(o[s]);for(s+=1;s<o.length;){var d=String.fromCharCode(o[s]);s+=1,i.contains(v+d)?v+=d:(h.write(i.indexOf(v),n),i.size()<4095&&(i.size()==1<<n&&(n+=1),i.add(v+d)),v=d)}return h.write(i.indexOf(v),n),h.write(e,n),h.flush(),l.toByteArray()},u=function(){var t={},r=0,e={add:function(n){if(e.contains(n))throw"dup key:"+n;t[n]=r,r+=1},size:function(){return r},indexOf:function(r){return t[r]},contains:function(r){return void 0!==t[r]}};return e};return i}(t,r),o=0;o<r;o+=1)for(var i=0;i<t;i+=1)n.setPixel(i,o,e(i,o));var a=D();n.write(a);for(var u=function(){var t=0,r=0,e=0,n="",o={},i=function(t){n+=String.fromCharCode(a(63&t))},a=function(t){if(t<0);else{if(t<26)return 65+t;if(t<52)return t-26+97;if(t<62)return t-52+48;if(62==t)return 43;if(63==t)return 47}throw"n:"+t};return o.writeByte=function(n){for(t=t<<8|255&n,r+=8,e+=1;r>=6;)i(t>>>r-6),r-=6},o.flush=function(){if(r>0&&(i(t<<6-r),t=0,r=0),e%3!=0)for(var o=3-e%3,a=0;a<o;a+=1)n+="="},o.toString=function(){return n},o}(),f=a.toByteArray(),c=0;c<f.length;c+=1)u.writeByte(f[c]);return u.flush(),"data:image/gif;base64,"+u};return t}();qrcode.stringToBytesFuncs["UTF-8"]=function(t){return function(t){for(var r=[],e=0;e<t.length;e++){var n=t.charCodeAt(e);n<128?r.push(n):n<2048?r.push(192|n>>6,128|63&n):n<55296||n>=57344?r.push(224|n>>12,128|n>>6&63,128|63&n):(e++,n=65536+((1023&n)<<10|1023&t.charCodeAt(e)),r.push(240|n>>18,128|n>>12&63,128|n>>6&63,128|63&n))}return r}(t)},function(t){"function"==typeof define&&define.amd?define([],t):"object"==typeof exports&&(module.exports=t())}((function(){return qrcode}));
+
+// Both strategy editors stay local until the operator explicitly saves a draft.
+;(()=>{
+ const labels={hours:'Review interval (hours)',cooldown:'Channel cooldown (hours)',low:'Minimum base (msat)',high:'Maximum base (msat)',floor:'Minimum ppm',ceiling:'Maximum ppm',batch:'Channels per batch',amount:'Transfer cap (sat)',rate:'Maximum ppm',fee:'Fee cap per cycle (msat)',daily:'Rolling 24 h cap (msat)'};
+ const btn=(key,text)=>`<button type="button" data-do="${key}">${text}</button>`;
+ const block=(key,title,editable=false)=>`<div class="formulaBlock"><div class="formulaBar"><strong>${title}</strong>${btn('copy','Copy')}</div><textarea aria-label="${title}" spellcheck="false" data-key="${key}" ${editable?'':'readonly'}></textarea></div>`;
+ const json=x=>JSON.stringify(x,null,2);
+ const time=t=>t?new Date(t*1000).toLocaleString():'Off';
+ async function copy(b,field){
+  try{await navigator.clipboard.writeText(field.value);b.textContent='Copied'}
+  catch{field.focus();field.select();b.textContent=document.execCommand('copy')?'Copied':'Press Ctrl+C'}
+  setTimeout(()=>b.textContent='Copy',2000);
+ }
+ function mount(kind){
+  const fees=kind==='fees', title=fees?'Fees':'Rebalance';
+  const panel=document.createElement('details');
+  panel.className='panel strategyPanel';
+  panel.id='custom'+title;
+  panel.innerHTML=`<summary>Custom ${title} (Advanced) <small>Beta · Open to check schedule</small></summary><p role="status"></p><div class="strategyWorkspace"></div>`;
+  if(fees)$('autoFees').append(panel);else $('autoForm').after(panel);
+  const workspace=panel.lastElementChild,msg=panel.querySelector('p');
+  const get=k=>workspace.querySelector('[data-key="'+k+'"]');
+  const button=k=>workspace.querySelector('[data-do="'+k+'"]');
+  const expose=document.createElement('button');
+  expose.type='button';expose.className='small';expose.textContent='Expose formula';
+  $(fees?'feesBody':'simpleBody').prepend(expose);
+  let node,state,review,pending=false,epoch=0;
+  async function request(operation,extra={}){
+   const owner=node;
+   if(!owner||owner!==data?.node)throw Error('Node changed. Reopen this page.');
+   const result=await call('strategy',{operation,node:owner,kind,...extra});
+   if(owner!==data?.node)throw Error('Node changed.');
+   return result;
+  }
+  function options(channels){
+   return channels.map(c=>`<option value="${esc(c.id)}">${esc(c.alias||c.peer)} · ${esc(c.scid||c.id)}</option>`).join('');
+  }
+  function invalidate(){
+   epoch++;review=null;
+   button('run').disabled=button('enable').disabled=true;
+   get('results').replaceChildren();
+   get('analysis').value='';
+   get('simulation').value='';
+   msg.textContent='Draft only. Save and preview before running.';
+  }
+  function config(){
+   const cfg={name:get('name').value.trim(),source:get('source').value,clock:get('clock').value,
+    scope:get('all').checked?'all':Array.from(get('scope').selectedOptions,x=>x.value)};
+   for(const k of Object.keys(state.fields))cfg[k]=get(k).valueAsNumber;
+   return cfg;
+  }
+  function fill(cfg){
+   for(const k of ['name','source','clock',...Object.keys(state.fields)])get(k).value=cfg[k]??'';
+   get('all').checked=cfg.scope==='all';
+   get('scope').disabled=get('all').checked;
+   for(const o of get('scope').options)o.selected=Array.isArray(cfg.scope)&&cfg.scope.includes(o.value);
+   get('saved').value=cfg.name;
+   invalidate();
+  }
+  function render(z){
+   state=z;review=null;
+   const locked=z.enabled||z.queue;
+   panel.querySelector('small').textContent='Beta · '+(locked?(z.enabled?'On':'Batch running'):'Off');
+   workspace.innerHTML=`
+    <div class="formulaBar"><strong>${esc(z.current||'No saved strategy')} · Next review ${time(z.due)} · ${z.queue} queued</strong>
+    ${btn('reload','Reload saved')}${btn('pause','Pause and clear queue')}</div>
+    <p>${fees?'Updates one eligible channel at a time. Simple Fees exclusions and zero-fee protection apply. Custom bounds are independent.':'One circular payment per review. Zeus reserves the full cycle fee cap for 24 hours, including failed attempts. A route is checked at execution.'} Fixed schedules skip missed intervals. Sequential schedules wait after completion.</p>
+    <div class="strategyGrid"><div>
+    <label class="field">Saved strategies<select data-key="saved"><option value="">New strategy</option>${Object.keys(z.library).map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select></label>
+    <div class="formulaBar"><label class="field">Strategy name<input maxlength="48" data-key="name"></label>${btn('copyName','Copy')}</div>
+    ${block('source','Formula',true)}
+    <div class="formulaBar">${btn('reset','Reset formula to default')}${btn('delete','Delete saved')}</div>
+    <details><summary>Variables and AI instructions</summary>${block('guide','Instructions for AI')}${block('variables','Variable reference')}</details>
+    <details><summary>Import or export</summary><p>Exports omit channel IDs. Import opens a draft with no channels selected.</p>
+    ${block('transfer','Strategy JSON',true)}<div class="formulaBar">${btn('export','Export draft')}${btn('import','Import draft')}</div></details>
+    </div><div>
+    <div class="strategyFields"><label class="field">Schedule<select data-key="clock"><option value="sequential">Sequential</option><option value="fixed">Fixed</option></select></label>
+    ${Object.entries(z.fields).map(([k,[,a,b]])=>`<label class="field">${labels[k]}<input data-key="${k}" type="number" min="${a}" max="${b}" step="1"></label>`).join('')}</div>
+    <label><input type="checkbox" data-key="all"> All eligible channels, including future channels</label>
+    <label class="field">Selected channels · Ctrl or Cmd for multiple<select multiple size="6" data-key="scope">${options(data.channels)}</select></label>
+    </div></div>
+    <div class="formulaBar">${btn('preview','Preview')}${btn('save','Save draft')}${btn('run','Run once')}${btn('enable','Enable schedule')}</div>
+    <div data-key="results"></div>
+    <details><summary>Calculation trace</summary>${block('analysis','Inputs, intermediate values and limits')}</details>
+    <details><summary>Historical comparison</summary>
+    <p>Hourly observations only. ${fees?'Reprices observed forwards in the remainder of each sampled hour at unchanged volume.':'Shows possible single-channel target gaps and fees at the cap without matching a route.'} Ignores cooldowns and behavioral changes. Missing observations are skipped. Amounts and costs in sat.</p>
+    <div class="formulaBar"><label class="field">Channel<select data-key="channel">${options(data.channels)}</select></label>
+    <label class="field">Days<input data-key="days" type="number" min="1" max="180" value="7"></label>${btn('replay','Compare draft and saved')}</div>
+    ${block('simulation','Historical estimates')}</details>
+    <details><summary>Recent activity</summary>${block('log','Strategy log')}</details>`;
+   const reference=Object.entries({...z.variables,...z.series}).map(([k,v])=>k+' — '+v).join('\n');
+   get('variables').value=reference;
+   get('guide').value='Write a Zeus '+title+' formula. Return only plain assignments.\n'+z.guide+'\nExample\n'+z.defaults.source+'\n'+reference;
+   get('log').value=z.log.map(([at,n,m,c,r])=>[time(at),n,m,r,c?c+' msat reserved':''].filter(Boolean).join(' · ')).join('\n')||'No recorded cycles.';
+   fill(z.library[z.current]||z.defaults);
+   button('pause').disabled=!locked;
+   button('save').disabled=button('delete').disabled=!!locked;
+   msg.textContent=locked?'Pause before changing the saved strategy.':'Automation off. Saving does not enable execution.';
+  }
+  function show(result){
+   review=result;
+   get('results').innerHTML=`<p>${result.actions.length} proposed · ${result.ready?'Node ready':'Node busy or unsynchronized'}</p><div class="strategyScroll"><table><thead><tr><th>Channel</th><th>${fees?'Base msat / ppm':'Room sat (+send, −receive) / ppm cap'}</th><th>Decision</th></tr></thead><tbody>${result.rows.map((r,i)=>{
+    const selected=result.actions.some(a=>a.ids?.includes(r.id)||a.source===r.id||a.dest===r.id);
+    return `<tr><td>${btn('trace'+i,esc(r.alias))}</td><td>${r.result?.join(' / ')||'—'}</td><td>${esc(r.reason||(selected?'Selected':'Standby'))}</td></tr>`;
+   }).join('')}</tbody></table></div>`;
+   get('analysis').value=json(result.actions);
+   const saved=state.library[config().name];
+   const same=saved&&Object.keys(saved).every(k=>json(saved[k])===json(config()[k]));
+   button('enable').disabled=!!(state.enabled||state.queue||!result.ready||!same);
+   button('run').disabled=button('enable').disabled||!result.actions.length;
+   msg.textContent=same?'Preview only. Select a channel to inspect its calculation.':'Unsaved preview. Save and preview again to execute.';
+  }
+  async function act(key){
+   if(pending){
+    if(key==='pause'){try{await request('pause');msg.textContent='Paused. Reload saved settings to check the last operation.'}catch(e){msg.textContent=e.message}}
+    return;
+   }
+   pending=true;
+   try{
+    if(key==='reload'){
+     node=data.node;
+     render(await request('status'));return;
+    }
+    const cfg=config();
+    if(key==='reset'){get('source').value=state.defaults.source;invalidate();return}
+    if(key==='export'){get('transfer').value=json({kind,config:{...cfg,scope:[]}});return}
+    if(key==='import'){
+     const x=JSON.parse(get('transfer').value);
+     if(x.kind!==kind||typeof x.config?.source!=='string')throw Error('Check strategy type and formula.');
+     fill({...state.defaults,...x.config,scope:[]});return;
+    }
+    if(key.startsWith('trace')){
+     get('analysis').value=json(review.rows[Number(key.slice(5))]);
+     get('analysis').closest('details').open=true;return;
+    }
+    if(key==='pause'){await request(key);render(await request('status'));return}
+    if(key==='replay'){
+     const params={channel:get('channel').value,days:get('days').valueAsNumber};
+     const draft=await request(key,{...params,config:cfg});
+     const saved=state.library[cfg.name];
+     get('simulation').value=json({draft,saved:saved?await request(key,{...params,config:saved}):null});return;
+    }
+    if(key==='preview'){invalidate();const stamp=epoch,r=await request(key,{config:cfg});if(epoch===stamp)show(r);return}
+    if(key==='delete'&&!confirm('Delete '+cfg.name+'?'))return;
+    if(key==='save'&&Object.hasOwn(state.library,cfg.name)&&!confirm('Replace saved strategy '+cfg.name+'?'))return;
+    const execute=['run','enable'].includes(key);
+    if(execute&&!confirm((key==='run'?'Run once now?':'Enable recurring execution? First review after '+cfg.hours+' h.')+' '+(fees?'Publish real fees on up to '+cfg.batch+' channels per batch.':'Send a real circular payment up to '+cfg.amount+' sat per cycle. Fee cap '+cfg.fee+' msat, rolling cap '+cfg.daily+' msat.')+' '+(cfg.scope==='all'?'Includes future eligible channels.':cfg.scope.length+' selected channels.')))return;
+    if(execute)button('pause').disabled=false;
+    render(await request(key,{config:cfg,revision:state.revision,confirm:execute,token:review?.token,at:review?.at}));
+    if(key==='run')msg.textContent=get('log').value.split('\n')[0];
+   }catch(e){msg.textContent=e.message;if(review){review=null;button('run').disabled=button('enable').disabled=true}}
+   finally{pending=false}
+  }
+  workspace.oninput=e=>{
+   if(['channel','days','transfer'].includes(e.target.dataset.key))return;
+   if(e.target===get('saved'))fill(state.library[e.target.value]||state.defaults);
+   else{get('scope').disabled=get('all').checked;invalidate()}
+  };
+  workspace.onclick=e=>{
+   const b=e.target.closest('button');if(!b)return;
+   if(b.dataset.do==='copy')return copy(b,b.closest('.formulaBlock').querySelector('textarea'));
+   if(b.dataset.do==='copyName')return copy(b,get('name'));
+   act(b.dataset.do);
+  };
+  panel.ontoggle=()=>{if(panel.open&&(!state||node!==data.node))act('reload')};
+  expose.onclick=async()=>{
+   expose.disabled=true;
+   try{
+    node=data.node;
+    const z=await request('status');
+    const result=await request('preview',{config:{...z.defaults,scope:'all'}});
+    const dialog=document.createElement('dialog');
+    dialog.className='formulaDialog';
+    dialog.innerHTML=`<div class="formulaBar"><strong>Simple ${title} · saved settings</strong>${btn('close','Close')}</div>
+    <label class="field">Channel<select>${options(result.rows)}</select></label>
+    ${block('steps','Calculation')}${block('values','Channel inputs and results')}${block('template','Custom starting formula')}
+    ${btn('use','Open in Custom '+title)}`;
+    document.body.append(dialog);
+    dialog.onclose=()=>dialog.remove();
+    const [steps,values,template]=dialog.querySelectorAll('textarea'),select=dialog.querySelector('select');
+    steps.value=(fees?
+     'Sizes = capacity × 0.1%, 1%, 10%, rounded down to sat. Compare other nodes forwarding into this peer.\nEffective ppm = (base_msat + floor(sat × ppm / 1000)) × 1000 / sat.\nWeight = (capacity − payment) / √capacity. Require 3 sources and 2 effective sources at two sizes.\nFit integer fees minimizing Σ((effective − target)/(1 + target))². P0 uses minima. P100 targets highest + 1 ppm. Compensation fits inside bounds. Otherwise clamp independently. Movement limits apply when enabled.':
+     'Auto target = round(100 × eligible local / capacity), clamped inside the band. Manual uses the saved target.\nDelta = local − capacity × target. Room = min(abs(delta), spendable or receivable), reduced to 95% for auto target. At least one endpoint must be outside the band.\nAutomatic budget = ceil(estimated fee × (1 + margin / 100)). Custom uses separate hard limits and one pair per cycle.')+'\n'+json(result.explain);
+    template.value=z.defaults.source;
+    select.onchange=()=>values.value=json(result.rows[select.selectedIndex]||'No channels');
+    select.onchange();dialog.showModal();
+    dialog.onclick=e=>{
+     const b=e.target.closest('button');if(!b)return;
+     if(b.dataset.do==='copy')return copy(b,b.closest('.formulaBlock').querySelector('textarea'));
+     if(b.dataset.do==='use'){
+      if(state&&!confirm('Replace your current editor draft?'))return;
+      render(z);fill(z.defaults);panel.open=true;panel.scrollIntoView();
+     }
+     dialog.close();
+    };
+   }catch(e){error(e.message)}
+   finally{expose.disabled=false}
+  };
+ }
+ mount('fees');mount('rebalance');
+})();

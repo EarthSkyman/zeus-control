@@ -1,4 +1,4 @@
-"""Read-only update review, except for an explicit pause of the two schedules."""
+"""Read-only update review, except for an explicit pause of active schedules."""
 from contextlib import closing, contextmanager
 import fcntl
 import hashlib
@@ -25,6 +25,12 @@ def exclusive(home, name="writer.lock"):
 def schedules(db, owner, pause=False):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     result = []
+    if "rebalance_once" in tables:
+        for node, in db.execute("SELECT node FROM rebalance_once").fetchall():
+            need(node==owner,"Another node has a queued rebalance.")
+            result.append("One-time Simple rebalance")
+            if pause:
+                db.execute("DELETE FROM rebalance_once WHERE node=?",(owner,))
     if "rebalance_profiles" in tables:
         for node, profile in db.execute("SELECT node,profile FROM rebalance_profiles"):
             values = json.loads(profile)
@@ -35,6 +41,24 @@ def schedules(db, owner, pause=False):
                     values["enabled"] = False
                     db.execute("UPDATE rebalance_profiles SET revision=revision+1,profile=? WHERE node=?",
                                (json.dumps(values), owner))
+    if "strategies" in tables:
+        for node,kind in db.execute("SELECT node,kind FROM strategies WHERE enabled OR due IS NOT NULL").fetchall():
+            need(node==owner,"Another node has an active strategy.")
+            result.append("Custom "+kind)
+            if pause:
+                manager.strategies.stop(db,node,kind)
+    if "fee_batches" in tables:
+        for node, in db.execute("SELECT node FROM fee_batches WHERE active").fetchall():
+            need(node==owner,"Another node has an active fee batch.")
+            result.append("Manual fee batch")
+            if pause:
+                manager.save_batch(db,node,manager.fee_batch(db,node),"Cancelled for update.")
+    if "simple_fees" in tables:
+        for node, in db.execute("SELECT node FROM simple_fees WHERE enabled"):
+            need(node == owner, "Another node has an active schedule.")
+            result.append("Simple Fees")
+            if pause:
+                db.execute("UPDATE simple_fees SET enabled=0,revision=revision+1,due=NULL WHERE node=?", (owner,))
     if "economic_settings" in tables:
         for node, in db.execute("SELECT node FROM economic_settings WHERE enabled"):
             need(node == owner, "Another node has an active schedule.")
@@ -179,13 +203,16 @@ def review(home, cfg, m, target, current):
                     kind = j.get("kind", "Unknown operation")
                     if kind in ("balance", "shift"):
                         kind = "Rebalance"
+                    # Warning text is part of the approval digest. A Beta 6.2
+                    # updater and its incoming installer must compute the same value.
                     title = f"{kind} · {peers or j.get('id', 'unknown')} · {j.get('phase', 'unknown')}"
                     if j.get("attempts"):
                         amount = j["attempts"][-1].get("amount")
                         if type(amount) is int:
                             title += f" · {amount / 1000:,.3f} sat"
+                    blocked_title = title + (" · " + str(j.get("id", "unknown")) if peers else "")
                     if queued:
-                        blocks.append(title + " · Cancel unsent groups first.")
+                        blocks.append(blocked_title + " · " + manager.operation_guidance(j))
                     elif close_notice := closing_payment(m, s, j):
                         warnings.append(title + " · " + close_notice
                                         + " · Payment remains pending."
@@ -197,10 +224,10 @@ def review(home, cfg, m, target, current):
                             s.channels.get(keys[0], {}).get("state") == "AWAITING_UNILATERAL"
                             or (s.caps.get("lnd") and keys[0] not in s.channels)
                         ):
-                            blocks.append(title + " · Cannot verify the pending payment and force close."
+                            blocks.append(blocked_title + " · Cannot verify the pending payment and force close."
                                           " Check local bitcoin-cli access to gettxspendingprevout or wait for resolution.")
                         else:
-                            blocks.append(title + " · Wait for resolution in Problems.")
+                            blocks.append(blocked_title + " · " + manager.operation_guidance(j))
     binding = [s.owner, cfg.get("backend"), current, target, evidence, warnings]
     digest = hashlib.sha256(json.dumps(binding).encode()).hexdigest()
     return dict(warnings=warnings, blocks=blocks, offline=offline, schedules=active,
@@ -209,7 +236,7 @@ def review(home, cfg, m, target, current):
 
 def require(report, accepted=None):
     need(not report["blocks"], "Unresolved work cannot be migrated. Review Problems.")
-    need(not report["schedules"], "Pause rebalance schedules before updating.")
+    need(not report["schedules"], "Pause active schedules before updating.")
     need(not report["warnings"] or accepted == report["digest"],
          "Review pending operations and acknowledge the risks before updating.")
     need(accepted is None or accepted == report["digest"], "Operations changed. Review again.")

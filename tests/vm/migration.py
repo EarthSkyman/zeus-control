@@ -78,7 +78,7 @@ def exercise(home,new,client,server):
             id="one", node=owner, status="pending", kind="open", phase="dispatching")),))
         db.execute("CREATE TABLE economic_settings(node TEXT PRIMARY KEY,rev INTEGER,enabled INTEGER,options TEXT,due INTEGER)")
         db.execute("INSERT INTO economic_settings VALUES (?,1,1,'{}',100)",(owner,))
-    proc = subprocess.Popen(["sh","/tmp/migrate-beta6.2.sh","--port","0","--no-browser"],
+    proc = subprocess.Popen(["sh","/tmp/migrate-1.0.0.sh","--port","0","--no-browser"],
                             text=True,stdout=subprocess.PIPE,start_new_session=True)
     try:
         assert "Verified" in proc.stdout.readline()
