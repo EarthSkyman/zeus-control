@@ -88,6 +88,7 @@ try:
             p.click('[data-system="updates"]')
             p.click("#sysCheck")
             p.click("#sysReview")
+            p.wait_for_selector("#sysPause")
             assert not p.is_visible("#sysInstall")
             if advanced:
                 assert "Unverified funding" in p.inner_text("#sysIssues")
