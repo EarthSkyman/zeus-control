@@ -2,6 +2,10 @@
 
 [![Download 1.0.0 (CLN + LND)](docs/download-1.0.0.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.0.0)
 
+[![Zeus verification](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml)
+
+[Trust and verification](TRUST.md) · [Test results](docs/validation/README.md) · [Changelog](CHANGELOG.md)
+
 The first stable release adds server-side fee batches, on-demand rebalance, traffic replay, reusable CLN BOLT12 offers, signed dashboard plugins and API access. Open Problems to inspect unresolved operations and see recovery instructions. Features marked Beta remain experimental.
 
 **Zeus Control supports both XBT Core Lightning (CLN) and XBT Lightning Fork (LND).** One dashboard and one installer for Debian 13 and Ubuntu 24.04 LTS on amd64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. Keep your current installation until you choose to update. [Beta 5](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.5.0-beta) remains available.
