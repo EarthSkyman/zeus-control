@@ -1,0 +1,54 @@
+name: Public 1.2.0 downloads and updater
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  downloads:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch all 14 release files anonymously and compare them with the signed baseline
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/EarthSkyman/zeus-control.git refs/tags/v1.2.0:refs/tags/v1.2.0
+          files="$RUNNER_TEMP/release"
+          mkdir "$files"
+          base=https://github.com/EarthSkyman/zeus-control/releases/download/v1.2.0
+          for name in SHA256SUMS release.pem zeus-control_1.2.0_{amd64,arm64}.deb{,.sig} zeus-control-1.2.0-1.{x86_64,aarch64}.rpm{,.sig} zeus-control-1.2.0.tar.gz{,.sig} migrate-1.2.0.sh{,.sig}; do
+            curl --proto '=https' -fsSL --retry 3 --max-time 180 "$base/$name" -o "$files/$name"
+          done
+          (cd "$files" && echo '2c25ddd24c7880bb58e3fcf6e3bbecf1a8427d3cbd1d26fb9a4a5fa1e6818ed7  SHA256SUMS' | sha256sum -c && sha256sum -c SHA256SUMS)
+          python3 -IBS .github/checks/release.py "$files" v1.2.0
+      - name: Verify the original signed 1.0.0 and 1.1.0 installers
+        run: |
+          cd "$RUNNER_TEMP"
+          sudo install -m 0644 release/release.pem "$RUNNER_TEMP/trusted.pem"
+          for version in 1.0.0 1.1.0; do
+            pkg="zeus-control_${version}_amd64.deb"
+            case "$version" in
+              1.0.0)
+                commit=e6be54179c3a0c4c6ffac53d6fbc7c24ebe0cc96
+                digest=9843adff8e439701b2f987e862c855e304837a8b4a81835e3392603d79d3ae86 ;;
+              1.1.0)
+                commit=1414827f0d86cd04215038e1975467d74496b646
+                digest=4191a1f512a4228fdf236822515bc8f9a93b38f722a514c0ac264d3e556a097c ;;
+            esac
+            base=https://raw.githubusercontent.com/EarthSkyman/zeus-control/$commit
+            for file in "$pkg" "$pkg.sig"; do
+              curl --proto '=https' -fsSL --retry 3 --max-time 180 "$base/$file" -o "$file"
+            done
+            echo "$digest  $pkg" | sha256sum -c
+            openssl pkeyutl -verify -rawin -pubin -inkey trusted.pem -in "$pkg" -sigfile "$pkg.sig"
+            dpkg-deb -x "$pkg" "$version/prior"
+            cmp "$version/prior/usr/lib/zeus-control/release.pem" trusted.pem
+          done
+      - name: Check both previous updaters without activating an update
+        run: |
+          for version in 1.0.0 1.1.0; do
+            export HOME="$RUNNER_TEMP/$version/empty-home"
+            mkdir -m700 "$HOME"
+            python3 -IBS .github/checks/discovery.py "$RUNNER_TEMP/$version"
+          done

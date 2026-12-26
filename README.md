@@ -1,6 +1,14 @@
 # Zeus Control — 1.2.0 (CLN + LND)
 
+[![Download 1.2.0 (CLN + LND)](docs/download-1.2.0.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.2.0)
+
+[![Zeus verification](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml)
+
+[Trust and verification](TRUST.md) · [Test results](docs/validation/README.md) · [Changelog](CHANGELOG.md)
+
 [Latest published version](https://github.com/EarthSkyman/zeus-control/releases/latest) · [Linux installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.2.0) · [Installation and verification](SETUP.md#start)
+
+**Already on 1.1.0 or 1.0.0?** Verify your recovery copies, then use **System → Updates → Check GitHub** and review the [upgrade instructions](SETUP.md#updates-and-trust). The dashboard and Setup update together. Your node software stays in place.
 
 Version 1.2.0 adds dashboard password changes, optional CLN settings management and Remote Access in Setup for SSH and Tailscale. Existing dashboard passwords are retained on update. Use a verified signed release for production.
 
