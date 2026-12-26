@@ -2,6 +2,10 @@
 
 [Public Actions history](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml) · [Trust and verification](../../TRUST.md) · [Changelog](../../CHANGELOG.md)
 
+## Unreleased
+
+[Zeus Control 1.2.0 validation report](v1.2.0-unreleased.md) · Maintainer-reported results for the private candidate. Public Actions cover the public checkout and the signed releases listed below.
+
 ## Public checks
 
 Open a run and confirm the commit, job names and final results. The [first public run](https://github.com/EarthSkyman/zeus-control/actions/runs/51974563856) uses [this workflow](https://github.com/EarthSkyman/zeus-control/blob/2be1b7409c119a0f8bf1f762650072bbcad76df7/.github/workflows/verify.yml). A badge follows the current main branch. For older results, use the specific run.

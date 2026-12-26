@@ -2,6 +2,12 @@
 
 [Latest stable downloads](https://github.com/EarthSkyman/zeus-control/releases/latest) · [How to verify](TRUST.md) · [Test evidence](docs/validation/README.md)
 
+## Unreleased
+
+Zeus Control 1.2.0 is in testing. It adds dashboard password changes, optional CLN settings management and guided remote access through SSH or Tailscale.
+
+[Read the maintainer’s validation report](docs/validation/v1.2.0-unreleased.md). The latest signed release remains [v1.1.0](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.1.0).
+
 ## [v1.1.0](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.1.0) · 2026-12-26 UTC
 
 ### Application and installers
