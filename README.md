@@ -12,7 +12,55 @@ Manage channels individually or in batches, change routing fees, rebalance, spli
 
 **Zeus Control controls real funds.** Review [security and recovery](SECURITY.md) before installation. Safe Mode starts enabled. It still permits reviewed transactions. Run one manager per node. Pause competing writers and resolve pending commands first.
 
-[Debian setup and recovery](SETUP.md) · [Source upgrade](#source-upgrade) · [Operator guide](OPERATIONS.md) · [API and MCP](API.md) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
+[Screenshots](#network-map-preview) · [Features](#dashboard-features) · [Debian setup and recovery](SETUP.md) · [Source upgrade](#source-upgrade) · [Operator guide](OPERATIONS.md) · [API and MCP](API.md) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
+
+## Dashboard previews (CLN + LND)
+
+### Network Map preview
+
+All 11 screens show **Zeus Advanced** in **dark mode** with Guide enabled and simulated CLN data. Select an image to enlarge it. [Browse features](#dashboard-features) · [Watch the walkthrough](https://www.youtube.com/watch?v=gqhg84qDA0A)
+
+[![Network Map in 3D with the local node highlighted and its channel neighbours listed](docs/advanced-network-map.png)](docs/advanced-network-map.png)
+
+| Auto Rebalance | Auto Fees |
+| --- | --- |
+| [![Rebalance success rate, channel balance and schedule](docs/advanced-auto-rebalance.png)](docs/advanced-auto-rebalance.png) | [![Proposed base and ppm changes with the saved pricing policy](docs/advanced-auto-fees.png)](docs/advanced-auto-fees.png) |
+| **Our channels** | **Available nodes** |
+| [![Local and remote balances, uptime and earnings by channel](docs/advanced-our-channels.png)](docs/advanced-our-channels.png) | [![Peers ranked by capacity with connection and opening controls](docs/advanced-available-nodes.png)](docs/advanced-available-nodes.png) |
+| **Treasury** | **Data** |
+| [![Wallet outputs, directional liquidity, invoices and offers](docs/advanced-treasury.png)](docs/advanced-treasury.png) | [![Settled forwards with incoming and outgoing peers, amounts and fees](docs/advanced-data.png)](docs/advanced-data.png) |
+| **Statistics** | **Problems** |
+| [![Forwarding revenue, rebalance success and liquidity costs](docs/advanced-statistics.png)](docs/advanced-statistics.png) | [![Recovery instructions for a disconnected peer and a pending channel](docs/advanced-problems.png)](docs/advanced-problems.png) |
+| **Node Settings** | **System** |
+| [![Searchable CLN settings grouped by function](docs/advanced-node-settings.png)](docs/advanced-node-settings.png) | [![Software updates and navigation to plugins, backups, recovery and integrations](docs/advanced-system.png)](docs/advanced-system.png) |
+
+## Dashboard features
+
+Switch to **Zeus Advanced** from the top of the sidebar. Use **Guide** to show contextual help, then hover over or focus a **?**. Choose light or dark mode and display amounts in sat or XBT.
+
+### Wallet and channels
+
+- **Treasury** tracks equity, wallet confirmations, pending funds, inbound and outbound liquidity, routing revenue, costs and returns. Copy the on-chain address or create BOLT11 invoices with local QR codes. With CLN offers enabled, create a reusable BOLT12 offer for a specified or payer-chosen amount and track receipts.
+- **Our channels** shows uptime, balances, HTLCs, funding details, forwarding activity and realized fees. Edit base and proportional fees, rebalance selected channels, splice or request a cooperative close. CLN batch splicing is **Beta**. Mitigation is on by default. LND supports individual splices when enabled.
+- **Available nodes** compares capacity, connectivity, estimated uptime, centrality and advertised fees. Connect to peers and review individual or batch openings. Zeus remembers minimum amounts from explicit rejections for seven days and lets you override them.
+- **Network Map** explores live and historical topology in 2D or 3D. Search peers, switch layouts, inspect neighbours and double-click eligible nodes to build a channel-opening batch. Replay routed payments and successful rebalances by date, adjust playback speed or enable live traffic. Forwards show only adjacent hops.
+
+### Automation and analysis
+
+- **Auto Rebalance** estimates circular routes, targets a balance range and limits fees. Run once or schedule fixed or sequential runs. Follow progress, inspect successful and failed attempts and compare results across periods.
+- **Auto Fees** compares competing policies into each peer, excluding your own directions. Preview changes, choose a percentile, set base and ppm limits, adjust movement speed or compensation, and exclude peers or channels. Run a batch immediately or schedule reviews.
+- **Custom Rebalance and Custom Fees (Beta)** let you inspect and copy formulas, build strategies with named variables, preview results, replay history and manage recurring runs. Schedules start off. The server handles automation and queued fee batches while the dashboard service runs, even with the browser closed.
+- **Statistics** compares realized forwarding rates and rebalance costs with peer prices, network-wide benchmarks and historical fees at different payment sizes.
+- **Data** covers up to 180 days of retained forwards, successful rebalances, failures and snapshots. Chart activity, inspect recorded routes and save per-node peer exclusions to filter self-traffic. LND failure coverage depends on the event listener.
+
+### Operations and integrations
+
+- **Problems** identifies affected channels and pending operations, explains what to check next and lets you recheck the node. Review operation receipts before retrying uncertain work.
+- **Node Settings** compares current, default and saved values. Review live edits, startup changes, bundled CLN plugins and restart warnings. Available controls depend on the daemon and installation.
+- **System** covers signed updates, backup verification and recovery. Install optional signed dashboard panels through **Plugins (Beta)**. Executable plugins remain disabled.
+- **API & MCP (Beta)** supports read-only and full-control keys for external clients. Review [operations and confirmation requirements](API.md) before granting write access.
+
+See the [operator guide](OPERATIONS.md) for calculation details, daemon differences and troubleshooting, and [setup and recovery](SETUP.md) for installation, upgrades and rollback.
 
 ## Already running Beta 5 through 6.2?
 
@@ -27,34 +75,6 @@ Install the verified Debian package with your software center or run `sudo apt i
 This is a test build. Live mainnet provisioning and disaster recovery with real funds still require independent validation.
 
 The CLN wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. The native package provides the initial launcher, dependencies, service definitions and bundled binaries. Changes to these system components require a separate package upgrade.
-
-## Dashboard features
-
-- Switch to **Zeus Advanced** to explore the network, trace recorded routes, and compare realized costs with advertised fees.
-- Turn on **Guide** for hover and keyboard help. It starts off.
-- Preview a rebalance strategy in simulation before authorizing any recurring payments. Both schedulers start off on a new installation.
-- Review multi-channel splices with **CLN mitigation** enabled by default. Each transaction has a configurable minimum and individual fallback stays disabled under mitigation.
-- Review peer opening minimums learned from explicit rejections. Zeus skips undersized attempts for seven days unless you override the minimum.
-
-## Dashboard previews (CLN + LND)
-
-**[Watch the Zeus Control video on YouTube](https://www.youtube.com/watch?v=gqhg84qDA0A)**
-
-Select a screenshot to view it at full size. All screenshots use simulated data.
-
-| Light mode | Dark mode |
-| --- | --- |
-| [![Zeus Control Treasury in light mode](docs/treasury-light.png)](docs/treasury-light.png) | [![Zeus Control Treasury in dark mode](docs/treasury-dark.png)](docs/treasury-dark.png) |
-
-### Guide
-
-Turn on **Guide**, then hover over a **?** or focus it with the keyboard to see an explanation.
-
-[![Guide explaining Total Capacity in Treasury](docs/treasury-guide.png)](docs/treasury-guide.png)
-
-### Zeus Advanced · Network Map
-
-[![Network Map showing a demo node and its channel peers](docs/network-map.png)](docs/network-map.png)
 
 ## Dashboard-only installation (CLN + LND)
 
