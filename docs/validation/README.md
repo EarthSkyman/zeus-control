@@ -27,6 +27,10 @@ These are maintainer reports from private checks. The public workflow was introd
 
 ## v1.1.0 platform validation
 
+The [public verification run](https://github.com/EarthSkyman/zeus-control/actions/runs/51978833556) passed 372 source tests, verified both releases and exercised CLN and LND on the signed 1.1.0 DEBs on amd64 and ARM64, the previous amd64 DEB and a fresh amd64 build.
+
+The [initial download check](https://github.com/EarthSkyman/zeus-control/actions/runs/51979677514) verified the files and discovered 1.1.0. Extraction stopped because the fixture had unpacked the old DEB without installing its per-account launcher. The corrected test runs the original installer in an empty home before checking the update. [Download check history](https://github.com/EarthSkyman/zeus-control/actions/workflows/downloads.yml). Release files are unchanged.
+
 The following maintainer-reported tests ran before signing on December 26, 2026. The four installers, application archive and migration tool were signed without rebuilding. [Source commit](https://github.com/EarthSkyman/zeus-control/commit/6d8ee0c3dfe97a9fadf758230b8fc83770162aec) · [Signed file hashes](../../TRUST.md)
 
 The separate [download check](https://github.com/EarthSkyman/zeus-control/actions/workflows/downloads.yml) runs manually while 1.1.0 is current. It downloads the 14 release files without credentials, verifies the signatures and runs discovery and extraction with the updater from the signed 1.0.0 DEB in a disposable home. It does not activate the update or access a node.
