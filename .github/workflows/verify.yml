@@ -41,7 +41,7 @@ jobs:
           base=https://raw.githubusercontent.com/EarthSkyman/zeus-control/e6be54179c3a0c4c6ffac53d6fbc7c24ebe0cc96
           for name in zeus-control_1.0.0_amd64.deb zeus-control-1.0.0.tar.gz migrate-1.0.0.sh; do
             for file in "$name" "$name.sig"; do
-              curl --proto '=https' -fsSL --retry 3 --max-time 180 "$base/$file" -o "$files/$file"
+              curl --proto '=https' -fsSL --retry 5 --max-time 180 "$base/$file" -o "$files/$file"
             done
           done
       - name: Verify the key, hashes, signatures and source against v1.0.0
@@ -73,7 +73,7 @@ jobs:
           base=https://raw.githubusercontent.com/EarthSkyman/zeus-control/1414827f0d86cd04215038e1975467d74496b646
           for name in zeus-control_1.1.0_{amd64,arm64}.deb zeus-control-1.1.0-1.{x86_64,aarch64}.rpm zeus-control-1.1.0.tar.gz migrate-1.1.0.sh; do
             for file in "$name" "$name.sig"; do
-              curl --proto '=https' -fsSL --retry 3 --max-time 180 "$base/$file" -o "$files/$file"
+              curl --proto '=https' -fsSL --retry 5 --max-time 180 "$base/$file" -o "$files/$file"
             done
           done
       - name: Verify all six signatures and compare the application archive with its tag
@@ -105,7 +105,7 @@ jobs:
           base=https://raw.githubusercontent.com/EarthSkyman/zeus-control/5cfb6521fd9bb1d947f9214e59403738baba0654
           for name in zeus-control_1.2.0_{amd64,arm64}.deb zeus-control-1.2.0-1.{x86_64,aarch64}.rpm zeus-control-1.2.0.tar.gz migrate-1.2.0.sh; do
             for file in "$name" "$name.sig"; do
-              curl --proto '=https' -fsSL --retry 3 --max-time 180 "$base/$file" -o "$files/$file"
+              curl --proto '=https' -fsSL --retry 5 --max-time 180 "$base/$file" -o "$files/$file"
             done
           done
       - name: Verify all six signatures and compare the application archive with its tag

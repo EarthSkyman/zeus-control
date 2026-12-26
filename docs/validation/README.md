@@ -8,6 +8,10 @@
 
 The [pre-release report](v1.2.0-unreleased.md) records maintainer testing before the source was public, including failures and reruns. The private checks covered fresh installations, reboot, rollback and upgrades across Debian 13, Ubuntu 24.04 and 26.04, and Fedora 44 on x86-64 and ARM64. The desktop tests used virtual machines. Tailscale automation used simulated identities. The public workflow below covers the public source and signed packages on Ubuntu 24.04.
 
+[Public verification](https://github.com/EarthSkyman/zeus-control/actions/runs/52011283933) passed all seven jobs at [1aba35e](https://github.com/EarthSkyman/zeus-control/commit/1aba35eae11b30ba500c1be9a5c2e9a814fa63ea). The 385 source tests passed. The first 1.2.0 amd64 package fetch returned HTTP 503. Retrying the same job with unchanged files passed. All 14 release downloads also matched the original files byte for byte.
+
+The [first download workflow run](https://github.com/EarthSkyman/zeus-control/actions/runs/52012494995) verified the release files but stopped before discovery. The old installer needed a parent directory for extraction in the disposable test account. The workflow now creates the directory before extraction. No release file changed.
+
 The separate download workflow fetches all 14 release files without credentials. It verifies the manifest, signatures and archive against the tag. It sets up disposable 1.0.0 and 1.1.0 accounts, checks the release feed and verifies the archive through each previous updater without activating the update. Run it while 1.2.0 is the latest release.
 
 ## Public checks

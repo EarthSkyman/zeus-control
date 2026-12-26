@@ -18,7 +18,7 @@ jobs:
           mkdir "$files"
           base=https://github.com/EarthSkyman/zeus-control/releases/download/v1.2.0
           for name in SHA256SUMS release.pem zeus-control_1.2.0_{amd64,arm64}.deb{,.sig} zeus-control-1.2.0-1.{x86_64,aarch64}.rpm{,.sig} zeus-control-1.2.0.tar.gz{,.sig} migrate-1.2.0.sh{,.sig}; do
-            curl --proto '=https' -fsSL --retry 3 --max-time 180 "$base/$name" -o "$files/$name"
+            curl --proto '=https' -fsSL --retry 5 --max-time 180 "$base/$name" -o "$files/$name"
           done
           (cd "$files" && echo '2c25ddd24c7880bb58e3fcf6e3bbecf1a8427d3cbd1d26fb9a4a5fa1e6818ed7  SHA256SUMS' | sha256sum -c && sha256sum -c SHA256SUMS)
           python3 -IBS .github/checks/release.py "$files" v1.2.0
@@ -38,10 +38,11 @@ jobs:
             esac
             base=https://raw.githubusercontent.com/EarthSkyman/zeus-control/$commit
             for file in "$pkg" "$pkg.sig"; do
-              curl --proto '=https' -fsSL --retry 3 --max-time 180 "$base/$file" -o "$file"
+              curl --proto '=https' -fsSL --retry 5 --max-time 180 "$base/$file" -o "$file"
             done
             echo "$digest  $pkg" | sha256sum -c
             openssl pkeyutl -verify -rawin -pubin -inkey trusted.pem -in "$pkg" -sigfile "$pkg.sig"
+            mkdir -p "$version/prior"
             dpkg-deb -x "$pkg" "$version/prior"
             cmp "$version/prior/usr/lib/zeus-control/release.pem" trusted.pem
           done
