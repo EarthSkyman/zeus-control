@@ -266,6 +266,11 @@ disable-plugin=cln-lsps-service
         diff={k:(v,now[k]) for k,v in expected.items() if str(now[k])!=str(v)}
         assert not diff,diff
         print("PASS isolated settings restart")
+        if os.environ.get("ZEUS_LAB_REMOTE") == "1":
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import remote_lab
+            remote_lab.exercise(Manager(base, lambda method, **kw: rpc(0, method, **kw),
+                                        lambda: rpc(0, "getinfo"), set(), None), ids[0])
         return
     mine(110)
     for i in range(nodes):

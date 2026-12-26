@@ -373,7 +373,21 @@ def site(cfg, home, *, checking=False):
     import integration
     options = home/"options.conf" if cfg.get("manage_options") else None
     plugin_site = active = defaults = None
-    if cfg.get("include_config") and options:
+    service, pid = cfg.get("service"), scope[0]
+    host = None
+    if cfg.get("settings_host"):
+        need(not options and not service and not cfg.get("include_config"), "Conflicting settings owners.")
+        try:
+            host = integration.HostOptions(cfg["settings_host"], cfg["node"])
+        except (OSError, ValueError, KeyError, TypeError):
+            # Keep unrelated dashboard functions available during host maintenance.
+            manager.settings_unavailable = True
+        if host:
+            plugins = bounded_request(path,scope,"plugin",{"subcommand":"list"})["plugins"]
+            active = {Path(p["name"]).name for p in plugins if p["active"]}
+            options, plugin_site = host, host.site
+            service, pid, defaults = host.service, host.pid, cfg.get("defaults")
+    elif cfg.get("include_config") and options:
         dest = Path(cfg["include_config"])
         conf = rpc("listconfigs")["configs"]
         current = identity()
@@ -386,12 +400,12 @@ def site(cfg, home, *, checking=False):
     manager.settings = Settings(
         rpc,
         guard,
-        home / "options.conf" if cfg.get("manage_options") else None,
+        options,
         BASE / "options.json",
-        cfg.get("service") or ("zeus-cln.service" if path == Path.home() /
+        service or ("zeus-cln.service" if not cfg.get("settings_host") and path == Path.home() /
                                ".local/share/zeus-system/node/lightning/bitcoin/lightning-rpc" else None),
-        scope[0],
-        defaults=defaults, plugin_site=plugin_site, active_plugins=(lambda:active) if active is not None else None,
+        pid,
+        host=host, defaults=defaults, plugin_site=plugin_site, active_plugins=(lambda:active) if active is not None else None,
     )
     manager.settings.user_service = not cfg.get("service") and manager.settings.service == "zeus-cln.service"
     return manager

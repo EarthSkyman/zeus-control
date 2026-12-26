@@ -2207,6 +2207,41 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             render({"htlc-minimum-msat":10, "htlc-maximum-msat":9})
 
+    @patch("settings.subprocess.check_output", return_value=b"123")
+    def test_host_option_review(self, show):
+        import integration
+        from unittest.mock import patch
+        initial = self.settings.path.read_text() + integration.initial()
+        state = dict(text=initial, pid=123, service="fixture.service", instance="fixture",
+                     installed=["offers"], external=[])
+        def reply(action, **args):
+            if action == "read":
+                return state
+            self.assertEqual(args["instance"], "fixture")
+            self.assertEqual(args["before"], integration.bundled.fingerprint(state["text"]))
+            if action == "save":
+                state["text"] = args["text"]
+            return state
+        with patch.object(integration.HostOptions, "request", side_effect=reply) as send:
+            host = integration.HostOptions("/run/fixture.sock", "Z")
+            self.settings.host = self.settings.path = host
+            self.settings.plugin_site = host.site
+            self.settings.active_plugins = lambda: set()
+            self.settings.service, self.settings.pid = host.service, host.pid
+            for args in [dict(action="setting", key="min-capacity-sat", value=14000),
+                         dict(action="setting", key="autoconnect-seeker-peers", value=30),
+                         dict(action="plugin", name="offers", enabled=True, fields={"fetchinvoice-noconnect":False})]:
+                review = self.change(safe=False, **args)
+                self.change(safe=False, **args, id=review["id"], confirm="ENABLE")
+            self.assertEqual(self.settings.saved()["min-capacity-sat"], 14000)
+            self.assertEqual(self.settings.saved()["autoconnect-seeker-peers"], 30)
+            self.assertTrue(any(p["enabled"] and p["name"]=="offers" for p in self.settings.plugins()))
+            with self.assertRaises(ValueError):
+                self.change(action="restart")
+            token = self.change(action="restart",safe=False)["id"]
+            self.change(action="restart",safe=False,id=token,confirm="RESTART")
+            self.assertEqual([x.args[0] for x in send.call_args_list], ["read","save","save","save","restart"])
+
     def test_persistence_reset_and_replay(self):
         for key, value in [("min-capacity-sat", 15000), ("autoconnect-seeker-peers", 40)]:
             args = dict(action="setting", key=key, value=value)

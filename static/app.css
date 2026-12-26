@@ -721,6 +721,9 @@ body:has(.expandedMap){overflow:hidden}
 .sysTabs button{background:transparent!important;border-color:transparent!important;color:var(--sub)}
 .sysTabs button[aria-pressed=true]{color:var(--green)!important;background:var(--pale)!important}
 .sysCard{padding:clamp(16px,3vw,26px)}
+#sysPassword{max-width:540px}
+#sysPassword .field{font-weight:600;margin:16px 0}
+#sysPassword input{font-size:16px}
 .sysCard h2{font-size:20px;margin:0}
 .sysCard p,#sysIssues p{margin:8px 0 12px;color:var(--sub);line-height:1.55}
 .sysCard .sysRow p{margin:4px 0}

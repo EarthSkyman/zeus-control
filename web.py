@@ -1,4 +1,4 @@
-"""Single-operator loopback dashboard."""
+"""Single-operator dashboard with optional device-bound Tailscale access."""
 
 import access
 import operator_api
@@ -14,7 +14,8 @@ import time
 from manager import monitor_rebalance, monitor_fees, TICK
 from pathlib import Path
 
-from bridge import site
+import integration
+from bridge import site, discover
 from native import need
 
 ROOT = Path(__file__).resolve().parent
@@ -48,7 +49,16 @@ class UI(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def remote_allowed(self):
+        h = self.headers
+        return (h.get_all("Host") == [self.server.host] and "Transfer-Encoding" not in h
+                and self.server.authorized(self.client_address[0]))
+
     def do_GET(self):
+        if getattr(self.server, "remote", False) and (
+            self.path not in ("/", "/app.css", "/app.js") or not self.remote_allowed()
+        ):
+            return self.send(code=403)
         if self.path.startswith(operator_api.PREFIX):
             return operator_api.endpoint(self)
         if self.headers.get("Host") != self.server.host or self.path not in ASSETS:
@@ -58,6 +68,12 @@ class UI(http.server.BaseHTTPRequestHandler):
         self.send(body, mime)
 
     def do_POST(self):
+        remote = getattr(self.server, "remote", False)
+        if remote and (self.path not in ("/api", "/login") or not self.remote_allowed()
+                       or self.headers.get_all("Origin") != ["http://" + self.server.host]
+                       or self.headers.get_all("Content-Type") != ["application/json"]
+                       or len(self.headers.get_all("Content-Length", [])) != 1):
+            return self.send(code=403)
         if self.path.startswith(operator_api.PREFIX):
             return operator_api.endpoint(self)
         login=self.path=="/login" and hasattr(self.server,"sessions")
@@ -67,7 +83,7 @@ class UI(http.server.BaseHTTPRequestHandler):
             or self.headers.get("Host") != self.server.host
             or self.headers.get("Origin") != "http://" + self.server.host
             or self.headers.get("Content-Type") != "application/json"
-            or (not login and not secrets.compare_digest(auth,b"Bearer "+self.server.token)
+            or (not login and (remote or not secrets.compare_digest(auth,b"Bearer "+self.server.token))
                 and not (hasattr(self.server,"sessions") and auth.startswith(b"Bearer ") and self.server.sessions.valid(auth[7:])))
         ):
             return self.send(code=403)
@@ -82,6 +98,34 @@ class UI(http.server.BaseHTTPRequestHandler):
                 try:
                     request = json.loads(raw)
                     need(isinstance(request, dict), "Invalid sign-in.")
+                    if "enable_settings" in request:
+                        if (set(request) != {"enable_settings", "current", "node", "confirm"}
+                                or request["confirm"] is not True):
+                            return self.send(code=400)
+                        try:
+                            with self.server.sessions.reauthenticate(request["enable_settings"], request["current"]):
+                                try:
+                                    self.server.enable_settings(dict(node=request["node"], confirm=True))
+                                except (KeyError, ValueError, TypeError):
+                                    return self.send(code=409)
+                        except access.SessionExpired:
+                            return self.send(code=401)
+                        except (OSError, sqlite3.Error, subprocess.SubprocessError):
+                            return self.send(code=503)
+                        return self.send(b"{}", "application/json")
+                    if "change_password" in request:
+                        if set(request) != {"change_password", "current", "new", "repeat"}:
+                            return self.send(code=400)
+                        try:
+                            self.server.sessions.change_password(
+                                request["change_password"], request["current"],
+                                request["new"], request["repeat"]
+                            )
+                        except access.SessionExpired:
+                            return self.send(code=401)
+                        except OSError:
+                            return self.send(code=503)
+                        return self.send(b"{}", "application/json")
                     if "logout" in request:
                         self.server.sessions.logout(request["logout"], request.get("everywhere", False))
                         return self.send(b"{}", "application/json")
@@ -89,6 +133,11 @@ class UI(http.server.BaseHTTPRequestHandler):
                 except (KeyError,ValueError,TypeError,OSError):
                     return self.send(code=403)
                 return self.send(json.dumps(dict(token=value)).encode(),"application/json")
+            if remote:
+                request = json.loads(raw)
+                if (not isinstance(request, dict) or request.get("action") == "api_keys"
+                        or "_v1" in request):
+                    return self.send(code=403)
             reply = self.server.invoke(raw)
         except ValueError:
             return self.send(code=400)
@@ -103,6 +152,12 @@ class Server(http.server.ThreadingHTTPServer):
     next_check = 0
     worker = None
     monitor = None
+
+    def server_close(self):
+        if hasattr(self, "remote_stop"):
+            self.remote_stop.set()
+            self.remote_worker.join()
+        super().server_close()
 
     def service_actions(self):
         super().service_actions()
@@ -131,6 +186,16 @@ class Server(http.server.ThreadingHTTPServer):
 
 def invoke(home, cfg, raw):
     try:
+        # Setup or the dashboard can opt a running CLN dashboard into settings management.
+        # Accept only that transition, never a different socket, node or service.
+        if cfg.get("manage_options") is False and cfg.get("backend") != "lnd" and not cfg.get("settings_host"):
+            current = json.loads((home / "config.json").read_text())
+            include = current.get("include_config")
+            if cfg.get("pending_settings_host"):
+                if current == integration.host_binding(cfg):
+                    cfg = current
+            elif include and current == dict(cfg, manage_options=True, include_config=include):
+                cfg = current
         request = json.loads(raw)
         need(type(request) is dict, "Invalid request.")
         def run(request, query):
@@ -158,7 +223,21 @@ def invoke(home, cfg, raw):
                     except (OSError,ValueError,TypeError,AttributeError):
                         pass
                 answer.setdefault("can_restart", bool(cfg.get("service")))
-                answer.setdefault("manage_options", bool(cfg.get("manage_options")))
+                answer.setdefault("manage_options", bool(cfg.get("manage_options") or
+                                                        getattr(manager.settings, "host", None)))
+                if getattr(manager, "settings_unavailable", False):
+                    answer["settings_unavailable"] = True
+                elif (cfg.get("manage_options") is False and cfg.get("backend") != "lnd"
+                      and not cfg.get("settings_host") and not cfg.get("include_config")
+                      and (home / "password").is_file()):
+                    if cfg.get("pending_settings_host"):
+                        answer["settings_opt_in"] = "host"
+                    else:
+                        try:
+                            if discover(cfg):
+                                answer["settings_opt_in"] = "local"
+                        except (OSError, ValueError, KeyError, TypeError):
+                            pass
             return answer
 
         answer = operator_api.dispatch(home, cfg.get("node",""), request, run)
@@ -178,6 +257,11 @@ def setup(home, cfg, port):
     server.host = "127.0.0.1:" + str(server.server_port)
     server.token = token
     server.sessions=access.Sessions(home/"password", cfg.get("node", ""))
+    def enable_settings(req):
+        import control
+        need(home == control.HOME, "Wrong installation.")
+        control.enable_settings(req, expected=cfg)
+    server.enable_settings = enable_settings
     server.invoke = lambda raw: invoke(home, cfg, raw)
     def check():
         try:
@@ -207,4 +291,9 @@ def setup(home, cfg, port):
         lnd.watch(home,cfg,server)
     server.health_socket = home / "update-health.sock"
     server.monitor = check
+    import remote_access
+    server.remote_stop = threading.Event()
+    server.remote_worker = threading.Thread(target=remote_access.listen,
+        args=(server, home, cfg.get("node"), server.remote_stop), daemon=True)
+    server.remote_worker.start()
     return server

@@ -9,6 +9,7 @@ from pathlib import Path
 import secrets
 import sqlite3
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -22,6 +23,7 @@ import instances
 import provision
 import updater
 import readiness
+import remote_access
 import vault
 from native import need
 from provision import NODE, ROOT, SOCKET, private, probe, service
@@ -57,6 +59,9 @@ def status():
         installed=updater.installed(),
         version=control.VERSION,
         managed=NODE.is_dir(),
+        hostSettings=bool(cfg and cfg.get("pending_settings_host")),
+        offerSettings=bool(cfg and cfg.get("backend") != "lnd"
+                           and not cfg.get("manage_options") and not cfg.get("settings_host")),
         choices=provision.detect()+[str(p) for p in (Path.home()/".lnd",) if (p/"tls.cert").is_file()],
         backends=backend.discover() if not cfg and not NODE.exists() else [],
         external=(NODE / "external").exists(),
@@ -108,11 +113,37 @@ def status():
     return result
 
 
+def enable_settings(req):
+    control.enable_settings(req)
+
+
 def perform(req):
     action = req["action"]
     if MIGRATION:
         need(action in ("status", "review", "pause", "update")
              and req.get("version", control.VERSION) == control.VERSION, "Use the migration review.")
+    if action in ("remote", "remote_save"):
+        home = control.HOME
+        binding = home / "config.json"
+        node = json.loads(binding.read_text())["node"] if binding.exists() else None
+        port = instances.read().dashboard
+        if action == "remote_save":
+            need((home / "current").resolve() == control.BASE, "Reopen the installed Setup launcher.")
+            with readiness.exclusive(home):
+                need(node and node == json.loads(binding.read_text())["node"], "Refresh Setup first.")
+                remote_access.configure(home, node, port, req)
+        pid = service("show", "--property=MainPID", "--value", updater.DASH) if updater.listening() else ""
+        result = remote_access.describe(home, node, port, pid)
+        result.update(hostname=socket.gethostname(), operator=pwd.getpwuid(os.getuid()).pw_name,
+                      dashboard=port, setup=ACTIVE_SETUP, node=node,
+                      password=(home / "password").is_file(), running=bool(pid))
+        # Optional deployment metadata. Never accept a relay or login from a browser request.
+        descriptor = home / "remote-host.json"
+        if descriptor.exists():
+            relay = json.loads(descriptor.read_bytes())
+            if relay.get("node") == node:
+                result["relay"] = relay
+        return result
     if action == "review":
         return updater.review(req["version"])
     if action == "pause":
@@ -129,7 +160,11 @@ def perform(req):
     if action == "install":
         instances.available(instances.read().dashboard)
     if action == "probe":
-        return probe(Path(req["socket"]).resolve(strict=True))
+        path = Path(req["socket"]).resolve(strict=True)
+        return dict(probe(path), managedCLN=NODE.is_dir() and path == SOCKET)
+    if action == "enable_settings":
+        enable_settings(req)
+        return status()
     if action == "create_lnd":
         need(not (control.HOME / "config.json").exists() and not NODE.exists(),"Node setup already started.")
         provision.create_lnd(req)
@@ -146,9 +181,9 @@ def perform(req):
             updater.version(updater.installed()) >= (0, 4, 0, False),
             "Upgrade your dashboard to Beta 4 first.",
         )
-        provision.save(
-            control.HOME / "password", access.record(req["password"], req["repeat"])
-        )
+        path = control.HOME / "password"
+        with access.password_lock(path):
+            provision.save(path, access.record(req["password"], req["repeat"]))
     elif action == "start":
         provision.start()
     elif action == "recover":
@@ -200,7 +235,7 @@ def perform(req):
                 str(path),
                 "--node",
                 info["node"],
-                "--manage-options" if req.get("settings") else "--read-only",
+                "--manage-options" if req.get("settings") is True and not path.is_dir() else "--read-only",
             )
             provision.save(control.HOME / "password", record)
             service("daemon-reload")
@@ -280,6 +315,8 @@ def main():
     )
     parser.add_argument("--migration", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--keep-tunnel", action="store_true",
+                        help="Keep SSH forwarding open when reusing an existing Setup session")
     parser.add_argument("--port", type=int, help="Setup port for this account (0 for a temporary port)")
     parser.add_argument("--dashboard-port", type=int, help="Dashboard port for this account")
     args = parser.parse_args()
@@ -293,9 +330,9 @@ def main():
     if MIGRATION:
         previous = updater.installed()
         need(args.command == "setup" and args.dashboard_port is None
-             and previous in ("0.5.0-beta", "0.6.0-beta", "0.6.1-beta", "0.6.2-beta", "1.0.0")
+             and previous in ("0.5.0-beta", "0.6.0-beta", "0.6.1-beta", "0.6.2-beta", "1.0.0", "1.1.0")
              and updater.version(previous) < updater.version(control.VERSION),
-             "Use a newer migration kit for Beta 5 through 6.2 or 1.0.0. Keep the existing dashboard port.")
+             "Use a newer migration kit for Beta 5 through 6.2, 1.0.0 or 1.1.0. Keep the existing dashboard port.")
     if args.command == "dashboard":
         launcher = str(control.HOME / "zeus-control")
         os.execv(launcher, [launcher, "serve", "--port", str(instances.read().dashboard)])
@@ -323,7 +360,11 @@ def main():
                  "Close the running setup before changing ports.")
             url = (ROOT / "session").read_text()
             if args.no_browser:
-                print(url)
+                print(url, flush=True)
+                if args.keep_tunnel:
+                    # An SSH command exiting immediately also removes its port forwards.
+                    # Wait for the session owner without changing its expiry or token.
+                    fcntl.flock(lock, fcntl.LOCK_SH)
             else:
                 webbrowser.open(url)
             return

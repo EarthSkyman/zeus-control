@@ -4,15 +4,47 @@
 <title>Zeus Control (CLN + LND) · Setup</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="/wizard.css"><script defer src="/wizard.js"></script>
 </head><body>
-<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small id="sessionInfo">1.1.0 · CLN + LND</small></div></header>
+<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small id="sessionInfo">1.2.0 · CLN + LND</small></div></header>
 <main class="wrap">
-<nav><button data-page="home">Overview</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
+<nav><button data-page="home">Overview</button><button data-page="remote">Remote Access</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
+<section id="remote" hidden>
+<h1>Remote Access</h1>
+<p>Use SSH from a computer or Tailscale from a phone or computer. Keep both Zeus ports off the public internet.</p>
+<div class="card">
+<h2>Tailscale</h2>
+<p id="relayInfo" hidden></p>
+<p id="tailState" role="status">Checking Tailscale…</p>
+<p id="tailLink" hidden><a id="tailAddress" target="_blank" rel="noreferrer"></a> <button class="minor" data-copy="tailAddress">Copy link</button></p>
+<div id="tailPicker" hidden>
+<p>Select devices that can sign in to this dashboard. A dashboard password is required. Setup and API key management stay local.</p>
+<div id="tailDevices"></div>
+<button id="tailSave">Enable Tailscale access</button>
+</div>
+<button class="minor" id="tailOff" hidden>Disable Tailscale access</button>
+<button class="minor" id="tailRefresh">Refresh devices</button>
+</div>
+<div class="card">
+<h2>SSH tunnel</h2>
+<p>Use an existing SSH login on the node host. Run the command on your computer and leave the terminal open. Zeus never asks for an SSH key or password.</p>
+<div class="grid">
+<label>Host or SSH alias<input id="sshHost" autocomplete="off" spellcheck="false" maxlength="253"></label>
+<label>SSH username<input id="sshUser" autocomplete="off" spellcheck="false" maxlength="64"></label>
+</div>
+<div class="grid">
+<label>SSH port<input type="number" id="sshPort" min="1" max="65535" placeholder="Use SSH defaults"></label>
+<label>Forward<select id="sshScope"><option value="dashboard">Dashboard only</option><option value="both">Dashboard and local Setup</option></select></label>
+</div>
+<code id="sshCommand"></code>
+<button class="minor" id="copySsh" hidden data-copy="sshCommand">Copy command</button>
+<p id="sshNext"></p>
+</div>
+</section>
 <section id="home">
 <h1 id="welcome">Set up your node</h1>
 <p>Supports XBT Core Lightning (CLN) and Lightning Fork (LND).</p>
 <p id="summary"></p>
 <details class="card"><summary id="instance">Instance settings</summary>
-<p>Use a separate Linux account and a unique pair of ports for each node. Forward both ports over SSH using the same port numbers on your PC.</p>
+<p>Use a separate Linux account and a unique pair of ports for each node. Open Remote Access for SSH forwarding commands and Tailscale devices.</p>
 <form id="portForm"><label>Dashboard port<input id="dashboardPort" type="number" min="1024" max="65535" required></label>
 <button class="minor">Save dashboard port</button></form>
 <p id="portHint"></p></details>
@@ -27,6 +59,12 @@
 <div class="card"><h2>Startup</h2><p id="bootState"></p>
 <label><input type="checkbox" id="linger"> Start user services before login</label>
 <p>This keeps all enabled services for this Linux account running after logout. Ensure home, replica and backup disks are available at boot.</p></div>
+<div class="card" id="clnSettings" hidden>
+<h2>CLN settings</h2>
+<p id="hostSettingsInfo" hidden>Reconnect the verified host service for settings, bundled plugins and restart control. Saved values stay in place. CLN will keep running.</p>
+<p id="localSettingsInfo">Allow Zeus to edit supported settings and configure bundled plugins. Zeus backs up the existing configuration and adds an empty settings file. Existing values stay in place. Restart control requires a linked service.</p>
+<button id="enableSettings">Enable CLN settings</button>
+</div>
 <details id="credentials" class="card" hidden><summary>Set or change dashboard password</summary><form id="passwordForm"><div class="grid"><label>Dashboard password<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password" placeholder="At least 12 characters"></label>
 <label>Repeat password<input name="repeat" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label></div>
 <p>Choose a unique password for this dashboard. Keep it separate from wallet and backup secrets.</p><button>Save password</button></form></details>
@@ -106,7 +144,8 @@
 <label>Repeat password<input name="repeat" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label></div>
 <p>Choose a unique password for this dashboard. Keep it separate from wallet and backup secrets.</p>
 <p>This dashboard can spend funds. Installation pins this node and may generate a receiving address. Safe Mode still permits reviewed transactions.</p>
-<label><input type="checkbox" name="settings"> Let Zeus add a managed settings include to CLN</label>
+<div id="settingsChoice"><label><input type="checkbox" name="settings"> Manage CLN settings and bundled plugins in Zeus</label>
+<p>Zeus adds a settings file to a writable local CLN configuration. Existing values stay in place. Leave unchecked for read-only settings with bundled plugin controls hidden. You can enable this later in Setup. Restart control requires a linked service.</p></div>
 <label id="appCheck"><input type="checkbox" name="latestApp" checked> Check GitHub for the latest signed application patch and install it. Uncheck to use the bundled version offline.</label>
 <label><input type="checkbox" name="verified" required> I checked the node identity, saved my recovery material separately and understand the risks.</label>
 <button>Install dashboard</button></form></section>

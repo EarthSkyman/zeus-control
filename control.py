@@ -21,11 +21,11 @@ from native import need
 from web import setup
 
 # Daniel 12:1
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 UPDATE_FORMAT = 1
 HOME = Path.home() / ".local/share/zeus-control"
 FILES = """plugin_runner.py plugins.py operator_api.py static/zeus_mcp.py API.md lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py strategies.py formulas.py native.py options.json
-readiness.py settings.py web.py wizard.py setup_launcher.py instances.py updater.py provision.py backend.py preferences.py vault.py
+readiness.py settings.py web.py wizard.py setup_launcher.py remote_access.py instances.py updater.py provision.py backend.py preferences.py vault.py
 static/wizard.html static/wizard.css static/wizard.js static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md SETUP.md""".split()
 
 
@@ -69,6 +69,41 @@ def atomic(name, value):
         out.flush()
         os.fsync(out.fileno())
     os.replace(out.name, HOME / name)
+
+
+def enable_settings(req, *, expected=None):
+    """Enable only the installed node's settings from Setup or a reauthenticated dashboard."""
+    import readiness
+    home = HOME
+    with readiness.exclusive(home):
+        binding = home / "config.json"
+        cfg = json.loads(binding.read_text())
+        need(expected is None or cfg == expected, "Installation changed. Refresh and retry.")
+        need(req.get("confirm") is True and req.get("node") == cfg["node"],
+             "Confirm the current node.")
+        need(cfg.get("backend") != "lnd" and not cfg.get("settings_host")
+             and cfg.get("manage_options") is False and not cfg.get("include_config"),
+             "This installation cannot add a CLN settings include.")
+        need((home / "current").resolve() == BASE, "Reopen the installed version of Zeus.")
+        if cfg.get("pending_settings_host"):
+            # Only the host administrator can provision the endpoint.
+            updated = integration.host_binding(cfg)
+            settings = site(updated, home).settings
+            need(settings.host and settings.plugins(), "Host settings service unavailable.")
+        else:
+            dest = discover(cfg)
+            need(dest, "No writable native CLN configuration. Use the same Linux account as CLN or manage settings on the node host.")
+            options = home / "options.conf"
+            initial = integration.initial()
+            need(integration.owned(options) and options.read_text() in ("", initial),
+                 "Existing settings file needs manual review. Nothing overwritten.")
+            # A retry after interruption can reuse the empty overlay and single include.
+            if not options.stat().st_size:
+                atomic("options.conf", initial)
+            integration.attach(dest, options)
+            updated = dict(cfg, manage_options=True, include_config=str(dest))
+        need(json.loads(binding.read_text()) == cfg, "Installation changed. Refresh and retry.")
+        atomic("config.json", json.dumps(updated))
 
 
 def switch(name, target):

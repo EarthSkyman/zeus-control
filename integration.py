@@ -83,3 +83,43 @@ def inventory(scope, plugins, configs, options):
             conflicts.update(Path(v).name for v,src in zip(c["values_str"],c["sources"]) if outside(src))
     return active,dict(instance=bundled.instance(scope[0]),gid=-1,installed=installed,
                        external=external,conflicts=conflicts)
+
+
+def host_binding(cfg):
+    updated = dict(cfg)
+    updated["settings_host"] = updated.pop("pending_settings_host")
+    return updated
+
+
+class HostOptions:
+    """Optional Linux host integration for a CLN in a separate filesystem."""
+    def __init__(self, path, node):
+        self.socket, self.node = path, node
+        info = self.request("read")
+        self.pid, self.service = info["pid"], info["service"]
+        self.text = info["text"]
+        self.site = dict(instance=info["instance"], installed=set(info["installed"]),
+                         gid=-1, conflicts=set(), external=set(info["external"]))
+
+    def request(self, action, **args):
+        import socket
+        import struct
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(105 if action == "restart" else 5)
+            conn.connect(self.socket)
+            _, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            need(uid == 0, "Settings service must be owned by the host.")
+            conn.sendall(json.dumps(dict(node=self.node, action=action, **args)).encode() + b"\n")
+            with conn.makefile("rb") as stream:
+                reply = json.loads(stream.readline(262144))
+        need(reply.get("ok") is True, "Host settings changed or unavailable. Refresh Node Settings.")
+        return reply
+
+    def read_text(self):
+        return self.text
+
+    def apply(self, action, **args):
+        result = self.request(action, instance=self.site["instance"],
+                              before=bundled.fingerprint(self.text), **args)
+        if action == "save":
+            self.text = result["text"]

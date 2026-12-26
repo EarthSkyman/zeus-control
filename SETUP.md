@@ -1,30 +1,42 @@
-# Zeus Control 1.1.0 · Linux setup (CLN + LND)
+# Zeus Control 1.2.0 · Linux setup (CLN + LND)
 
-Zeus Control 1.1.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control 1.2.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 Zeus Control targets Debian 13, Ubuntu 24.04 or 26.04 LTS and Fedora 44 on x86-64 or ARM64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
 
 ## Start
 
-One version covers both backends. Check `uname -m` and `/etc/os-release`. For a new installation, use the matching file from the [1.1.0 installer release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.1.0). Existing 1.0.0 installations can use the [dashboard updater](#updates-and-trust).
+One version covers both backends. Check `uname -m` and `/etc/os-release`. For a new installation, use the matching file from the [1.2.0 installer release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.2.0). Existing 1.0.0 installations can use the [dashboard updater](#updates-and-trust).
 
 | System | x86_64 | aarch64 |
 |---|---|---|
-| Debian 13, Ubuntu 24.04 or 26.04 | `zeus-control_1.1.0_amd64.deb` | `zeus-control_1.1.0_arm64.deb` |
-| Fedora 44 | `zeus-control-1.1.0-1.x86_64.rpm` | `zeus-control-1.1.0-1.aarch64.rpm` |
+| Debian 13, Ubuntu 24.04 or 26.04 | `zeus-control_1.2.0_amd64.deb` | `zeus-control_1.2.0_arm64.deb` |
+| Fedora 44 | `zeus-control-1.2.0-1.x86_64.rpm` | `zeus-control-1.2.0-1.aarch64.rpm` |
 
 1. Verify the package's detached signature against the independently trusted [release key](#verification-and-rollback). From its directory run `sudo apt install ./FILENAME.deb` on Debian or Ubuntu, or `sudo dnf install ./FILENAME.rpm` on Fedora. Substitute the exact filename above. Leave dependency and SELinux checks enabled. Installing the package alone does not create a wallet.
 2. Launch **Zeus Control** from the desktop as the operator. Alternatively run `zeus-setup`. On a headless server use `zeus-setup --no-browser` and forward loopback ports 8791 and 8790 over SSH. Open the printed private URL only in a trusted browser. Never publish either port or share the URL.
-3. Choose an existing or new node. The setup URL expires after 30 minutes. Reopen the launcher to resume. Set a unique dashboard password of 12–256 characters in final review. By default a password session lasts up to eight hours in the current tab. Change or reset it under **Overview** with the trusted local launcher. This invalidates password sessions. The independent recovery token in `~/.local/share/zeus-control/token` still grants full access.
+3. Choose an existing or new node. The setup URL expires after 30 minutes. Reopen the launcher to resume. Set a unique dashboard password of 12–256 characters in final review. By default a password session lasts up to eight hours in the current tab. To change it, sign in with your password and open **System → Change password**. In Simple, expand **Settings** first. Enter the current password and the new one twice, then select **Save password**. This signs out all password sessions, including remembered devices. If you forgot the password, use **Overview** in the trusted local Setup launcher to reset it. The independent recovery token in `~/.local/share/zeus-control/token` still grants full access.
 4. Services run under the logged-in user. For unattended startup turn on **Start user services before login** in Overview. Zeus requests lingering through systemd and polkit. An administrator may need to approve this under local policy. Check that the home and any replica disk are mounted at boot. This also keeps other user services running after logout.
 
 ### Installer and application versions
 
-The package version identifies the system launcher, service units, dependencies, native binaries and offline application. It can stay at 1.1.0 across application patches. The dashboard and Setup share the active application version for each Linux account.
+The package version identifies the system launcher, service units, dependencies, native binaries and offline application. It can stay at 1.2.0 across application patches. The dashboard and Setup share the active application version for each Linux account.
 
-On first dashboard installation the final checkbox defaults to checking GitHub for a newer stable 1.1.x patch. This contacts GitHub and may disclose your IP address. Uncheck the update option to install the bundled application offline. New node provisioning may still require network access. Setup uses the bundled application if discovery is unreachable or no compatible patch is found. If a selected download or its verification fails, installation stops. Retry or explicitly select the offline option. Reopen Setup to see the active version under Updates.
+On first dashboard installation the final checkbox defaults to checking GitHub for a newer stable 1.2.x patch. This contacts GitHub and may disclose your IP address. Uncheck the update option to install the bundled application offline. New node provisioning may still require network access. Setup uses the bundled application if discovery is unreachable or no compatible patch is found. If a selected download or its verification fails, installation stops. Retry or explicitly select the offline option. Reopen Setup to see the active version under Updates.
 
 Existing installations retain their current version until you approve an update. Use a new system package when the platform requirements change. The source installer uses the verified local archive you supply.
+
+## Remote Access
+
+Open **Zeus Setup → Remote Access** on the host. Both options support CLN and LND. Keep the node RPC, Setup and dashboard ports off the public internet.
+
+**SSH** requires an existing SSH login with permission for local forwarding. Check the hostname or SSH alias and username. Set a custom SSH port if needed. Choose **Dashboard only** or **Dashboard and local Setup**. Copy the command and run it on the client computer. Verify the SSH host key. Keep the terminal open while using the link shown. For Setup, use the private link printed in the terminal. The generated Setup command keeps forwarding open when it reuses an existing session, up to that session’s original expiry. Close competing tunnels if a local port is busy. The command uses the selected account's ports. Zeus does not change sshd, install SSH keys or store SSH credentials.
+
+**Tailscale** shares only the dashboard. It starts off. Install and sign in to Tailscale on the Linux host and on each trusted device. The host needs the standard Linux interface `tailscale0`, IPv4 and the CLI at `/usr/bin/tailscale`. Set a dashboard password in Overview. Start the dashboard. Select **Refresh devices**, check the exact device names and IP addresses, then select **Enable Tailscale access** and confirm. Copy the link once Setup reports an active listener. Open it on an approved device with Tailscale connected and sign in using the dashboard password. Each approved device with a valid session can operate the node.
+
+- Select up to 32 untagged devices. Saving replaces the list. Use **Disable Tailscale access** to revoke this listener, even if Tailscale is offline. Other host-managed gateways are independent. If a device is lost, also sign out all devices and remove it from the tailnet.
+- The link uses HTTP inside Tailscale's encrypted tunnel. Use only the exact address shown. If access fails, check that the host and client are connected, your tailnet rules allow the dashboard port, the device is still approved and the dashboard is running. Refresh after changing the host identity or IP and approve the new list. If the interface is unavailable, SSH and local access remain available.
+- Setup stays on loopback. Use the host or SSH for Setup, API key administration and MCP. The integration API and recovery token do not work over the built-in Tailscale link. Application upgrades retain approvals for this installation. No node restart is required.
 
 ## Lightning Fork (LND)
 
@@ -38,9 +50,23 @@ Use a separate Linux account per installation. A CLN wallet, journal or backup c
 
 The following node provisioning and database replica instructions apply to CLN.
 
+## CLN settings and bundled plugins
+
+At final review, **Manage CLN settings and bundled plugins in Zeus** starts checked for a new CLN node created by Setup. When connecting an existing CLN node, opt in explicitly. Leaving it unchecked keeps settings read-only and hides bundled plugin controls. This choice affects configuration only. Dashboard operators retain transaction access.
+
+On an eligible read-only CLN installation, open **Node Settings → Enable CLN settings**. Check the node name and public key, then confirm with the current dashboard password. This works over an existing trusted dashboard connection without SSH. A remembered browser still requires the password. Recovery tokens and API keys cannot approve this action.
+
+The local operator can also use **System → Updates → Open local setup → Overview → Enable CLN settings** or launch **Zeus Setup** on the host. Confirm the node and refresh **Node Settings**. Local Setup retains its own host authorization and password recovery.
+
+For a native node, Zeus verifies the local socket and writable configuration, backs up an existing configuration and adds a single empty include. No restart is required to enable the controls. Previously configured settings and plugins stay under their existing owner's control. Updates preserve your choice.
+
+If the host has already provisioned a settings service, enabling reconnects that service with its saved values. Neither method restarts CLN or changes running plugins.
+
+Restart control requires a separately verified service. If Zeus cannot verify a writable native configuration, keep using the host's controls. Never change wallet or socket permissions to enable editing. LND uses its own settings and has no CLN bundled plugins.
+
 ## Existing node
 
-The wizard lists accessible standard sockets. Enter the absolute path for a custom installation. Check your public key against CLN before connecting. The wizard checks the XBT build and network, block checkpoint and synchronization. It leaves CLN settings unmanaged unless you select the include option. Existing operators may keep their own recovery arrangements. Automated kits require the native socket inside the running daemon's network directory and the same Unix owner. Never relax RPC permissions to work around that check.
+The wizard lists accessible standard sockets. Enter the absolute path for a custom installation. Check your public key against CLN before connecting. The wizard checks the XBT build and network, block checkpoint and synchronization. It leaves existing CLN settings unmanaged unless you opt in at final review. Existing operators may keep their own recovery arrangements. Automated kits require the native socket inside the running daemon's network directory and the same Unix owner. Never relax RPC permissions to work around that check.
 
 If you already installed Beta 2, 3 or 4, stop its standalone launcher, disable both rebalance schedules and finish all pending work first. Back up the private installation. Install the new .deb first, relaunch setup, open **Updates** and install the local package version. Then set a password on Overview. If you have an external supervisor, keep using the dashboard-only installation method to avoid two managers.
 
@@ -79,14 +105,14 @@ The updater runs under the same Linux account in a separate user service. It ver
 
 **System → Backups** checks a configured encrypted archive against the current recovery material or creates a new encrypted copy after confirmation. A checksum check cannot replace a recovery drill. Use local Setup for initial configuration and offline recovery. **About Zeus** lists the dashboard version and node identity.
 
-### Desktop or SSH upgrade from 1.0.0 or Beta 5 through 6.2
+### Desktop or SSH upgrade from 1.1.0, 1.0.0 or Beta 5 through 6.2
 
 1. You can stay on your current version. Daily notifications start off and only check for releases. Verify your recovery kit, back up dashboard state with the dashboard stopped, disable both rebalance schedules and clear queued and pending work before updating. Keep CLN or LND and the chain backend online.
-2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.1.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
+2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.2.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
 3. Refresh the dashboard and verify the node ID, settings, history and backup status before re-enabling schedules. If the check fails, keep automation off and inspect the error. Never erase pending work to get past a check.
 4. The running setup session still serves its original code. Exit that process or wait for its 30-minute session to end. Open **Zeus Control** from the desktop again. Over SSH run `~/.local/share/zeus-control/zeus-setup --no-browser` with the same tunnel. Use this path if a custom desktop entry overrides the shortcut. Keep session links private.
 
-The signed release changes the dashboard and setup wizard together for this login. The system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the matching 1.1.0 system package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
+The signed release changes the dashboard and setup wizard together for this login. The system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the matching 1.2.0 system package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
 
 ### When the dashboard cannot load the node
 
@@ -104,7 +130,7 @@ Check the node identity and the connection to the chain backend. Open **Updates*
 
 ### Review an update with unresolved operations
 
-1.1.0 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause active schedules** stops future runs and refreshes the review. This also cancels queued one-time rebalances and remaining manual fee changes. Cancel unsent splice groups separately. You can pause while reviewing a blocker. Submitted work still needs verification. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
+1.2.0 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause active schedules** stops future runs and refreshes the review. This also cancels queued one-time rebalances and remaining manual fee changes. Cancel unsent splice groups separately. You can pause while reviewing a blocker. Submitted work still needs verification. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
 
 For an expired self-payment with a matching outgoing HTLC or a confirmed splice awaiting lock-in, Zeus may offer **Install anyway**. Check the node ID and operations, acknowledge the risk and confirm the restart. The dashboard briefly stops monitoring. Payments can still settle or fail and channels can go on chain. Keep the node and chain backend online. The journal and existing transaction guards remain in place. Check **Problems** after the restart. Never retry a pending payment. A changed operation requires a fresh review. Manual rollback still requires all work to clear.
 
@@ -115,13 +141,13 @@ Managed nodes use the bundled chain client. For external nodes, the dashboard ac
 
 ### Optional migration utility
 
-The 1.1.0 migration utility supports 1.0.0 and Beta 5 through 6.2. Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-1.1.0.sh`, `zeus-control-1.1.0.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
+The 1.2.0 migration utility supports 1.1.0, 1.0.0 and Beta 5 through 6.2. Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-1.2.0.sh`, `zeus-control-1.2.0.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
 
 ```sh
 key=/usr/lib/zeus-control/release.pem
 if [ -e /etc/zeus-control/release.pem ]; then key=/etc/zeus-control/release.pem; fi
-openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-1.1.0.sh -sigfile migrate-1.1.0.sh.sig &&
-sh ./migrate-1.1.0.sh
+openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-1.2.0.sh -sigfile migrate-1.2.0.sh.sig &&
+sh ./migrate-1.2.0.sh
 ```
 
 For SSH append `--no-browser --port 8891` to the final command and forward that loopback port to your PC. Keep the current dashboard port unchanged. The utility checks the signed archive before opening a temporary update-only wizard. Review the correct node and choose whether to install. Close the temporary setup when done. After 30 minutes reopen setup with a fresh private link. Never share that link. This does not upgrade the system package or node software.

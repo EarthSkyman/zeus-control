@@ -41,7 +41,8 @@ def read():
     return Ports(**data)
 
 
-def owns_listener(pid, port):
+def owns_listener(pid, port, host="127.0.0.1"):
+    address = socket.inet_aton(host)[::-1].hex().upper()
     # The same HTML can be served by another operator on this host.
     if not pid.isdecimal() or int(pid) <= 0:
         return False
@@ -55,7 +56,7 @@ def owns_listener(pid, port):
         with open("/proc/net/tcp") as table:
             for line in table:
                 fields = line.split()
-                if (fields[1] == f"0100007F:{port:04X}" and fields[3] == "0A"
+                if (fields[1] == f"{address}:{port:04X}" and fields[3] == "0A"
                         and f"socket:[{fields[9]}]" in sockets):
                     return True
     except OSError:

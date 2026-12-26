@@ -173,6 +173,101 @@ class Install(unittest.TestCase):
         self.assertFalse(json.loads((self.base/"config.json").read_text())["manage_options"])
         self.assertEqual(victim.read_text(),"unchanged")
 
+    def test_opt_in_and_upgrade(self):
+        import access, control, wizard, web
+        from unittest.mock import patch
+        target = Path(self.env["HOME"])/".lightning/bitcoin/config"
+        target.write_text("alias=Fixture\n")
+        self.server.configs = {"lightning-dir": dict(value_str=str(target.parent.parent))}
+        self.cli("--read-only")
+        binding = self.base/"config.json"
+        old = json.loads(binding.read_text())
+        password = self.base/"password"
+        record = access.record("fixture login", "fixture login")
+        password.write_bytes(record)
+        self.cli("update")
+        self.assertEqual(json.loads(binding.read_text()), old)
+        self.assertEqual(target.read_text(), "alias=Fixture\n")
+        args = dict(node=PIN, confirm=True)
+        with patch.object(control, "HOME", self.base), patch.object(control, "BASE", (self.base/"current").resolve()):
+            for bad in (dict(args, node="unknown"), dict(args, confirm=False)):
+                with self.assertRaises(ValueError):
+                    wizard.enable_settings(bad)
+            with patch.object(control, "discover", return_value=None), self.assertRaisesRegex(ValueError, "writable native"):
+                wizard.enable_settings(args)
+            self.assertEqual((self.base/"options.conf").read_text(), "")
+            wizard.enable_settings(args)
+            with self.assertRaises(ValueError):
+                wizard.enable_settings(args)
+        self.assertEqual((self.base/"config.before-zeus").read_text(), "alias=Fixture\n")
+        self.assertEqual(target.read_text(), f"alias=Fixture\ninclude {self.base}/options.conf\n")
+        view = json.loads(web.invoke(self.base, old, b'{"action":"view"}'))
+        self.assertTrue(view["manage_options"])
+        self.assertEqual(len(view["bundled"]), 12)
+        self.assertFalse(view["can_restart"])
+        self.cli("update")
+        self.assertTrue(json.loads(binding.read_text())["manage_options"])
+        self.assertEqual(password.read_bytes(), record)
+        self.assertEqual(target.read_text().count("include "), 1)
+
+    def test_lnd_settings_cannot_attach_cln_config(self):
+        import wizard, control
+        from unittest.mock import patch
+        self.base.mkdir(parents=True)
+        binding = self.base/"config.json"
+        binding.write_text(json.dumps(dict(node=PIN, backend="lnd", manage_options=False)))
+        with patch.object(control, "HOME", self.base), patch.object(control, "discover") as discover:
+            with self.assertRaisesRegex(ValueError, "cannot add"):
+                wizard.enable_settings(dict(node=PIN,confirm=True))
+            with self.assertRaisesRegex(ValueError, "cannot add"):
+                control.enable_settings(dict(node=PIN, confirm=True), expected=json.loads(binding.read_text()))
+            discover.assert_not_called()
+        self.assertFalse((self.base/"options.conf").exists())
+
+    def test_host_opt_in(self):
+        import access, control, integration, web
+        from unittest.mock import patch
+        self.cli("--read-only")
+        binding = self.base/"config.json"
+        old = json.loads(binding.read_text())
+        old["pending_settings_host"] = str(self.base/"unavailable.sock")
+        binding.write_text(json.dumps(old))
+        (self.base/"password").write_bytes(access.record("fixture login", "fixture login"))
+        def view():
+            return json.loads(web.invoke(self.base, old, b'{"action":"view"}'))
+        before = view()
+        self.assertEqual(before["settings_opt_in"], "host")
+        self.assertFalse(before["manage_options"] or before["bundled"] or before["can_restart"])
+        req = dict(node=PIN, confirm=True)
+        info = dict(pid=1, instance="fixture", service="test.service", text=integration.initial(),
+                    installed=["funder"], external=[])
+        with patch.object(control, "HOME", self.base), patch.object(control, "BASE", (self.base/"current").resolve()):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                control.enable_settings(req, expected=dict(old, socket="different"))
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                control.enable_settings(req, expected=old)
+            self.assertEqual(json.loads(binding.read_text()), old)
+            with patch.object(integration.HostOptions, "request", return_value=info) as rpc:
+                control.enable_settings(req, expected=old)
+                after = view()
+                self.assertTrue(after["manage_options"] and after["can_restart"])
+                self.assertEqual(len(after["bundled"]), 12)
+                self.assertNotIn("settings_opt_in", after)
+                self.assertEqual([c.args for c in rpc.call_args_list], [("read",), ("read",)])
+                other = dict(integration.host_binding(old), settings_host="other")
+                binding.write_text(json.dumps(other))
+                self.assertFalse(view()["manage_options"])
+        self.assertFalse((self.base/"options.conf").read_text())
+
+    def test_host_management_fails_closed(self):
+        import web
+        self.cli("--read-only")
+        cfg = json.loads((self.base/"config.json").read_text())
+        cfg["settings_host"] = str(self.base/"unavailable.sock")
+        view = json.loads(web.invoke(self.base, cfg, b'{"action":"view"}'))
+        self.assertTrue(view["settings_unavailable"])
+        self.assertFalse(view["manage_options"] or view["bundled"] or view["can_restart"])
+
     def test_check(self):
         self.cli("check", "--node", PIN)
         self.assertFalse(self.base.exists())

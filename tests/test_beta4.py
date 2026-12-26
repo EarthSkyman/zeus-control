@@ -17,7 +17,7 @@ import test_install
 
 
 class Beta4(unittest.TestCase):
-    def test_password_sign_in(self):
+    def login_fixture(self):
         fixture = test_install.Install()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
@@ -45,6 +45,68 @@ class Beta4(unittest.TestCase):
             finally:
                 conn.close()
 
+        return fixture, password, p, post
+
+    def test_enable_settings_in_dashboard(self):
+        import time
+        fixture, password, path, post = self.login_fixture()
+        record = path.read_bytes()
+        session = json.loads(post("/login", dict(password=password, remember=True))[1])["token"]
+        def view():
+            return json.loads(post("/api", dict(action="view"), session)[1])
+        self.assertNotIn("settings_opt_in", view())
+        target = Path(fixture.env["HOME"])/".lightning/bitcoin/config"
+        fixture.server.configs = {"lightning-dir": dict(value_str=str(target.parent.parent))}
+        self.assertEqual(view()["settings_opt_in"], "local")
+        req = dict(enable_settings=session, current=password, node=test_install.PIN, confirm=True)
+        self.assertEqual(post("/login", req, origin="http://example.invalid")[0], 403)
+        for token in ("", fixture.token, "unrelated"):
+            self.assertEqual(post("/login", dict(req, enable_settings=token))[0], 401)
+        for change in (dict(confirm=False), dict(settings_host="/tmp/other"), dict(include_config="other")):
+            self.assertEqual(post("/login", dict(req, **change))[0], 400)
+        self.assertEqual(post("/login", dict(req, node="unknown"))[0], 409)
+        self.assertEqual(post("/login", dict(req, current=password+"x"))[0], 403)
+        self.assertEqual(post("/login", req)[0], 403)
+        self.assertFalse(target.exists())
+        time.sleep(1.2)
+        self.assertEqual(post("/login", req), (200, b"{}"))
+        after = view()
+        self.assertTrue(after["manage_options"])
+        self.assertNotIn("settings_opt_in", after)
+        self.assertEqual(len(after["bundled"]), 12)
+        self.assertFalse(after["can_restart"])
+        self.assertEqual(post("/login", req)[0], 409)
+        self.assertEqual(path.read_bytes(), record)
+        self.assertEqual(target.read_text().count("include "), 1)
+        self.assertNotIn("setconfig", fixture.server.calls)
+
+    def test_change_dashboard_password(self):
+        fixture, password, path, post = self.login_fixture()
+        def login(value, remember=False):
+            code, raw = post("/login", dict(password=value, remember=remember))
+            self.assertEqual(code, 200)
+            return json.loads(raw)["token"]
+
+        key, device = login(password), login(password, True)
+        new = "a new synthetic password"
+        change = dict(change_password=device, current=password, new=new, repeat=new)
+        self.assertEqual(post("/login", change, origin="http://example.invalid")[0], 403)
+        for invalid in ("", fixture.token, "unrelated"):
+            self.assertEqual(post("/login", dict(change, change_password=invalid))[0], 401)
+        self.assertEqual(post("/login", dict(change, repeat="no"))[0], 403)
+        self.assertEqual(post("/login", change), (200, b"{}"))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(new.encode(), path.read_bytes())
+        self.assertFalse((fixture.base/"remembered-devices.json").exists())
+        self.assertEqual(post("/login", change)[0], 401)
+        for stale in (key, device):
+            self.assertEqual(post("/api", dict(action="view"), stale)[0], 403)
+        for valid in (login(new), fixture.token):
+            self.assertEqual(post("/api", dict(action="view"), valid)[0], 200)
+        self.assertEqual(post("/login", dict(password=password))[0], 403)
+
+    def test_password_sign_in(self):
+        fixture, password, p, post = self.login_fixture()
         self.assertEqual(
             post("/login", dict(password=password), origin="http://example.invalid")[0],
             403,

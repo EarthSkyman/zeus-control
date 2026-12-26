@@ -53,3 +53,33 @@ class Remember(unittest.TestCase):
             self.assertFalse(self.sessions.valid(token.encode()))
         self.sessions.devices.write_text("invalid")
         self.assertFalse(self.sessions.valid(key.encode()))
+
+    def test_change_requires_both_session_and_current_password(self):
+        new = "a different test password"
+        key = self.sessions.login(self.password)
+        before = self.path.read_bytes()
+        with self.assertRaises(access.SessionExpired):
+            self.sessions.change_password("wrong", self.password, new, new)
+        for value, repeat in [(new, "x"), ("x", "x"), (self.password, self.password),
+                              (" " * 12, " " * 12), ("a" * 257, "a" * 257)]:
+            with self.assertRaises(ValueError):
+                self.sessions.change_password(key, self.password, value, repeat)
+        with patch("access.time.monotonic", return_value=100):
+            with self.assertRaisesRegex(ValueError, "Incorrect"):
+                self.sessions.change_password(key, "a wrong password", new, new)
+            with self.assertRaisesRegex(ValueError, "Wait"):
+                self.sessions.change_password(key, self.password, new, new)
+            with self.assertRaisesRegex(ValueError, "Wait"):
+                self.sessions.login(self.password)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertTrue(self.sessions.valid(key.encode()))
+
+    def test_password_write_failure_keeps_sessions(self):
+        device = self.sessions.login(self.password, True)
+        before = self.path.read_bytes()
+        new = "fresh test password"
+        with patch("provision.save", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.sessions.change_password(device, self.password, new, new)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertTrue(self.sessions.valid(device.encode()))

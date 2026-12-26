@@ -18,7 +18,97 @@ function navigate(id){
   for(const tab of document.querySelectorAll('nav button'))tab.setAttribute('aria-current',tab.dataset.page===id);
   message();
   window.scrollTo(0,0);
+  if(id==='remote')request('remote');
 }
+let remote;
+function sshCommand(){
+  const host=$('sshHost').value.trim(),user=$('sshUser').value.trim(),port=$('sshPort');
+  const both=$('sshScope').value==='both';
+  const ok=remote && /^[a-z0-9][a-z0-9._-]*$/i.test(host) && /^[a-z_][a-z0-9._-]*$/i.test(user)
+    && port.validity.valid && (!port.value || Number.isInteger(port.valueAsNumber));
+  show('copySsh',ok);
+  if(!ok){
+    text('sshCommand','Enter a valid SSH host, username and optional port.');
+    text('sshNext','');
+    return;
+  }
+  const {dashboard,setup,relay}=remote;
+  if(relay&&(!/^\/run\/[a-zA-Z0-9._/-]+$/.test(relay.socket)||!Number.isSafeInteger(relay.uid)||
+      !/^[a-z_][a-z0-9._-]*$/i.test(remote.operator))){
+    text('sshCommand','Check the host relay configuration.');show('copySsh',false);return;
+  }
+  const target=relay?.socket||'127.0.0.1:'+dashboard;
+  const args=['ssh',both?'-t':'-N','-o','ExitOnForwardFailure=yes'];
+  if(port.value)args.push('-p',String(port.valueAsNumber));
+  args.push('-L','127.0.0.1:'+dashboard+':'+target);
+  if(both)args.push('-L','127.0.0.1:'+setup+':127.0.0.1:'+setup);
+  args.push(user+'@'+host);
+  if(both){
+    if(relay)args.push('sudo','-Hu',remote.operator,'env','XDG_RUNTIME_DIR=/run/user/'+relay.uid);
+    args.push('zeus-setup','--no-browser','--keep-tunnel');
+  }
+  text('sshCommand',args.join(' '));
+  text('sshNext',(both?'Open the private Setup link printed in the terminal. Keep it secret. ':'')+
+    'Dashboard · http://127.0.0.1:'+dashboard+'/ · Close the terminal to disconnect.');
+}
+for(const id of ['sshHost','sshUser','sshPort','sshScope'])$(id).oninput=sshCommand;
+for(const btn of document.querySelectorAll('[data-copy]'))btn.onclick=async()=>{
+  const el=$(btn.dataset.copy);
+  try{await navigator.clipboard.writeText(el.textContent);message('Copied.')}
+  catch{
+    const range=document.createRange(),selection=getSelection();
+    range.selectNodeContents(el);selection.removeAllRanges();selection.addRange(range);
+    message('Copy the selected text.');
+  }
+};
+function drawRemote(s){
+  if(!remote){
+    $('sshUser').value=s.relay?.user||s.operator;
+    $('sshHost').value=s.relay?.host||s.hostname;
+    if(!s.node)$('sshScope').value='both';
+  }
+  remote=s;
+  sshCommand();
+  show('relayInfo',!!s.relay);
+  if(s.relay)text('relayInfo','Host-managed dashboard · '+s.relay.url+' · The controls below manage a separate link and leave host access unchanged.');
+  const canEdit=s.ready&&s.node&&s.password;
+  show('tailOff',s.enabled);
+  show('tailPicker',canEdit&&s.peers.length);
+  show('tailLink',s.active);
+  if(s.active){
+    $('tailAddress').href=s.url;
+    text('tailAddress',s.url);
+  }
+  const status=s.active?'Enabled · '+s.count+(s.count===1?' approved device.':' approved devices.'):
+    s.enabled?'Saved. Start the dashboard or check the Tailscale interface and port, then refresh.':
+    (s.relay?'Additional Tailscale link is off.':'Dashboard sharing is off.');
+  const reason=s.warning||(!s.node?'Finish installing the dashboard first.':!s.password?
+    'Set your dashboard password in Overview first.':!s.peers.length?
+    'Connect an untagged device to the same tailnet, then refresh.':'');
+  text('tailState',status+' '+reason);
+  text('tailSave',s.enabled?'Save approved devices':s.relay?'Enable additional Tailscale link':'Enable Tailscale access');
+  text('tailOff',s.relay?'Disable additional link':'Disable Tailscale access');
+  $('tailDevices').replaceChildren(...s.peers.map((peer,i)=>{
+    const label=document.createElement('label'),box=document.createElement('input'),detail=document.createElement('small');
+    box.type='checkbox';box.value=i;box.checked=peer.selected;
+    detail.textContent=peer.ip+' · '+(peer.online?'Online':'Offline');
+    label.append(box,' '+peer.name,detail);
+    return label;
+  }));
+}
+$('tailRefresh').onclick=()=>request('remote');
+function saveRemote(disable){
+  const devices=disable?[]:[...$('tailDevices').querySelectorAll('input:checked')].map(box=>{
+    const p=remote.peers[box.value];return [p.ip,p.id,p.user];
+  });
+  if(!disable&&!devices.length){message('Select at least one device.',true);return}
+  if(!confirm(disable?'Disable the Zeus Tailscale link for this dashboard?':
+    'Allow dashboard sign-in from these devices via '+remote.url+'? Verify the addresses before continuing.\n'+devices.map(d=>d[0]).join('\n')))return;
+  request('remote_save',{node:remote.node,port:remote.dashboard,identity:remote.identity,host:remote.host,
+    revision:remote.revision,devices,confirm:true});
+}
+$('tailSave').onclick=()=>saveRemote(false);
+$('tailOff').onclick=()=>saveRemote(true);
 function options(id,values){
   const el=$(id),current=el.value;
   el.replaceChildren(new Option('Choose a folder manually',''),...values.map(v=>new Option(v,v)));
@@ -97,6 +187,9 @@ function draw(s){
   for(const name of ['target','keys'])options(name+'Drive',s.drives);
   $('linger').checked=!!s.linger;
   text('bootState',s.linger==null?'Startup policy unavailable. Check your user session.':s.linger?'Enabled services start at boot.':'Enabled services start when you sign in.');
+  show('hostSettingsInfo',!!s.hostSettings);
+  show('localSettingsInfo',!s.hostSettings);
+  show('clnSettings',s.installed && s.offerSettings && !s.migration);
   show('credentials',s.installed);
   text('loginMode',s.password?'Sign in with your dashboard password.':'Existing token access. Upgrade to Beta 4 to set a password below.');
   $('sockets').replaceChildren(...s.choices.map(value=>new Option(value,value)));
@@ -132,6 +225,14 @@ async function request(action,args={}){
     const result=await r.json();
     if(result.error)throw Error(result.error);
     message();
+    if(action==='remote'||action==='remote_save'){
+      drawRemote(result);
+      if(action==='remote_save'){
+        message(result.enabled?'Device list saved. Checking access…':'Tailscale sharing disabled for this dashboard.');
+        if(result.enabled)setTimeout(()=>{if(page==='remote')request('remote')},1600);
+      }
+      return;
+    }
     if(action==='review'||action==='pause'){displayReview(result);return}
     if(action==='probe'){
       node={...result,socket:args.socket};
@@ -139,8 +240,8 @@ async function request(action,args={}){
       show('lndRecovery',lnd);
       show('clnRecovery',!lnd);
       const settings=document.querySelector('[name=settings]');
-      settings.checked=false;
-      settings.closest('label').hidden=lnd;
+      settings.checked=!lnd && node.managedCLN===true;
+      show('settingsChoice',!lnd);
       text('alias',node.alias||'Unnamed node');
       text('pin',node.node);
       text('review',node.alias+' · '+node.node);
@@ -159,6 +260,7 @@ async function request(action,args={}){
       }
       if(action==='update')message('Update installed. Reload the dashboard. Close setup and reopen it to use the updated wizard.');
       if(action==='port')message('Dashboard port saved for this account.');
+      if(action==='enable_settings')message('CLN settings enabled. Refresh Node Settings in the dashboard.');
       if(action==='password')message('Password saved. Sign in again on the dashboard.');
       if(['create','install','dashboard'].includes(action))navigate('home');
       if(result.installNote)message('Zeus Control '+result.installed+' · '+result.installNote);
@@ -178,6 +280,11 @@ $('socket').oninput=()=>{node=null;show('identity',false);draw(state)};
 $('portForm').onsubmit=e=>{
   e.preventDefault();
   request('port',{port:$('dashboardPort').valueAsNumber});
+};
+$('enableSettings').onclick=()=>{
+  const detail=state.hostSettings?'Zeus will reconnect the linked host service.':'Zeus will add an include to the local CLN configuration.';
+  if(confirm('Enable settings and bundled plugins for '+state.pin+'? '+detail+' No services will restart.'))
+    request('enable_settings',{node:state.pin,confirm:true});
 };
 $('automatic').onchange=()=>request('automatic',{enabled:$('automatic').checked});
 let review=null;

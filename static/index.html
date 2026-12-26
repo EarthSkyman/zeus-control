@@ -47,6 +47,7 @@
 <button data-system="backups" aria-pressed="false">Backups</button>
 <button data-system="recovery" aria-pressed="false">Recovery</button>
 <button data-system="api" aria-pressed="false">API &amp; MCP</button>
+<button data-system="password" aria-pressed="false">Change password</button>
 <button data-system="about" aria-pressed="false">About Zeus</button>
 </div>
 <div class="panel sysCard" id="sysPlugins" hidden>
@@ -110,6 +111,16 @@
 <details><summary>Client configuration</summary><pre id="apiConfig"></pre><button id="apiConfigCopy">Copy configuration</button></details>
 </div>
 </div>
+<form class="panel sysCard" id="sysPassword" method="post" hidden>
+<h2>Change dashboard password</h2>
+<p>Choose a unique password for this dashboard. Use 12–256 characters.</p>
+<label class="field">Current password<input type="password" id="currentPassword" autocomplete="current-password" required maxlength="256"></label>
+<label class="field">New password<input type="password" id="newPassword" autocomplete="new-password" required minlength="12" maxlength="256"></label>
+<label class="field">Confirm new password<input type="password" id="confirmPassword" autocomplete="new-password" required minlength="12" maxlength="256"></label>
+<div class="error" id="passwordError" role="alert"></div>
+<button type="submit" class="solid">Save password</button>
+<p class="sysNote">Saving signs you out on all devices. API keys and the recovery token stay valid. If you forgot your password, reset it in local Setup → Overview.</p>
+</form>
 <div class="panel sysCard" id="sysAbout" hidden>
 <h2>Zeus Control</h2><p id="sysBuild"></p><p id="sysNode"></p>
 <a href="https://github.com/EarthSkyman/zeus-control/releases" rel="noopener noreferrer" target="_blank">Release history ↗</a>
@@ -122,7 +133,7 @@
 <p id="sessionInfo" role="status"></p>
 <div class="tools"><button id="signOut">Sign out</button><button id="signOutAll">Sign out all devices</button></div></div>
 <div class="panel prefs">
-<div class="toolbar"><input id="filter" type="search" placeholder="Search settings" aria-label="Search settings"><select id="group" aria-label="Filter settings"><option>All settings</option><option>Editable</option><option>Live</option><option>Startup</option><option>Advanced</option><option>Bundled plugins</option><option>Pending</option><option>Read only</option><option>Safe Mode locked</option><option>Plugin unavailable</option><option>Developer</option><option>Maintenance</option><option>Protected</option></select><button id="restart">Restart CLN</button></div>
+<div class="toolbar"><input id="filter" type="search" placeholder="Search settings" aria-label="Search settings"><select id="group" aria-label="Filter settings"><option>All settings</option><option>Editable</option><option>Live</option><option>Startup</option><option>Advanced</option><option>Bundled plugins</option><option>Pending</option><option>Read only</option><option>Safe Mode locked</option><option>Plugin unavailable</option><option>Developer</option><option>Maintenance</option><option>Protected</option></select><button id="enableClnSettings" class="solid" hidden>Enable CLN settings</button><button id="restart">Restart CLN</button></div>
 <p id="settingsHint"></p><div id="bundleList"></div><div id="options"></div></div></section>
 <section id="problems" hidden></section>
 <section id="networkMap" hidden>
@@ -411,6 +422,15 @@
 <details><summary>Show address QR</summary><canvas id="donationAddressQR" aria-label="XBT address QR code"></canvas></details>
 </form>
 </dialog>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle"><form method="post" id="settingsForm">
+<h2 id="settingsTitle">Enable CLN settings</h2>
+<p id="settingsNode"></p>
+<p id="settingsEffect"></p>
+<p>You'll be able to edit supported settings and configure bundled plugins. CLN will keep running.</p>
+<label class="field">Current dashboard password<input id="settingsPassword" type="password" autocomplete="current-password" required autofocus></label>
+<p class="error" id="settingsError" role="alert"></p>
+<div class="actions"><button type="button" id="settingsCancel">Cancel</button><button class="solid" id="settingsConfirm">Enable CLN settings</button></div>
+</form></dialog>
 <dialog id="dialog"><form id="form"><h2 id="modalTitle"></h2><div id="body"></div><p class="error" id="error" role="alert"></p>
 <div class="actions"><button type="button" id="cancel">Cancel</button><button class="solid" id="accept">Review</button></div></form></dialog>
 </body></html>

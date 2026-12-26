@@ -251,7 +251,8 @@ def check_restart(snapshot, rpc):
 
 
 class Settings:
-    def __init__(self, rpc, guard, path, catalog, service=None, pid=None, *, defaults=None, active_plugins=None, plugin_site=None):
+    def __init__(self, rpc, guard, path, catalog, service=None, pid=None, *, defaults=None, active_plugins=None, plugin_site=None, host=None):
+        self.host = host
         self.service, self.pid = service, pid
         self.user_service = False
         self.plugin_site = plugin_site
@@ -490,9 +491,12 @@ class Settings:
             return dict(id=terms["review_id"], terms=terms)
         if restart:
             need(r.get("confirm") == "RESTART", "Type RESTART to confirm.")
-            subprocess.run(
-                systemctl(self.user_service) + ["--no-ask-password", "restart", self.service], check=True, timeout=100
-            )
+            if self.host:
+                self.host.apply("restart")
+            else:
+                subprocess.run(
+                    systemctl(self.user_service) + ["--no-ask-password", "restart", self.service], check=True, timeout=100
+                )
 
             message = (
                 "Restart command completed. Refresh to verify identity, synchronization and saved settings."
@@ -505,8 +509,11 @@ class Settings:
                     "Live value not verified. Refresh.",
                 )
             try:
-                persist(self.path, text, gid=self.plugin_site["gid"] if self.plugin_site else None)
-            except OSError:
+                if self.host:
+                    self.host.apply("save", text=text)
+                else:
+                    persist(self.path, text, gid=self.plugin_site["gid"] if self.plugin_site else None)
+            except (OSError, ValueError):
                 raise ValueError(
                     "Persistence failed. Check the live and saved values before restarting."
                 ) from None

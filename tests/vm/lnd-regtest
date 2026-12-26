@@ -77,6 +77,10 @@ manager=lnd.site(cfg,home,False)
 view=manager.handle(dict(action="view"))
 assert view["backend"]=="lnd" and view["address"]==cfg["address"] and not view["caps"]["batch_splice"]
 print('LND dashboard OK')
+if os.environ.get("ZEUS_LAB_REMOTE") == "1":
+    sys.path.insert(0,"/usr/lib/zeus-control/tests")
+    import remote_lab
+    remote_lab.exercise(manager, cfg["node"])
 receipt=manager.handle(dict(action="receive",id="a"*32,sat=2000,description="Lab invoice"))
 assert receipt["amount"]==2000000 and receipt["bolt11"]
 assert manager.handle(dict(action='view'))['invoices'][0]['id']=='a'*32

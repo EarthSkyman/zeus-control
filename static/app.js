@@ -15,6 +15,9 @@ function savedDevice(){
 }
 let token=savedDevice()||sessionStorage.getItem('zc.token')||'';
 function clearSession(){
+ $('settingsForm').reset();
+ $('settingsDialog').close();
+ resetPasswordForm();
  apiTools.leave();
  sessionStorage.removeItem('zc.token');
  if(token && savedDevice()===token)localStorage.removeItem(deviceKey);
@@ -58,6 +61,44 @@ $('auth').onsubmit=async e=>{
  sessionInfo();
  $('login').close();
  refresh();
+};
+function resetPasswordForm(){
+ $('sysPassword').reset();
+ $('passwordError').textContent='';
+}
+$('sysPassword').onsubmit=async e=>{
+ e.preventDefault();
+ const form=e.currentTarget, button=form.querySelector('button'), message=$('passwordError');
+ if(button.disabled)return;
+ const current=$('currentPassword').value, next=$('newPassword').value, repeat=$('confirmPassword').value;
+ if(!next.trim() || [...next].length<12 || [...next].length>256){
+  message.textContent='Use a password of 12–256 characters.';$('newPassword').focus();return;
+ }
+ if(next===current){
+  message.textContent='Choose a different password.';$('newPassword').focus();return;
+ }
+ if(next!==repeat){
+  message.textContent='The new passwords do not match.';$('confirmPassword').focus();return;
+ }
+ button.disabled=true;
+ message.textContent='';
+ try{
+  const response=await account({change_password:token,current,new:next,repeat});
+  form.reset();
+  if(response.status===401 || response.ok){
+   clearSession();
+   $('authHint').textContent=response.ok?'Password changed. Sign in with your new password.':
+    'Sign in with your dashboard password to change it. For a reset, use local Setup.';
+   if(!$('login').open)$('login').showModal();
+   $('access').focus();
+  }else if(response.status===403){
+   message.textContent='Check your current password and wait a moment before trying again.';
+   $('currentPassword').focus();
+  }else throw Error();
+ }catch{
+  form.reset();
+  message.textContent='Could not confirm the change. Check your connection and try signing in again.';
+ }finally{button.disabled=false}
 };
 async function signOut(everywhere){
  if(everywhere&&!confirm('End all password sessions and forget all remembered browsers? The recovery token stays valid.'))return;
@@ -2015,13 +2056,14 @@ const systemTools=(()=>{
    message(e.message);
   }finally{working=false;controls()}
  }
- const pages={plugins:'sysPlugins',api:'sysApi',updates:'sysUpdates',backups:'sysBackups',recovery:'sysRecovery',about:'sysAbout'};
+ const pages={password:'sysPassword',plugins:'sysPlugins',api:'sysApi',updates:'sysUpdates',backups:'sysBackups',recovery:'sysRecovery',about:'sysAbout'};
  const tabs=document.querySelectorAll('[data-system]');
  tabs.forEach(b=>b.onclick=()=>{
   tabs.forEach(t=>{
    t.setAttribute('aria-pressed',String(t===b));
    $(pages[t.dataset.system]).hidden=t!==b;
   });
+  if(b.dataset.system!=='password')resetPasswordForm();
   if(b.dataset.system==='plugins')dashboardPlugins();
   if(b.dataset.system==='api')apiTools.load();else apiTools.leave();
   if(!working)message('');
@@ -2034,6 +2076,7 @@ const systemTools=(()=>{
 })();
 
 function switchTab(name){
+ if(tab==='system'&&name!=='system')resetPasswordForm();
  if(tab==='map')networkMap.leave(name==='map');
  if(name==='records'){
   recordKey='';
@@ -4595,6 +4638,57 @@ function editBundle(name){
 }
 $('bundleList').onclick=e=>editBundle(e.target.dataset.bundle);
 
+const settingsDialog=$('settingsDialog');
+$('enableClnSettings').onclick=()=>{
+ if(!data.settings_opt_in||data.manage_options||data.caps?.lnd)return;
+ settingsDialog.dataset.node=data.node;
+ $('settingsNode').textContent=data.alias+' · '+data.node;
+ $('settingsEffect').textContent=data.settings_opt_in==='host'?
+  'Reconnect the verified host service for settings and restart control. Saved values stay in place.':
+  'Zeus will back up any existing CLN configuration and add an empty settings file. Restart control requires a linked service.';
+ $('settingsError').textContent='';
+ settingsDialog.showModal();
+};
+$('settingsCancel').onclick=()=>settingsDialog.close();
+settingsDialog.onclose=()=>$('settingsForm').reset();
+settingsDialog.oncancel=e=>{if($('settingsConfirm').disabled)e.preventDefault()};
+$('settingsForm').onsubmit=async e=>{
+ e.preventDefault();
+ const node=settingsDialog.dataset.node, message=$('settingsError');
+ if($('settingsConfirm').disabled)return;
+ const current=$('settingsPassword').value;
+ e.currentTarget.reset();
+ $('settingsConfirm').disabled=$('settingsCancel').disabled=true;
+ message.textContent='';
+ try{
+  const response=await account({enable_settings:token,current,node,confirm:true});
+  if(response.status===401){
+   clearSession();
+   $('authHint').textContent='Sign in with your dashboard password to enable CLN settings.';
+   if(!$('login').open)$('login').showModal();
+   return;
+  }
+  if(response.status===403){
+   message.textContent='Check your dashboard password and wait before retrying.';
+   $('settingsPassword').focus();
+   return;
+  }
+  if(!response.ok){
+   message.textContent='Refresh Node Settings and retry when the dashboard is idle. If this persists, check the host service or open local Setup to review the configuration.';
+   return;
+  }
+  settingsDialog.close();
+  $('filter').value='';
+  $('group').value='All settings';
+  if(reading)await reading.catch(()=>{});
+  await refresh();
+ }catch{
+  message.textContent='Connection interrupted. Refresh Node Settings to check whether editing is enabled.';
+ }finally{
+  $('settingsConfirm').disabled=$('settingsCancel').disabled=false;
+ }
+};
+
 function preferences(){
  const lnd=data?.caps?.lnd;
  $('restart').textContent=lnd?'Restart LND':'Restart CLN';
@@ -4606,9 +4700,14 @@ function preferences(){
  $('subtitle').textContent=opts.length+' options · '+opts.filter(x=>x.mode==='Live').length+' live · '+opts.filter(x=>x.mode==='Startup').length+' startup · '+opts.filter(x=>x.locked).length+' locked by Safe Mode · '+changes.length+' different from saved'+(pluginChanges?' · '+pluginChanges+' plugin changes pending':'');
  const list=opts.filter(x=>(x.key+' '+x.help+' '+x.section+' '+(x.reason||'')).toLowerCase().includes(filter)&&
  (group==='All settings'||group===x.mode||group==='Editable'&&editableOption(x)||group==='Safe Mode locked'&&x.locked||group==='Pending'&&pendingOption(x)||group==='Advanced'&&(x.advanced||[4,5,9,12].includes(x.position)||x.key.startsWith('experimental-'))||group==='Read only'&&!editableOption(x)));
- $('settingsHint').textContent=!data.manage_options?'Read-only installation. CLN configuration is externally managed.':list.length+' options · '+bundles+' plugins · Startup changes apply after restart. Advanced settings require Safe Mode off. Sensitive values are hidden.';
+ $('settingsHint').textContent=!data.manage_options?'CLN settings are read-only. For a writable local node, open Setup → Overview → Enable CLN settings to edit settings and configure bundled plugins.':list.length+' options · '+bundles+' plugins · Startup changes apply after restart. Advanced settings require Safe Mode off. Sensitive values are hidden.';
+ const canEnable=!lnd&&!data.manage_options&&!!data.settings_opt_in;
+ $('enableClnSettings').hidden=!canEnable;
+ if(canEnable)$('settingsHint').textContent='CLN settings are read-only. Enable editing with your dashboard password to manage supported settings and bundled plugins.';
+ if(data.settings_unavailable)$('settingsHint').textContent='CLN settings are read-only while the host settings service is unavailable. Check the service on the node host.';
  if(lnd)$('settingsHint').textContent=data.manage_options?'Edit the public alias and incoming channel limits here. Restart to apply saved settings. Other LND options remain in lnd.conf.':'LND settings are externally managed in lnd.conf.';
- if(!data.can_restart)$('settingsHint').textContent+=' Restart through the node host. No verified restart service is linked.';
+ if(canEnable&&data.settings_opt_in==='host')$('settingsHint').textContent+=' Enabling also restores restart control.';
+ else if(!data.can_restart)$('settingsHint').textContent+=' Restart through the node host. No verified restart service is linked.';
  else if(data.safe&&(lnd||!data.sync||data.pending||data.activating))$('settingsHint').textContent+=lnd?' LND restart requires Safe Mode off and a warning review.':' Safe Mode requires sync and completed operations before restart. Check Problems.';
  else if(!data.safe)$('settingsHint').textContent+=' Pending payments do not prevent restart. Interruptions may trigger on-chain closes.';
  const sections=new Map();
