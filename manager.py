@@ -846,6 +846,12 @@ def opening_diagnostic(d):
     return dict(d, minimum_sat=parsed["minimum_sat"], usable=parsed["usable"])
 
 
+def local_capacity_refusal(d):
+    return (d.get("usable") is True and
+            str(d.get("reason", "")).startswith(
+                "Not opening because if they used the same setting as us channel capacity with funding "))
+
+
 def opening_minimums(rows, owner):
     """Use only attributed native opening diagnostics. Read the full journal, newest first."""
     now = time.time()
@@ -862,6 +868,8 @@ def opening_minimums(rows, owner):
             if not peer or peer not in offered or peer in limits or not at or not 0 <= now-at < 7*86400:
                 continue
             d = opening_diagnostic(d)
+            if local_capacity_refusal(d):
+                continue
             value = d.get("minimum_sat")
             if type(value) is not int or not 0 < value <= 2_100_000_000_000_000:
                 continue
@@ -1413,11 +1421,16 @@ def monitor_rebalance(home, owner, factory):
             return
         db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)
         try:
-            # Carry submitted, unqueued manual payments and splices across an update
+            # Carry submitted payments, splices and explicit opening refusals across an update
             # even with the browser closed. Reconciliation never dispatches a retry.
             pending = db.execute("""SELECT body FROM jobs WHERE json_extract(body,'$.node')=?
                 AND (json_extract(body,'$.advanced_revision') IS NOT NULL
                      OR json_extract(body,'$.schedule_revision') IS NOT NULL
+                     OR (json_extract(body,'$.kind')='open'
+                         AND json_extract(body,'$.method')='fundchannel'
+                         AND json_extract(body,'$.phase')='uncertain'
+                         AND (json_extract(body,'$.refusal_stage') IS NOT NULL
+                              OR json_extract(body,'$.rejections[0].usable')=1))
                      OR (json_extract(body,'$.phase')='submitted'
                          AND json_extract(body,'$.queue') IS NULL
                          AND json_extract(body,'$.kind') IN ('balance','shift','splice')))
@@ -3278,6 +3291,55 @@ class Manager:
         self.save(j)
         return self.summary(j)
 
+    def refusal_verified(self, j, s):
+        """CLN explicitly refused before commitment. Check only the submitted funding scope."""
+        inputs = j["plan"]["inputs"]
+        peers = set(j["offered"])
+        if (s.caps.get("lnd") or s.owner != j["node"] or not inputs or not peers
+                or j.get("txid") or j.get("accepted") or j.get("funded") or j.get("done") != 0
+                or any(k.startswith("warning") for k in s.info)):
+            return False
+        for key, amount in inputs.items():
+            coin = s.wallet.get(key)
+            if (not coin or coin.get("reserved") is not False or coin.get("status") != "confirmed"
+                    or coin.get("amount_msat") != amount * 1000):
+                return False
+        if any(point(i) in inputs for tx in s.txs.values() for i in tx["inputs"]):
+            return False
+        # Existing normal parallel channels are harmless. Unknown peers cannot be excluded.
+        if any(c.get("peer") in peers and (c.get("state") != "CHANNELD_NORMAL" or c.get("inflight"))
+               for c in s.channels.values()):
+            return False
+        try:
+            channels = self.rpc("listpeerchannels")["channels"]
+        except (ValueError, KeyError, OSError):
+            return False
+        for channel in channels:
+            if not channel.get("peer_id") or channel["peer_id"] in peers:
+                if channel.get("state") != "CHANNELD_NORMAL" or channel.get("inflight"):
+                    return False
+        return True
+
+    def recover_refusal(self, j, s):
+        if (j.get("phase") != "uncertain" or j.get("method") != "fundchannel"
+                or len(j["plan"].get("legs", [])) != 1 or j.get("offered") != [j["plan"]["legs"][0]["peer"]]):
+            return
+        stage = j.get("refusal_stage")
+        diagnostics = j.get("rejections", [])
+        local = (len(diagnostics) == 1 and diagnostics[0].get("peer") == j["offered"][0]
+                 and local_capacity_refusal(diagnostics[0]))
+        # Earlier builds saved only the formatted native stage. Match the precise local
+        # refusal, never arbitrary peer text, timeout or fundchannel_complete failure.
+        if stage is None and local and j.get("message") == (
+                "CLN fundchannel (-1) · destination 1 · fundchannel_start · below minimum. "
+                "Checking native outcome. Do not retry."):
+            stage = "fundchannel_start"
+        if stage not in ("connect", "fundchannel_start") or not self.refusal_verified(j, s):
+            return
+        j["phase"] = "refused"
+        reason = "Usable capacity was below your local CLN minimum." if local else f"CLN stopped at {stage}."
+        self.stop(j, "failed", f"No channel funded. {reason} No input spent or reserved.")
+
     def open(self, j, s):
         p = j["plan"]
         terms = dict(utxos=list(p["inputs"]), minconf=1, feerate=str(p["rate"]) + "perkw")
@@ -3305,22 +3367,13 @@ class Manager:
                 j["rejections"] = [dict(peer=refused, at=int(time.time()), **diagnostic)]
             # Only a native, pre-commit refusal with unchanged coins and channels can unlock.
             if getattr(exc, "stage", None) in ("connect", "fundchannel_start"):
+                if len(p["legs"]) == 1 and not s.caps.get("lnd"):
+                    j["refusal_stage"] = exc.stage
                 after = self.snapshot()
-                if (
-                    s.wallet == after.wallet
-                    and s.txs.keys() == after.txs.keys()
-                    and s.channels.keys() == after.channels.keys()
-                    and all(
-                        c["state"] == "CHANNELD_NORMAL"
-                        or (
-                            c.get("closure") == "settled"
-                            and s.channels[k].get("closure") == "settled"
-                            and c["output"] == s.channels[k]["output"]
-                        )
-                        for k, c in after.channels.items()
-                    )
-                    and all(not c.get("inflight") for c in self.rpc("listpeerchannels")["channels"])
-                ):
+                # Multi-destination RPCs can have other legs in progress.
+                unchanged = (s.wallet == after.wallet and s.txs.keys() == after.txs.keys()
+                             and s.channels.keys() == after.channels.keys())
+                if (len(p["legs"]) == 1 or unchanged) and self.refusal_verified(j, after):
                     for item in legs:
                         peer = item["id"]
                         reason = (
@@ -3330,6 +3383,8 @@ class Manager:
                         )
                         j["details"].append(peer + " · " + reason)
                     summary = f"No channels funded. CLN stopped at {exc.stage}."
+                    if diagnostic and local_capacity_refusal(diagnostic):
+                        summary += " Usable capacity was below your local CLN minimum."
                     if p["partial"]:
                         summary += " Partial funding was enabled. No accepting subset was returned."
                     return self.stop(j, "failed", summary + " " + str(exc) + " · no input spent or reserved.")
@@ -3834,5 +3889,7 @@ class Manager:
             elif j.get("funded"):
                 j["message"] = "Funding evidence no longer matches. Do not retry."
                 self.save(j)
+            else:
+                self.recover_refusal(j, s)
         elif self.check_fee(j) if j["kind"] == "fees" else self.check_payment(j):
             self.finish(j)

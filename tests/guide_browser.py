@@ -61,6 +61,24 @@ def exercise(browser, root):
     }""")
     assert find("#guide").get_attribute("aria-checked") == "false"
     assert not find(".guideHint:visible").count()
+    controls = page.locator("header :is(#mode,#donate,#units,#theme,#guide,#safety,.node,nav)")
+    def positions():
+        return controls.evaluate_all("""els => els.map(el => {
+            const {x,y,width,height}=el.getBoundingClientRect();
+            return [x,y,width,height];
+        })""")
+
+    for safe in (False, True):
+        page.evaluate("safe => {data.safe=safe; modeButton()}", safe)
+        for width in (320, 360, 384, 390, 430, 540, 541, 600, 720):
+            page.set_viewport_size({"width":width,"height":860})
+            before = positions()
+            assert all(x >= 0 and x+w <= width and w > 0 for x,_,w,_ in before)
+            for enabled in (True, False):
+                find("#guide").click()
+                assert find("#rail .guidedAction .guideHint").is_visible() == enabled
+                assert positions() == before, (safe, width, before, positions())
+    page.set_viewport_size({"width":1520,"height":860})
     find("#guide").click()
     find("#treasury .guideHint").first.hover()
     assert find("#guideBubble").is_visible()
@@ -256,6 +274,24 @@ def exercise(browser, root):
     page.keyboard.press("Escape")
     assert find("#guideBubble").is_hidden()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.evaluate("""() => {
+        Object.assign(data,{safe:false,manage_options:true,
+          bundled:[{name:'funder',title:'Automatic channel funding',fields:{},warning:'Funding warning',
+            active:true,available:true,enabled:true,conflict:true}],
+          settings:[{key:'addr',mode:'Read only',section:'Connectivity',help:'Address'}]});
+        switchTab('settings');
+        document.querySelectorAll('.settingSection').forEach(el=>el.open=true);
+    }""")
+    for width in (1520, 960, 720, 390, 320):
+        page.set_viewport_size({"width":width,"height":860})
+        def columns(selector):
+            return find(selector+' article>div').evaluate_all("""els=>els.map(e=>{
+                const box=e.getBoundingClientRect();
+                return [box.x,box.width];
+            })""")
+        assert columns('#bundleList') == columns('#options') and len(columns('#options'))==5
+        assert find('#bundleList article').evaluate('el=>el.scrollWidth<=el.clientWidth')
+        assert find('[data-bundle=funder]').is_disabled()
     page.reload()
     assert find("#guide").get_attribute("aria-checked") == "true"
     assert not errors, errors

@@ -22,18 +22,41 @@ ROOT = Path.home() / ".local/share/zeus-system"
 NODE = ROOT / "node"
 SOCKET = NODE / "lightning/bitcoin/lightning-rpc"
 CACHE = Path.home() / ".cache/zeus-control"
-CLN = "clightning-v26.06.10-blake2b.4-Ubuntu-24.04-amd64.tar.xz"
-KNOTS = "bitcoin-29.5.1.knots20260508-x86_64-linux-gnu.tar.gz"
-SOURCES = {
-    CLN: (
-        "privkeyio/lightning/releases/download/v26.06.10-blake2b.4/",
-        "35596eb5c82b663fcef9ee2257462aea1969ddd619e1ae38e058bc3198c2259c",
-    ),
-    KNOTS: (
-        "bitcoinknots/bitcoin/releases/download/v29.5.1.knots20260508/",
-        "7a15eca0ea948d3ec162e571551374ebe4b41e5c0daa88f58d48a03ef3f1b93a",
-    ),
+CLN_SHA256 = {
+    ("24.04", "amd64"): "35596eb5c82b663fcef9ee2257462aea1969ddd619e1ae38e058bc3198c2259c",
+    ("24.04", "arm64"): "be338927a20f21dd4787fe2eae99b147178cdcb53d71ebe613072e3b33e758f7",
+    ("26.04", "amd64"): "6b126cab01073c3e7fa92bac4ac39c789172a743610a02c6c5c32999dd0f6827",
+    ("26.04", "arm64"): "76a799e968b1ec72e743529b0b4066792fa0bdc3fc0919001e8511b5a37405e2",
 }
+KNOTS_SHA256 = {
+    "amd64": ("x86_64", "7a15eca0ea948d3ec162e571551374ebe4b41e5c0daa88f58d48a03ef3f1b93a"),
+    "arm64": ("aarch64", "7d60e2245e7a26539b1e166a4daa3546dea99e310d868f693cc65739c7051793"),
+}
+
+
+def sources():
+    arch = {"x86_64": "amd64", "aarch64": "arm64", "amd64": "amd64",
+            "arm64": "arm64"}.get(platform.machine())
+    need(arch and platform.system() == "Linux", "Managed setup requires Linux amd64 or arm64.")
+    try:
+        info = platform.freedesktop_os_release()
+    except OSError:
+        info = {}
+    # Use the older userspace ABI on Debian and Fedora.
+    abi = {("debian", "13"): "24.04", ("ubuntu", "24.04"): "24.04",
+           ("ubuntu", "26.04"): "26.04", ("fedora", "44"): "24.04"}.get(
+               (info.get("ID"), info.get("VERSION_ID")))
+    need(abi, "Managed setup requires Debian 13, Ubuntu 24.04 or 26.04, or Fedora 44.")
+    cpu, digest = KNOTS_SHA256[arch]
+    return {
+        f"clightning-v26.06.10-blake2b.4-Ubuntu-{abi}-{arch}.tar.xz": (
+            "privkeyio/lightning/releases/download/v26.06.10-blake2b.4/",
+            CLN_SHA256[abi, arch],
+        ),
+        f"bitcoin-29.5.1.knots20260508-{cpu}-linux-gnu.tar.gz": (
+            "bitcoinknots/bitcoin/releases/download/v29.5.1.knots20260508/", digest,
+        ),
+    }
 
 
 def private(path):
@@ -91,8 +114,10 @@ def download(url, limit):
 
 
 def binaries(dest):
+    assets = sources()
     private(CACHE)
-    for name, (repo, digest) in SOURCES.items():
+    for name, (repo, digest) in assets.items():
+        is_cln = name.startswith("clightning-")
         path = CACHE / name
         if not path.exists():
             data = download("https://github.com/" + repo + name, 160 << 20)
@@ -112,10 +137,10 @@ def binaries(dest):
                 for entry in archive:
                     rel = (
                         entry.name.removeprefix("./usr/")
-                        if name == CLN
+                        if is_cln
                         else entry.name.partition("/")[2]
                     )
-                    if name == KNOTS and rel not in ("bin/bitcoin-cli", "bin/bitcoind"):
+                    if not is_cln and rel not in ("bin/bitcoin-cli", "bin/bitcoind"):
                         continue
                     if not entry.isfile() or not rel.startswith(
                         ("bin/", "libexec/c-lightning/")
@@ -128,7 +153,11 @@ def binaries(dest):
                         shutil.copyfileobj(src, out)
                     target.chmod(0o700)
     for tool in ("bitcoind", "bitcoin-cli", "lightningd", "lightning-cli"):
-        run(dest / "bin" / tool, "--version")
+        cmd = [dest / "bin" / tool, "--version"]
+        compat = Path("/usr/lib/zeus-control/compat")
+        if tool.startswith("lightning") and compat.is_dir():
+            cmd = ["/usr/bin/env", f"LD_LIBRARY_PATH={compat}", *cmd]
+        run(*cmd)
 
 
 def detect():
@@ -233,11 +262,11 @@ def config(args):
 def create(args):
     rpc, auth, link = backend.settings(args)
     conf = config(args)
+    sources()
     need(
-        platform.machine() == "x86_64"
-        and re.fullmatch(r"/[A-Za-z0-9._/-]+", str(ROOT))
+        re.fullmatch(r"/[A-Za-z0-9._/-]+", str(ROOT))
         and len(os.fsencode(SOCKET)) < 108,
-        "Managed mode needs amd64 and a short home path without spaces.",
+        "Managed mode needs a short home path without spaces.",
     )
     need(
         not NODE.exists() and not detect(), "A node already exists. Connect it instead."
@@ -317,7 +346,7 @@ def create_lnd(req):
         not root.exists() and not root.is_symlink() and req.get("confirm") is True,
         "Use an empty LND installation. Existing directories are never replaced.",
     )
-    need(Path("/usr/lib/zeus-control/lnd").is_file(), "Install the unified Debian package first.")
+    need(Path("/usr/lib/zeus-control/lnd").is_file(), "Install the unified system package first.")
     alias = req["alias"].strip()
     need(
         re.fullmatch(r"[\w .-]+", alias) and len(alias.encode()) <= 32,

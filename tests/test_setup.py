@@ -14,6 +14,8 @@ import vault
 
 class Setup(unittest.TestCase):
     def setUp(self):
+        # Match the operator process even in containers with a permissive umask.
+        self.addCleanup(os.umask, os.umask(0o077))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -48,7 +50,7 @@ class Setup(unittest.TestCase):
         with patch.object(p, "download", return_value=b"wrong"):
             with self.assertRaisesRegex(ValueError, "checksum"):
                 p.binaries(self.root)
-        self.assertFalse((self.root / p.CLN).exists())
+        self.assertFalse(any((self.root / name).exists() for name in p.sources()))
 
     def test_update_metadata(self):
         data = [
@@ -65,6 +67,53 @@ class Setup(unittest.TestCase):
             self.assertEqual(updater.latest()["version"], "1.10.0-beta")
         with self.assertRaises(ValueError):
             updater.version("0.4.0/../../bin")
+
+    def test_patch_line(self):
+        rows = [dict(tag_name="v"+v, draft=False, prerelease=False)
+                for v in ("1.1.0", "1.1.10", "1.1.2", "1.2.0", "1.1.11-beta",
+                          "0.9.9", "2.0.0", "1.1.12", "1.1.13")]
+        rows[-1]["draft"] = True
+        rows[-2]["prerelease"] = True
+        self.patch(updater.control, "VERSION", "1.1.0")
+        with patch.object(updater, "download", return_value=json.dumps(rows)):
+            self.assertEqual(updater.latest_patch(), "1.1.10")
+        with patch.object(updater, "download", return_value=json.dumps(rows[:1])):
+            self.assertIsNone(updater.latest_patch())
+
+    def test_fresh_bundle(self):
+        self.patch(updater, "trusted", lambda: True)
+        with patch.object(updater, "download", side_effect=OSError) as get, patch.object(updater, "invoke") as call:
+            updater.install_fresh(False, "--read-only")
+            get.assert_not_called()
+            call.assert_called_once_with(updater.control.BASE, "install", "--read-only")
+            self.assertIn("unavailable", updater.install_fresh(True))
+            self.assertEqual(get.call_count, 1)
+            updater.HOME.mkdir()
+            (updater.HOME / "config.json").touch()
+            with self.assertRaisesRegex(ValueError, "already configured"):
+                updater.install_fresh(True)
+            self.assertEqual(call.call_count, 2)
+
+    def test_fresh_failure_never_retries(self):
+        self.patch(updater, "trusted", lambda: True)
+        self.patch(updater, "latest_patch", lambda: "1.1.3")
+        self.patch(updater.control, "VERSION", "1.1.0")
+        with patch.object(updater, "signed_source", side_effect=ValueError("signature")), patch.object(updater, "invoke") as call:
+            with self.assertRaisesRegex(ValueError, "verify"):
+                updater.install_fresh(True)
+            call.assert_not_called()
+        self.patch(updater, "signed_source", lambda *_: self.root)
+        (self.root / "control.py").write_text("UPDATE_FORMAT = 2")
+        for actual in ("1.1.2", "1.1.3"):
+            with patch.object(updater, "invoke", return_value=actual) as call:
+                with self.assertRaisesRegex(ValueError, "verify"):
+                    updater.install_fresh(True)
+                call.assert_called_once_with(self.root, "--version")
+        (self.root / "control.py").write_text("UPDATE_FORMAT = 1")
+        with patch.object(updater, "invoke", side_effect=["1.1.3", ValueError("install failed")]) as call:
+            with self.assertRaisesRegex(ValueError, "install failed"):
+                updater.install_fresh(True)
+            self.assertEqual(call.call_count, 2)
 
     def test_verification(self):
         # Ephemeral test key only. No signing material is shipped with Zeus.

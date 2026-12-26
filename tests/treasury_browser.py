@@ -24,9 +24,21 @@ def exercise(browser, root):
     find = page.locator
     page.wait_for_function("!reading")
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    for width in (320, 384, 600, 601, 768, 1240, 1520):
+        page.set_viewport_size({"width":width,"height":860})
+        page.evaluate("setLayout(true)")
+        assert find(".donateSuffix").is_visible() == (width > 600)
+        if width <= 1240:
+            menu, mode, donate = [find(selector).bounding_box() for selector in ("#menuOpen", "#mode", "#donate")]
+            assert menu["x"] + menu["width"] <= mode["x"]
+            assert mode["x"] + mode["width"] <= donate["x"]
+            assert donate["x"] + donate["width"] <= width
+            centers = [box["y"] + box["height"]/2 for box in (menu, mode, donate)]
+            assert max(centers) - min(centers) < 1
     for width, advanced in [(390, True), (390, False), (1520, True), (1520, False)]:
         page.set_viewport_size({"width":width,"height":860})
         page.evaluate("advanced => setLayout(advanced)",advanced)
+        assert find(".donateSuffix").is_visible() == (not advanced or width > 600)
         find("#donate").click()
         assert find("#donation").is_visible()
         assert "BOLT12 offer" in find("#donation strong").first.text_content()

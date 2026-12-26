@@ -164,18 +164,18 @@ dialog p{margin:10px 0}
 .prefs .toolbar{padding:0 0 14px;justify-content:start}
 .prefs input{border:1px solid var(--line);border-radius:8px;font:inherit;padding:9px;min-width:0;flex:1}
 #settingsHint{margin-bottom:14px}
-#options article{display:grid;grid-template-columns:minmax(0,4fr) repeat(4,minmax(0,1fr));gap:10px;align-items:center;border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
-#options small{display:block}
-#options article>div:last-child{text-align:right}
-#options article>div:first-child small{display:inline;color:var(--green)}
+:is(#options,#bundleList) article{display:grid;grid-template-columns:minmax(0,4fr) repeat(3,minmax(0,1fr)) minmax(104px,1fr);gap:10px;align-items:center;border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
+:is(#options,#bundleList) small{display:block}
+:is(#options,#bundleList) article>div:last-child{text-align:right}
+:is(#options,#bundleList) article>div:first-child small{display:inline;color:var(--green)}
 #mobileAll{display:none}
 .all{accent-color:var(--green);vertical-align:middle}
 @media(max-width:940px){
 #mobileAll{display:inline;margin-left:10px}
 .metrics{grid-template-columns:1fr 1fr}
-#options article{grid-template-columns:repeat(4,minmax(0,1fr));font-size:12px}
-#options article>div:first-child{grid-column:1/-1}
-#options button{padding:6px}
+:is(#options,#bundleList) article{grid-template-columns:repeat(4,minmax(0,1fr));font-size:12px}
+:is(#options,#bundleList) article>div:first-child{grid-column:1/-1}
+:is(#options,#bundleList) button{padding:6px}
 }
 @media(max-width:600px){
 nav{display:grid;grid-template-columns:1fr 1fr;height:74px}
@@ -192,7 +192,7 @@ nav button{height:36px}
 .settingSection[open]>summary::before{content:'▾'}
 .settingSection>summary span{margin-left:auto;color:var(--green);font-size:13px;font-weight:600}
 .settingSection>summary small{min-width:76px;text-align:right}
-#options article{padding:14px}
+:is(#options,#bundleList) article{padding:14px}
 .tuning{margin-top:15px;padding:12px;background:#f5f9f8;border-radius:10px}
 .tuning summary{color:var(--green);font-weight:600}
 .routeQuote{font-size:12px;overflow-wrap:anywhere}
@@ -200,8 +200,10 @@ nav button{height:36px}
  .settingSection>summary{display:grid;grid-template-columns:10px 1fr auto;gap:5px;padding:12px}
  .settingSection>summary b{grid-column:2/4}
  .settingSection>summary span{margin:0;grid-column:2;font-size:11px}
- #options article{padding:10px;gap:6px}
+ :is(#options,#bundleList) article{padding:10px;gap:6px}
  .prefs{padding:10px}
+ :is(#options,#bundleList) article>div:last-child{grid-column:1/-1}
+ :is(#options,#bundleList) article{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 
 .choice:not([hidden]){display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600}
@@ -598,6 +600,14 @@ dialog p{overflow-wrap:anywhere}
 .guiding #rail .guidedAction{order:1}
 .advanced.guiding #rail .guidedAction{order:0}
 @media(min-width:541px){:root:not(.advanced).guiding #rail .guidedAction{order:0}}
+/* Keep Safe Mode and its hint in one fixed flex slot when Guide changes. */
+@media(max-width:720px){
+ :root:not(.advanced) #rail .guidedAction{display:inline-flex;align-items:center}
+ :root:not(.advanced,.guiding) #rail .guidedAction .guideHint{display:inline-flex;visibility:hidden;width:18px;margin-left:5px}
+}
+@media(max-width:540px){
+ :root:not(.advanced) #rail .guidedAction{order:1}
+}
 @media(max-width:940px){
  .guiding #grid td[data-label]::before{display:none}
  .guiding #grid .mobileGuide{display:block;color:var(--sub);font-size:11px;margin-bottom:4px}
@@ -656,6 +666,8 @@ body:has(.expandedMap){overflow:hidden}
 .mapPeer>span:last-child{text-align:right}
 .mapPeer.active{background:var(--pale)}
 .mapBack{justify-content:space-between;margin-bottom:12px}
+.mapBack:has([data-return]){position:sticky;top:-18px;z-index:1;background:var(--surface);padding:8px 0}
+.mapBack [data-return]{margin-right:auto}
 .mapBack button,.runLog .traceButton{font-size:12px;padding:5px 9px}
 .runLog .traceButton{margin-top:6px}
 @media(max-width:980px){
@@ -874,7 +886,11 @@ body:has(.expandedMap){overflow:hidden}
 #trafficStatus{display:block;margin-top:10px;color:var(--sub)}
 #trafficLists{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:18px}
 #trafficLists .trafficBar,.trafficRow{justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
-#trafficLists section>div+div{max-height:395px;overflow:auto;padding-right:6px}
+#trafficLists section>div+div{max-height:395px;overflow:auto}
+#trafficLists section>div{scrollbar-gutter:stable;padding-right:6px}
+#trafficLists .trafficBar{overflow:auto;padding-right:6px}
+.routeActions{display:grid;grid-template-columns:repeat(2,6.6em);gap:6px;margin-left:auto;font-size:13px}
+.routeActions button{font-size:12px;padding:7px 10px;text-align:left;white-space:nowrap}
 .trafficRow{font-size:13px}
 .trafficRow span{flex:1;min-width:120px;overflow-wrap:anywhere}
 .trafficRow small{display:block;color:var(--sub);margin-top:4px}
@@ -894,7 +910,7 @@ body:has(.expandedMap){overflow:hidden}
 
 .brandGroup{display:flex;flex-direction:column;align-items:stretch;gap:2px}
 #donate{display:flex;align-items:center;justify-content:center;gap:5px;font-size:12px;line-height:18px;padding:3px 6px;background:transparent;color:var(--sub);border:0}
-#donate span{font-size:17px;color:var(--green)}
+#donate > [aria-hidden]{font-size:17px;color:var(--green)}
 #donate:hover{color:var(--green);background:var(--inset)}
 .advanced .brandGroup #mode{padding:0;border:0}
 @media(min-width:1241px){
@@ -919,3 +935,17 @@ body:has(.expandedMap){overflow:hidden}
 #pluginFile,#pluginRestore{max-width:100%}
 .pluginValues{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:16px;margin-top:14px}
 .pluginValues b{display:block;font-size:20px}
+
+@media(max-width:1240px){
+ .advanced .brandGroup{flex:1;min-width:0;flex-direction:row;align-items:center;justify-content:space-between}
+ .advanced #donate{min-height:44px;white-space:nowrap}
+}
+@media(max-width:600px){
+ .advanced #donate .donateSuffix{display:none}
+}
+@media(max-width:380px){
+ .advanced .top{gap:7px}
+ .advanced #mode{font-size:17px;gap:3px}
+ .advanced #mode svg:first-child{width:28px;height:28px;margin-right:1px}
+ .advanced #donate{padding-inline:3px;gap:3px}
+}

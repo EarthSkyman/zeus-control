@@ -2034,7 +2034,7 @@ const systemTools=(()=>{
 })();
 
 function switchTab(name){
- if(tab==='map'&&name!=='map')networkMap.leaveReplay();
+ if(tab==='map')networkMap.leave(name==='map');
  if(name==='records'){
   recordKey='';
   if(tab!=='map'){recordUntil=null;recordPage=1}
@@ -2573,6 +2573,26 @@ async function loadAutoStats(){
  }
 }
 // The map only reads observations and log rows. It never issues a routing command.
+// Keep progress relative to the current hop when the camera moves. Consume the
+// frame's remaining CSS pixels across as many projected segments as necessary.
+function advanceTraffic(track,points,now){
+ let remaining=Math.max(0,now-track.previous)*track.rate/1000;
+ track.previous=now;
+ while(track.hop<points.length-1){
+  const a=points[track.hop],b=points[track.hop+1];
+  const length=Math.hypot(b.px-a.px,b.py-a.py);
+  const distance=length*(1-track.fraction);
+  if(remaining<distance){
+   track.fraction+=remaining/length;
+   break;
+  }
+  remaining-=distance;
+  track.fraction=0;
+  track.hop++;
+  track.arrivals.push(now-remaining*1000/track.rate);
+ }
+ return track.hop+track.fraction;
+}
 const networkMap=(()=>{
  const canvas=$('mapCanvas'),ctx=canvas.getContext('2d'),info=$('mapInfo');
  let owner='',snapshot=null,nodes=new Map(),edges=[],selected='',hover='',trace=null,steps=[],active=-1;
@@ -2645,8 +2665,11 @@ const networkMap=(()=>{
  const from=$('trafficFrom'),through=$('trafficTo'),speed=$('trafficSpeed'),lists=$('trafficLists');
  const status=$('trafficStatus'),toggle=$('trafficToggle'),traffic=$('trafficAll');
  const columns={rebalance:$('trafficRebalances'),forward:$('trafficForwards')};
- let batch=null,history=[],generation=0,loading=false;
- for(let i=1;i<=10;i++)speed.add(new Option(i+' s',i));
+ let highlights=null,batch=null,history=[],generation=0,loading=false;
+ const [timed,fixed]=speed.querySelectorAll('optgroup');
+ for(let i=1;i<=10;i++)timed.append(new Option(i+' s',i));
+ for(const rate of [50,100,150,200,300,400,600,800,1000])fixed.append(new Option(rate+' px/s','px'+rate));
+ hint(speed.parentElement,'Playback','Seconds set the total time for each transaction. Fixed speed moves the light in screen pixels per second. Longer paths take longer. Changes apply from the next transaction, including live traffic.');
  const live=$('trafficLive');
  hint($('trafficLiveLabel'),'Live traffic','Animate new settled activity on each dashboard refresh while the live map is visible. Uses Replay speed and Data exclusions. Dates apply only to history.');
  let watching=null,inView=false;
@@ -2675,7 +2698,7 @@ const networkMap=(()=>{
   for(const row of feed.rows)session.seen.set(row.ref,Date.now());
   for(const [ref,at] of session.seen)if(Date.now()-at>3600000)session.seen.delete(ref);
   if(baseline&&batch?.live)stopReplay('Live traffic updated.');
-  if(fresh.length&&!loading&&(!batch||batch.live))startReplay(fresh,true);
+  if(fresh.length&&!highlights&&!loading&&(!batch||batch.live))startReplay(fresh,true);
  }
  const replayKey=()=>'zeus.replay.'+owner;
  function restoreReplay(){
@@ -2717,19 +2740,66 @@ const networkMap=(()=>{
    box.innerHTML=rows.slice(0,limit).map(r=>{
     return '<div class="trafficRow"><span>'+peer(r.path[0])+' → '+peer(r.path.at(-1))+
      '<small>'+(r.approximate?'≈ ':'')+esc(ecoTime(r.at))+' · '+esc(amount(r.amount))+
-     ' · '+(r.forward?'Earned ':'Paid ')+esc(amount(r.fee))+'</small></span><button data-row="'+r.index+'">Replay</button></div>';
+     ' · '+(r.forward?'Earned ':'Paid ')+esc(amount(r.fee))+'</small></span><div class="routeActions"><button data-show="'+r.index+'">Show</button><button data-row="'+r.index+'">Replay</button></div></div>';
    }).join('')||'<small>No activity in this range.</small>';
    if(rows.length>limit)box.insertAdjacentHTML('beforeend','<button data-more="'+kind+'">Show more · '+num(rows.length-limit)+' remaining</button>');
    if(!more)box.scrollTop=0;
   }
  }
+ function clearHighlights(){
+  if(!highlights)return;
+  ({zoom,dx,dy,yaw,pitch}=highlights.camera);
+  highlights=null;hud.hidden=true;$('trafficStop').textContent='Stop';
+  viewControls();paint();
+ }
+ function exitRoute(){
+  if(!trace)return;
+  trace=recover=null;active=-1;selected=hover='';drag=null;
+  request++;fetching=false;info.scrollTop=0;notice('');
+  if(snapshot){showInfo();tabs()}
+  fit();
+ }
+ function leave(reselect){
+  if(reselect){if(trace)$('mapLive').click();return}
+  leaveReplay();
+  if(trace){exitRoute();historic=false;checked=0;watching=null}
+  else if(fetching&&!dirty){request++;fetching=false;checked=0;historic=!!snapshot&&snapshot.at!==snapshot.latest}
+ }
+ function showPaths(rows){
+  if(batch)stopReplay();
+  else clearHighlights();
+  const links=new Map(),vertices=new Set();
+  let count=0;
+  for(const row of rows){
+   const ids=routeIds(row);
+   if(!ids)continue;
+   count++;
+   row.path.forEach((scid,i)=>{
+    const a=ids[i],b=ids[i+1];
+    vertices.add(a);vertices.add(b);
+    links.set(scid,{a,b});
+   });
+  }
+  const skipped=rows.length-count;
+  const label=count+' highlighted'+(skipped?' · '+skipped+' unavailable on this map':'');
+  if(!count){
+   status.textContent=rows.length?'No complete paths on this map. Try a historic observation.':'No activity in this range.';
+   notice(status.textContent);return;
+  }
+  exitRoute();
+  highlights={links,vertices,camera:{zoom,dx,dy,yaw,pitch},failed:rows[0].outcome==='failed',planned:rows[0].outcome==='unresolved'};
+  hud.firstElementChild.textContent=status.textContent=label+(highlights.failed?' · Failed attempt':highlights.planned?' · Unconfirmed':'');
+  $('trafficStop').textContent='Clear highlights';hud.hidden=false;
+  hover=selected='';notice('');showInfo();fit();zoom=1/spread;
+  canvas.scrollIntoView({block:'center'});
+ }
  function stopReplay(message){
+  clearHighlights();
   generation++;loading=false;traffic.disabled=false;
   if(batch){
    cancelAnimationFrame(batch.frame);
    if(!batch.live){
     ({zoom,dx,dy,yaw,pitch,selected}=batch.camera);
-    three.checked=batch.was3D;
    }
    batch=null;hud.hidden=light.hidden=true;showInfo();paint();
   }
@@ -2740,12 +2810,22 @@ const networkMap=(()=>{
   for(const box of Object.values(columns))box.replaceChildren();
   status.textContent='Blank dates use all retained activity · Local time · Data exclusions apply';
  }
+ // The dashboard writer can temporarily block reads. Never retry a settings change.
+ async function readMap(action,args,current){
+  for(let attempt=0;current();attempt++){
+   try{return await call(action,args)}
+   catch(e){
+    if(!e.message.startsWith('Another request')||attempt>=4)throw e;
+    await new Promise(resolve=>setTimeout(resolve,300*2**attempt));
+   }
+  }
+ }
  async function loadTraffic(play=false){
-  stopReplay();
-  const ticket=generation,node=owner;
+  if(play||!highlights)stopReplay();
+  const ticket=++generation,node=owner;
   history=[];
   for(const box of Object.values(columns))box.replaceChildren();
-  if(!snapshot||trace){status.textContent='Open a network graph first. Close any route details.';return}
+  if(!snapshot){status.textContent='Waiting for the network graph…';return}
   const first=from.value?new Date(from.value+'T00:00:00').getTime()/1000:0;
   const end=through.value?new Date(through.value+'T00:00:00'):null;
   if(end)end.setDate(end.getDate()+1);
@@ -2758,7 +2838,8 @@ const networkMap=(()=>{
    for(const kind of ['forward','rebalance']){
     for(let page=1;;page++){
      status.textContent='Loading activity · '+num(rows.length)+' records';
-     const log=await call('transaction_history',{node,kind,page,days:180,sort:'at',desc:false,replay:[first,stop],until});
+     const log=await readMap('transaction_history',{node,kind,page,days:180,sort:'at',desc:false,replay:[first,stop],until},
+      ()=>ticket===generation);
      if(ticket!==generation)return;
      until=log.until;
      if(revision!==undefined&&revision!==log.exclusions?.revision)throw Error('Exclusions changed. Reload Replay.');
@@ -2772,12 +2853,18 @@ const networkMap=(()=>{
    if(!lists.hidden)renderTraffic();
    status.textContent=num(rows.length)+' records · Local time · Oldest first during replay · Data exclusions apply';
    if(play)startReplay(rows);
-  }catch(e){if(ticket===generation)status.textContent=e.message}
+  }catch(e){
+   if(ticket===generation){
+    status.textContent=e.message+' ';
+    const retry=document.createElement('button');
+    retry.textContent='Retry';retry.onclick=()=>loadTraffic(play);status.append(retry);
+   }
+  }
   finally{if(ticket===generation)loading=traffic.disabled=false}
  }
  function startReplay(rows,isLive=false){
-  if(!isLive)stopReplay();
-  if(!snapshot||trace){status.textContent='Close route details before replay.';return}
+  if(!isLive){stopReplay();exitRoute()}
+  if(!snapshot||trace)return;
   const queue=[];
   for(const row of rows){
    const ids=routeIds(row);
@@ -2790,10 +2877,9 @@ const networkMap=(()=>{
    batch.queue.push(...queue);
    return;
   }
-  batch={live:isLive,queue,index:0,camera:{zoom,dx,dy,yaw,pitch,selected},was3D:three.checked,note};
+  batch={live:isLive,queue,index:0,camera:{zoom,dx,dy,yaw,pitch,selected},note};
   hud.hidden=light.hidden=false;
   if(!isLive){
-   three.checked=true;
    selected=hover='';showInfo();fit();zoom=1/spread;
    canvas.scrollIntoView({block:'center'});
   }
@@ -2804,18 +2890,21 @@ const networkMap=(()=>{
   if(tab!=='map'||owner!==data?.node){leaveReplay();return}
   const {queue,index,note}=batch,{row,ids}=queue[index];
   if(batch.start==null){
-   batch.start=now;batch.ms=Number(speed.value)*1000;
+   batch.start=now;
+   batch.track=speed.value.startsWith('px')?
+    {rate:Number(speed.value.slice(2)),previous:now,hop:0,fraction:0,arrivals:[now]}:null;
+   if(!batch.track)batch.ms=Number(speed.value)*1000;
    const label=(batch.live?'Live · ':'')+(index+1)+' / '+queue.length+' · '+(row.forward?'Routed':'Rebalance')+' · '+ecoTime(row.at)+' · '+amount(row.amount);
    hud.firstElementChild.textContent=label;
    status.textContent=label+note;
   }
-  const t=Math.min(1,(now-batch.start)/batch.ms);
   if(light.width!==canvas.width||light.height!==canvas.height){light.width=canvas.width;light.height=canvas.height}
   glow.setTransform(light.width/width,0,0,light.height/height,0,0);
   glow.clearRect(0,0,width,height);
   const pts=ids.map(id=>nodes.get(id)),last=pts.length-1;
   const color=row.forward?'#21daca':'#ff5379';
-  const position=t*last,hop=Math.min(last-1,Math.floor(position));
+  const position=batch.track?advanceTraffic(batch.track,pts,now):Math.min(1,(now-batch.start)/batch.ms)*last;
+  const hop=Math.min(last-1,Math.floor(position));
   const a=pts[hop],b=pts[hop+1],fraction=position-hop;
   const x=a.px+(b.px-a.px)*fraction,y=a.py+(b.py-a.py)*fraction;
   glow.save();glow.lineCap='round';glow.strokeStyle=color;glow.lineWidth=2.5;
@@ -2831,12 +2920,13 @@ const networkMap=(()=>{
    glow.globalAlpha=strength;glow.fillStyle=g;glow.fillRect(px-r,py-r,2*r,2*r);
   }
   pts.forEach((n,i)=>{
-   const age=(position-i)*batch.ms/last;
+   if(batch.track&&i>batch.track.hop)return;
+   const age=batch.track?now-batch.track.arrivals[i]:(position-i)*batch.ms/last;
    if(age>=-90&&age<360)pulse(n.px,n.py,n.radius+19,1-Math.abs(age)/(age<0?90:360));
   });
   pulse(x,y,16,1);glow.fillStyle='white';glow.beginPath();glow.arc(x,y,4,0,2*Math.PI);glow.fill();
   glow.restore();
-  if(t===1){
+  if(position>=last){
    if(index+1===queue.length){
     batch.frame=requestAnimationFrame(()=>{
      if(index+1===queue.length)stopReplay((batch.live?'Live traffic · ':'Replayed ')+queue.length+note);
@@ -2849,14 +2939,22 @@ const networkMap=(()=>{
  }
  toggle.onclick=()=>{
   lists.hidden=!lists.hidden;toggle.setAttribute('aria-expanded',String(!lists.hidden));
-  if(!lists.hidden){if(batch||loading)renderTraffic();else loadTraffic()}
+  if(lists.hidden||loading)return;
+  if((batch&&!batch.live)||(highlights&&history.length))renderTraffic();
+  else loadTraffic();
  };
  traffic.onclick=()=>loadTraffic(true);
- $('trafficStop').onclick=()=>stopReplay('Replay stopped.');
+ $('trafficStop').onclick=()=>{
+  if(!highlights)return stopReplay('Replay stopped.');
+  clearHighlights();
+  if(!loading)status.textContent='Highlights cleared.';
+ };
  lists.onclick=e=>{
   const b=e.target.closest('button');
   if(!b||loading)return;
   if(b.dataset.more)renderTraffic(b.dataset.more);
+  else if(b.dataset.showAll)showPaths(history.filter(r=>r.kind===b.dataset.showAll));
+  else if(b.dataset.show!=null)showPaths([history[Number(b.dataset.show)]]);
   else if(b.dataset.play)startReplay(history.filter(r=>r.kind===b.dataset.play));
   else if(b.dataset.row)startReplay([history[Number(b.dataset.row)]]);
  };
@@ -2879,14 +2977,14 @@ const networkMap=(()=>{
   if(effects.hidden){depthPanel.hidden=true;effects.setAttribute('aria-expanded','false')}
   $('mapStage').classList.toggle('shaded',spatial()&&backdrop.checked);
   spacingInput.disabled=lines.disabled=hideNames.disabled=!!trace;
-  three.disabled=!!trace||!!(batch&&!batch.live);
+  three.disabled=!!trace;
   gestures.textContent=spatial()?'Drag to rotate · Middle-drag or Shift-drag to pan · Scroll to zoom · Select a node':flatHint;
   canvas.setAttribute('aria-label',spatial()?'3D network graph. Arrow keys rotate, Shift and arrows pan, plus and minus zoom. Search or use the peer list to select nodes.':flatLabel);
   $('mapReset').title=spatial()?'Restore initial rotation and zoom':'Clear manually dragged positions for this layout';
   $('mapReset').textContent=spatial()?'Reset view':'Reset layout';
  }
  function saveView(){
-  try{localStorage.setItem('zeus.layout.'+owner,JSON.stringify([layout.value,center.checked,batch&&!batch.live?batch.was3D:three.checked,hideNames.checked,spread,lines.checked,emphasize.checked,perspective.checked,fade.checked,backdrop.checked]))}
+  try{localStorage.setItem('zeus.layout.'+owner,JSON.stringify([layout.value,center.checked,three.checked,hideNames.checked,spread,lines.checked,emphasize.checked,perspective.checked,fade.checked,backdrop.checked]))}
   catch{notice('Map preferences could not be saved in this browser.')}
  }
  lines.onchange=()=>{
@@ -3059,7 +3157,7 @@ const networkMap=(()=>{
   $('mapCriterion').hidden=!!trace;
   if(trace){
    const paid=trace.outcome==='settled';
-   info.innerHTML='<div class="mapBack"><button data-return>← '+(trace.fromData?'Data':'Logs')+'</button><button data-clear>Clear route</button></div>'+
+   info.innerHTML='<div class="mapBack"><button data-return>← '+(trace.fromData?'Data':'Logs')+'</button><button data-clear>Clear route</button><button data-on-map>Show on map</button></div>'+
     '<small>'+esc(ecoTime(trace.at))+(trace.fromData?'':' · Run '+esc(trace.run.slice(0,8)))+'</small><h2>'+esc({settled:'Settled',failed:'Failed',unresolved:'Unresolved'}[trace.outcome])+' route'+guide('Route','Numbers follow the logged channel order. Dashed segments have no confirmed traversal. Missing historical identities stay unknown. Hop fees are differences between successive amounts.')+'</h2>'+
     line(trace.forward?'Forwarded':paid?'Delivered':'Requested',amount(trace.amount))+(paid?line(trace.forward?'Fees earned':'Fees paid',amount(trace.fee)):'')+
     (trace.reason?'<p>'+esc(trace.reason)+'</p>':'')+
@@ -3081,7 +3179,7 @@ const networkMap=(()=>{
    }).join('');
  }
  function pick(id){
-  selected=id;trace=null;hover='';active=-1;info.scrollTop=0;notice('');
+  exitRoute();selected=id;hover='';active=-1;info.scrollTop=0;notice('');
   showInfo();paint();
  }
  function draw(){
@@ -3116,10 +3214,21 @@ const networkMap=(()=>{
   }
   if(lines.checked)for(const e of edges){
    if(focus&&(e.a===focus.id||e.b===focus.id))continue;
-   stroke(nodes.get(e.a),nodes.get(e.b),e.direct?c.Link:c.Grey,.55+Math.min(3,Math.sqrt(e.cap/2e9)),trace?.055:focus?.075:e.direct?.57:.19);
+   stroke(nodes.get(e.a),nodes.get(e.b),e.direct?c.Link:c.Grey,.55+Math.min(3,Math.sqrt(e.cap/2e9)),trace?.055:highlights?.045:focus?.075:e.direct?.57:.19);
   }
   const linked=lines.checked?focus:nodes.get(selected);
   if(linked&&!trace)for(const e of linked.links)stroke(linked,nodes.get(e.a===linked.id?e.b:e.a),e.direct?c.Link:c.Grey,1.8,.87);
+  if(highlights){
+   ctx.save();ctx.globalAlpha=1;
+   ctx.strokeStyle=highlights.failed?c.Try:highlights.planned?c.Grey:c.Ok;
+   ctx.lineWidth=2.6;
+   if(highlights.failed||highlights.planned)ctx.setLineDash([6,4]);
+   for(const {a,b} of highlights.links.values()){
+    const u=nodes.get(a),v=nodes.get(b);
+    ctx.beginPath();ctx.moveTo(u.px,u.py);ctx.lineTo(v.px,v.py);ctx.stroke();
+   }
+   ctx.restore();
+  }
   function circle(n,r,color,outline){
    if(space&&r===n.radius){
     const light=ctx.createRadialGradient(n.px-r*.34,n.py-r*.4,0,n.px,n.py,r);
@@ -3132,6 +3241,12 @@ const networkMap=(()=>{
   for(const n of order){
    ctx.globalAlpha=trace?.09:focus&&n!==focus&&!focus.peers.has(n.id)?.18:1;
    if(space&&n!==focus&&n.id!==owner)ctx.globalAlpha*=fading?.62+.38*n.depth:.8+.2*n.depth;
+   if(highlights){
+    if(highlights.vertices.has(n.id)){
+     ctx.globalAlpha=1;
+     circle(n,n.radius+4,c.inset,highlights.failed?c.Try:highlights.planned?c.Grey:c.Ok);
+    }else if(n!==focus)ctx.globalAlpha*=.35;
+   }
    if(n.id===owner||n===focus)circle(n,n.radius+3,c.inset,n===focus?c.ink:c.Red);
    circle(n,n.radius,c[tone(n)],c.inset);
   }
@@ -3287,10 +3402,14 @@ const networkMap=(()=>{
   if(b.hasAttribute('data-return')){
    const {outcome,fromData}=trace;
    if(full.getAttribute('aria-pressed')==='true')full.click();
-   pick('');fit();if(fromData){switchTab('records');return}switchTab('automation');
+   if(fromData){switchTab('records');return}switchTab('automation');
    document.querySelector('[data-outcome="'+outcome+'"]').scrollIntoView();return;
   }
-  if(b.hasAttribute('data-clear')){pick('');fit()}
+  if(b.hasAttribute('data-on-map')){showPaths([trace]);return}
+  if(b.hasAttribute('data-clear')){
+   if(trace)$('mapLive').click();
+   else {pick('');fit()}
+  }
   if(b.dataset.peer)locate(b.dataset.peer);
   if(b.dataset.hop!=null){active=Number(b.dataset.hop);info.querySelectorAll('[data-hop]').forEach(x=>x.classList.toggle('active',x===b));paint()}
  };
@@ -3314,15 +3433,19 @@ const networkMap=(()=>{
   const node=owner;
   if(!snapshot)notice('Loading the latest channel graph…');
   try{
-   const result=await call(settings?'map_settings':'network_map',{node,at,...settings,known:snapshot?.at});
+   const args={node,at,...settings,known:snapshot?.at};
+   const result=settings?await call('map_settings',args):await readMap('network_map',args,()=>ticket===request);
    if(node!==owner||ticket!==request)return;
    checked=Date.now();
    if(settings){dirty=false;$('mapOptions').hidden=true;$('mapPrefs').setAttribute('aria-expanded','false')}
    if(!dirty){$('mapMinutes').value=result.minutes;$('mapThreshold').value=result.threshold}
    if(result.nodes||settings||snapshot?.threshold!==result.threshold||snapshot?.minutes!==result.minutes){
-    if(batch)stopReplay('Map changed. Replay stopped.');
+    if(batch||highlights)stopReplay('Map changed.');
     snapshot={...snapshot,...result};
     notice('');tabs();build();
+    if(!lists.hidden&&!loading){
+     if(history.length)renderTraffic();else loadTraffic();
+    }
    }else if(snapshot){notice('');tabs();paint()}
    const route=recover;recover=null;
    if(route && trace===route && steps.some(s=>!s.a||!s.b)){
@@ -3363,12 +3486,12 @@ const networkMap=(()=>{
    $('subtitle').textContent=num(nodes.size)+' nodes · '+num(edges.length)+' channels · Every '+snapshot.minutes+' min';
    paint();
   }else $('subtitle').textContent='Lightning · Network observations';
-  if(!batch&&!fetching&&(!snapshot||(!historic&&Date.now()-checked>55000)))load();
+  if(!batch&&!highlights&&!fetching&&(!snapshot||(!historic&&Date.now()-checked>55000)))load();
  }
  $('mapDay').onchange=()=>{timesForDay();load(Number($('mapTime').value))};
  $('mapTime').onchange=()=>load(Number($('mapTime').value));
- $('mapLive').onclick=()=>{historic=false;tabs();load()};
- $('mapHistoric').onclick=()=>{historic=true;tabs();if(snapshot)load(snapshot.at)};
+ $('mapLive').onclick=()=>{exitRoute();historic=false;tabs();load()};
+ $('mapHistoric').onclick=()=>{exitRoute();historic=true;tabs();if(snapshot)load(snapshot.at)};
  $('mapPrefs').onclick=()=>{const el=$('mapOptions');el.hidden=!el.hidden;$('mapPrefs').setAttribute('aria-expanded',String(!el.hidden))};
  $('mapOptions').oninput=()=>{dirty=true};
  $('mapOptions').onsubmit=e=>{
@@ -3377,7 +3500,7 @@ const networkMap=(()=>{
  };
  new ResizeObserver(paint).observe(canvas);
  new MutationObserver(paint).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
- return {open,paint,leaveReplay,watch,observeTraffic,archive(at){trace=recover=null;selected=hover='';historic=true;load(at)}};
+ return {open,paint,leave,watch,observeTraffic,archive(at){trace=recover=null;selected=hover='';historic=true;load(at)}};
 })();
 
 let exclusionDraft=null;

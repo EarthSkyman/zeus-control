@@ -1,14 +1,10 @@
-# Zeus Control — 1.0.0 (CLN + LND)
+# Zeus Control — 1.1.0 (CLN + LND)
 
-[![Download 1.0.0 (CLN + LND)](docs/download-1.0.0.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.0.0)
+[Latest published version](https://github.com/EarthSkyman/zeus-control/releases/latest) · [Linux installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.1.0) · [Installation and verification](SETUP.md#start)
 
-[![Zeus verification](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml)
+Version 1.1.0 adds ARM64, Ubuntu 26.04 LTS and Fedora 44 packages. It also fixes a Setup hang when the browser waits for the page to load. Use a verified signed release for production.
 
-[Trust and verification](TRUST.md) · [Test results](docs/validation/README.md) · [Changelog](CHANGELOG.md)
-
-The first stable release adds server-side fee batches, on-demand rebalance, traffic replay, reusable CLN BOLT12 offers, signed dashboard plugins and API access. Open Problems to inspect unresolved operations and see recovery instructions. Features marked Beta remain experimental.
-
-**Zeus Control supports both XBT Core Lightning (CLN) and XBT Lightning Fork (LND).** One dashboard and one installer for Debian 13 and Ubuntu 24.04 LTS on amd64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. Keep your current installation until you choose to update. [Beta 5](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.5.0-beta) remains available.
+**Zeus Control supports both XBT Core Lightning (CLN) and XBT Lightning Fork (LND).** One dashboard for Debian 13, Ubuntu 24.04 and 26.04 LTS, and Fedora 44 on x86-64 and ARM64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. Keep your current installation until you choose to update. [Beta 5](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.5.0-beta) remains available.
 
 Lightning Fork supports atomic batch openings and individual splices when enabled. Multi-channel splices and managed daemon configuration remain CLN-specific. LND forwarding failures are only recorded while the event listener is connected. Treat cost totals as partial when wallet evidence is incomplete. Read [setup and limitations](SETUP.md) before testing.
 
@@ -16,7 +12,7 @@ Manage channels individually or in batches, change routing fees, rebalance, spli
 
 **Zeus Control controls real funds.** Review [security and recovery](SECURITY.md) before installation. Safe Mode starts enabled. It still permits reviewed transactions. Run one manager per node. Pause competing writers and resolve pending commands first.
 
-[Screenshots](#network-map-preview) · [Features](#dashboard-features) · [Debian setup and recovery](SETUP.md) · [Source upgrade](#source-upgrade) · [Operator guide](OPERATIONS.md) · [API and MCP](API.md) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
+[Screenshots](#network-map-preview) · [Features](#dashboard-features) · [Linux setup and recovery](SETUP.md) · [Source upgrade](#source-upgrade) · [Operator guide](OPERATIONS.md) · [API and MCP](API.md) · [Report a bug](https://github.com/EarthSkyman/zeus-control/issues)
 
 ## Dashboard previews (CLN + LND)
 
@@ -47,7 +43,7 @@ Switch to **Zeus Advanced** from the top of the sidebar. Use **Guide** to show c
 - **Treasury** tracks equity, wallet confirmations, pending funds, inbound and outbound liquidity, routing revenue, costs and returns. Copy the on-chain address or create BOLT11 invoices with local QR codes. With CLN offers enabled, create a reusable BOLT12 offer for a specified or payer-chosen amount and track receipts.
 - **Our channels** shows uptime, balances, HTLCs, funding details, forwarding activity and realized fees. Edit base and proportional fees, rebalance selected channels, splice or request a cooperative close. CLN batch splicing is **Beta**. Mitigation is on by default. LND supports individual splices when enabled.
 - **Available nodes** compares capacity, connectivity, estimated uptime, centrality and advertised fees. Connect to peers and review individual or batch openings. Zeus remembers minimum amounts from explicit rejections for seven days and lets you override them.
-- **Network Map** explores live and historical topology in 2D or 3D. Search peers, switch layouts, inspect neighbours and double-click eligible nodes to build a channel-opening batch. Replay routed payments and successful rebalances by date, adjust playback speed or enable live traffic. Forwards show only adjacent hops.
+- **Network Map** explores live and historical topology in 2D or 3D. Search peers, switch layouts, inspect neighbours and double-click eligible nodes to build a channel-opening batch. Replay routed payments and successful rebalances by date, adjust playback speed or enable live traffic. Replay and stationary highlights use the selected 2D or 3D view. **Playback** sets seconds per transaction or a fixed speed in screen pixels per second for both replay and live traffic. Use **Show** or **Show all** for stationary paths in each Replay column. **Show on map** moves a logged route onto the interactive graph. **Clear route** returns to Live. Paths missing from the selected observation are skipped. Forwards show only adjacent hops.
 
 ### Automation and analysis
 
@@ -66,19 +62,19 @@ Switch to **Zeus Advanced** from the top of the sidebar. Use **Guide** to show c
 
 See the [operator guide](OPERATIONS.md) for calculation details, daemon differences and troubleshooting, and [setup and recovery](SETUP.md) for installation, upgrades and rollback.
 
-## Already running Beta 5 through 6.2?
+## Already running 1.0.0 or Beta 5 through 6.2?
 
-These versions can upgrade directly to 1.0.0. If your installed updater blocks a pending operation, use the [optional signed migration utility](SETUP.md#optional-migration-from-beta-5-through-62) to review it. Only verified cases support a warning override.
+These versions can upgrade directly to 1.1.0. If your installed updater blocks a pending operation, use the [optional signed migration utility](SETUP.md#optional-migration-utility) to review it. Only verified cases support a warning override.
 
-Updates are optional. If you installed through the Debian package, verify your backups, turn off both rebalance schedules, cancel unsent groups and let pending work finish. Open **Zeus Control → Updates → Check GitHub**, choose **Install 1.0.0** and confirm. Reload the dashboard and check the node identity before resuming automation. The same signed download includes the updated setup wizard for that account. [Desktop, SSH and rollback instructions](SETUP.md#updates-and-trust). Source installs use [source upgrade](#source-upgrade).
+Updates are optional. If you installed through the system package, verify your backups, turn off both rebalance schedules, cancel unsent groups and let pending work finish. Open **Zeus Control → Updates → Check GitHub**, choose **Install 1.1.0** and confirm. Reload the dashboard and check the node identity before resuming automation. The same signed download includes the updated setup wizard for that account. [Desktop, SSH and rollback instructions](SETUP.md#updates-and-trust). Source installs use [source upgrade](#source-upgrade).
 
-## Native installer (CLN + LND) · Debian 13 or Ubuntu 24.04 LTS on amd64
+## Native installer (CLN + LND)
 
-Install the verified Debian package with your software center or run `sudo apt install ./zeus-control_1.0.0_amd64.deb`. Open **Zeus Control** as your regular user. Select the existing node or the setup option for your daemon. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2, 3 or 4 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
+Choose the [verified package for your system and CPU](SETUP.md#start). Open **Zeus Control** as your regular user. Select the existing node or the setup option for your daemon. Use **Backups** to verify a recovery kit and **Updates** to upgrade an installed Beta 2, 3 or 4 dashboard. See [the complete guide](SETUP.md) for staging, key custody and service requirements.
 
-This is a test build. Live mainnet provisioning and disaster recovery with real funds still require independent validation.
+Installation and recovery tests used isolated systems and disposable nodes. Verify your own backups before committing funds.
 
-The CLN wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. The native package provides the initial launcher, dependencies, service definitions and bundled binaries. Changes to these system components require a separate package upgrade.
+The CLN wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. The 1.1.0 installers include an offline copy. On first installation Setup checks GitHub for newer signed stable 1.1.x application patches by default. Existing operators use Updates. The native package provides the initial launcher, dependencies, service definitions and bundled binaries. Changes to these system components require a separate package upgrade.
 
 ## Dashboard-only installation (CLN + LND)
 
@@ -91,17 +87,17 @@ The dashboard-only installer leaves CLN, its wallet, system services and network
 ## Source upgrade
 
 1. Disable both rebalance schedules and finish pending operations. Stop the dashboard and back up the private installation directory, daemon configuration, and node recovery material separately.
-2. Download the **zeus-control-1.0.0.tar.gz** release asset and its **.sig** into an empty directory. Use an independently verified public key at the path below. [Check its fingerprint](SETUP.md#updates-and-trust) before running the installer.
+2. Download the **zeus-control-1.1.0.tar.gz** release asset and its **.sig** into an empty directory. Use an independently verified public key at the path below. [Check its fingerprint](SETUP.md#updates-and-trust) before running the installer.
 3. As the original operator, run
 
 ```sh
-openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in zeus-control-1.0.0.tar.gz -sigfile zeus-control-1.0.0.tar.gz.sig &&
-tar -xzf zeus-control-1.0.0.tar.gz &&
-cd zeus-control-1.0.0 &&
+openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in zeus-control-1.1.0.tar.gz -sigfile zeus-control-1.1.0.tar.gz.sig &&
+tar -xzf zeus-control-1.1.0.tar.gz &&
+cd zeus-control-1.1.0 &&
 ./install.sh update
 ```
 
-Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the 1.0.0 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
+Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the 1.1.0 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
 
 ## Dashboard-only quick start
 

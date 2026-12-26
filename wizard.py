@@ -194,9 +194,8 @@ def perform(req):
                 )
                 service("enable", "--now", "zeus-backup.timer")
             record = access.record(req["password"], req["repeat"])
-            updater.invoke(
-                control.BASE,
-                "install",
+            note = updater.install_fresh(
+                req.get("latestApp") is True,
                 "--socket",
                 str(path),
                 "--node",
@@ -207,6 +206,7 @@ def perform(req):
             service("daemon-reload")
             service("enable", "--now", updater.DASH)
             updater.health()
+            return dict(status(), installNote=note)
     elif action == "backup":
         vault.check(refresh=True, force=True)
         service("enable", "--now", "zeus-backup.timer")
@@ -293,9 +293,9 @@ def main():
     if MIGRATION:
         previous = updater.installed()
         need(args.command == "setup" and args.dashboard_port is None
-             and previous in ("0.5.0-beta", "0.6.0-beta", "0.6.1-beta", "0.6.2-beta")
+             and previous in ("0.5.0-beta", "0.6.0-beta", "0.6.1-beta", "0.6.2-beta", "1.0.0")
              and updater.version(previous) < updater.version(control.VERSION),
-             "Use a newer migration kit for Beta 5 through 6.2. Keep the existing dashboard port.")
+             "Use a newer migration kit for Beta 5 through 6.2 or 1.0.0. Keep the existing dashboard port.")
     if args.command == "dashboard":
         launcher = str(control.HOME / "zeus-control")
         os.execv(launcher, [launcher, "serve", "--port", str(instances.read().dashboard)])
@@ -342,13 +342,14 @@ def main():
             ACTIVE_SETUP = server.server_port
             url = "http://" + server.host + "/#" + server.token.decode()
             provision.save(ROOT / "session", url.encode())
-            if args.no_browser:
-                print(url, flush=True)
-            else:
-                webbrowser.open(url)
             server.timeout = 2
             end = time.monotonic() + 1800
             EXPIRES = int(time.time()) + 1800
+            if args.no_browser:
+                print(url, flush=True)
+            else:
+                # A foreground browser may wait for Setup to respond before returning.
+                threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
             try:
                 while time.monotonic() < end:
                     server.handle_request()

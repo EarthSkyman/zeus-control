@@ -1,4 +1,5 @@
 """Offline channel admission tests. No network or wallet calls."""
+import sqlite3
 import unittest
 from unittest.mock import patch
 import test_control
@@ -91,3 +92,84 @@ class OpeningLimits(unittest.TestCase):
         self.assertEqual(review["plan"]["total_sat"],100000)
         f.m.handle(dict(action="execute",id=review["id"]))
         self.assertEqual(f.sent,["A","B"])
+
+    def refused_open(self, blocked=False):
+        f = self.fixture
+        self.channels = [dict(peer_id="B", state="DUALOPEND_AWAITING_LOCKIN", inflight=[{}]),
+                         dict(peer_id="A", state="CHANNELD_NORMAL", inflight=[{}] if blocked else [])]
+        reason = ("Not opening because if they used the same setting as us channel capacity with funding "
+                  "500000sat, reserves 5000sat/5000sat, channel capacity is 489000sat, which is below 600000sat")
+
+        def rpc(method, **kwargs):
+            if method == "listpeerchannels":
+                return dict(channels=self.channels)
+            if method != "fundchannel":
+                return f.rpc(method, **kwargs)
+            f.sent.append(kwargs["id"])
+            error = ValueError("CLN fundchannel (-1) · destination 1 · fundchannel_start · below minimum")
+            error.stage, error.leg = "fundchannel_start", 1
+            error.rejection = dict(reason=reason, minimum_sat=600000, usable=True)
+            raise error
+
+        f.m.rpc = rpc
+        self.job_id = f.review()
+        f.m.handle(dict(action="execute", id=self.job_id))
+        self.db = sqlite3.connect(f.m.home / "control.sqlite")
+        self.addCleanup(self.db.close)
+        f.m.db = self.db
+        return self.read_job()
+
+    def read_job(self):
+        import json
+        return json.loads(self.db.execute("SELECT body FROM jobs WHERE id=?", (self.job_id,)).fetchone()[0])
+
+    def test_unrelated_lockin_and_normal_parallel_channel(self):
+        job = self.refused_open()
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("local CLN minimum", job["message"])
+        self.assertFalse(opening_minimums([job], "Z"))
+        self.assertEqual(self.fixture.sent, ["A"])
+
+    def test_legacy_recovery_on_refresh_without_resubmission(self):
+        job = self.refused_open(blocked=True)
+        self.assertEqual(job["status"], "pending")
+        job.pop("refusal_stage")
+        self.fixture.m.save(job)
+        self.channels[1]["inflight"] = []
+        for _ in range(2):
+            self.fixture.m.handle(dict(action="view"))
+        self.assertEqual(self.read_job()["status"], "failed")
+        self.assertEqual(self.fixture.sent, ["A"])
+
+    def test_conflicting_or_ambiguous_evidence_stays_pending(self):
+        job = self.refused_open(blocked=True)
+        m = self.fixture.m
+        self.channels[1]["inflight"] = []
+        for change in (dict(reserved=True), dict(status="unconfirmed"), dict(amount_msat=1)):
+            with patch.dict(self.s.wallet["in:0"], change):
+                m.reconcile(job, self.s)
+                self.assertEqual(job["status"], "pending")
+        with patch.dict(self.s.txs, {"other": dict(inputs=[dict(txid="in", index=0)])}):
+            m.recover_refusal(job, self.s)
+            self.assertEqual(job["status"], "pending")
+        with patch.dict(self.s.caps, lnd=True):
+            m.reconcile(job, self.s)
+            self.assertEqual(job["status"], "pending")
+        job.pop("refusal_stage")
+        for change in (dict(message="Connection or reply incomplete"), dict(rejections=[]),
+                       dict(method="multifundchannel"), dict(txid="unknown"),
+                       dict(message=job["message"].replace("fundchannel_start", "fundchannel_complete"))):
+            candidate = dict(job, **change)
+            m.reconcile(candidate, self.s)
+            self.assertEqual(candidate["status"], "pending")
+        self.assertEqual(self.fixture.sent, ["A"])
+
+    def test_server_rechecks_persisted_stage_without_browser(self):
+        from manager import monitor_rebalance
+        job = self.refused_open(blocked=True)
+        self.assertEqual(job["refusal_stage"], "fundchannel_start")
+        self.channels[1]["inflight"] = []
+        m = self.fixture.m
+        monitor_rebalance(m.home, self.s.owner, lambda: m)
+        self.assertEqual(self.read_job()["status"], "failed")
+        self.assertEqual(self.fixture.sent, ["A"])

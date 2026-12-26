@@ -5,7 +5,7 @@ ConditionPathExists=%h/.local/share/zeus-system/node/tor/torrc
 [Service]
 UMask=0077
 NoNewPrivileges=yes
-ExecStart=/usr/sbin/tor -f %h/.local/share/zeus-system/node/tor/torrc
+ExecStart=tor -f %h/.local/share/zeus-system/node/tor/torrc
 Restart=on-failure
 RestartSec=15
 

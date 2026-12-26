@@ -23,7 +23,7 @@ sys.path.insert(0,"/usr/lib/zeus-control")
 import provision as p, backend
 from pathlib import Path
 p.private(p.CACHE)
-for f,src in [(p.CLN,'cln.tar.xz'),(p.KNOTS,'knots.tar.gz')]:
+for f,src in zip(p.sources(), ('cln.tar.xz','knots.tar.gz'), strict=True):
     p.shutil.copyfile('/tmp/'+src,p.CACHE/f)
 home=Path.home()
 folder=home/'.bitcoin'

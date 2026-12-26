@@ -16,7 +16,7 @@ MAX_OUTPUT = 4096
 def status():
     """Probe the exact installed helper. Never run an unrestricted fallback."""
     result = dict(protocol=PROTOCOL, isolated=False, executable=False, reason="probe_failed")
-    if sys.platform != "linux" or os.uname().machine != "x86_64":
+    if sys.platform != "linux" or os.uname().machine not in ("x86_64", "aarch64"):
         return dict(result, reason="unsupported_host")
     try:
         # Anonymous regular output allows the kernel to limit total response size.
@@ -89,7 +89,7 @@ def _confine():
 def _worker():
     import socket
     import stat
-    if sys.platform != "linux" or os.uname().machine != "x86_64" or len(sys.argv) != 1:
+    if sys.platform != "linux" or os.uname().machine not in ("x86_64", "aarch64") or len(sys.argv) != 1:
         os._exit(64)
     if not stat.S_ISFIFO(os.fstat(0).st_mode) or not stat.S_ISREG(os.fstat(1).st_mode):
         os._exit(64)

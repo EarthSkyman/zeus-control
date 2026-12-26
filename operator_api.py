@@ -191,7 +191,7 @@ def openapi(mode):
                         "default":{"description":"Rejected or unavailable","content":{"application/json":{
                             "schema":obj({"error":STR},"error")}}}})
         paths[PREFIX+name] = {"post":post}
-    return dict(openapi="3.1.0", info=dict(title="Zeus Control", version="1.0.0"),
+    return dict(openapi="3.1.0", info=dict(title="Zeus Control", version="1.1.0"),
                 components={"securitySchemes":{"apiKey":{"type":"http","scheme":"bearer"}}},
                 security=[{"apiKey":[]}], paths=paths)
 

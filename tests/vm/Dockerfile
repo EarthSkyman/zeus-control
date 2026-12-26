@@ -3,7 +3,7 @@ FROM ${OS} AS guest
 RUN if id ubuntu >/dev/null 2>&1; then userdel ubuntu; fi && useradd -m tester
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 age python3-cryptography systemd-sysv libpam-systemd dbus-user-session tor libpq5 libsqlite3-0 libsodium23 libgmp10 libevent-2.1-7t64 libevent-pthreads-2.1-7t64 libstdc++6 libzmq5 libssl3t64 libffi8 zlib1g libunwind8 ca-certificates openssl xdg-utils openssh-client openssh-server polkitd
 FROM guest AS kernel
-RUN if test -f /etc/lsb-release; then variant=linux-image-virtual; else variant=linux-image-cloud-amd64; fi && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$variant" initramfs-tools kmod && update-initramfs -u -k all
+RUN if grep -q '^ID=ubuntu$' /etc/os-release; then variant=linux-image-virtual; else variant=linux-image-cloud-amd64; fi && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$variant" initramfs-tools kmod && update-initramfs -u -k all
 FROM debian:trixie-slim
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 e2fsprogs
 COPY --from=guest / /guest/

@@ -16,14 +16,14 @@ if ! test -f /first; then
  mount -t tmpfs -o uid=1000,mode=700 tmpfs /mnt/test-drive
  asuser python3 -IBS -c 'import sys;sys.path.insert(0,"/usr/lib/zeus-control");import preferences as p;assert "/mnt/test-drive" in p.volumes();p.destination({"targetDrive":"/mnt/test-drive"},"target");print("Drive detection OK")'
  asuser mkdir -m700 -p .cache/zeus-control
- asuser cp /cache/cln.tar.xz .cache/zeus-control/clightning-v26.06.10-blake2b.4-Ubuntu-24.04-amd64.tar.xz
- asuser cp /cache/knots.tar.gz .cache/zeus-control/bitcoin-29.5.1.knots20260508-x86_64-linux-gnu.tar.gz
  asuser python3 -IBS - <<'PY'
 import os,sys
 sys.path.insert(0,"/usr/lib/zeus-control")
 import provision as p
 os.umask(0o077)
 p.private(p.ROOT)
+for name, path in zip(p.sources(), ("/cache/cln.tar.xz", "/cache/knots.tar.gz"), strict=True):
+    p.shutil.copyfile(path, p.CACHE / name)
 def lab():
     chain=p.NODE/"chain/bitcoin.conf"
     chain.write_text("regtest=1\nserver=1\nlisten=0\ndisablewallet=1\n[regtest]\nrpcport=18441\nrpcbind=127.0.0.1\nrpcallowip=127.0.0.1\n")

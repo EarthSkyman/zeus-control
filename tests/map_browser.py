@@ -127,6 +127,17 @@ def exercise(browser, root):
     three=f('#map3D')
     assert not three.is_checked()
     # Replay across two history pages. The missing route must never be invented.
+    assert f('#trafficSpeed').input_value()=='3'
+    # Equal travel per frame on unequal screen paths, including a zero-length hop.
+    assert page.evaluate("""() => {
+      const advance=points=>{
+        const track={previous:0,hop:0,fraction:0,rate:100,arrivals:[0]};
+        const position=advanceTraffic(track,points,500);
+        return [position,track.arrivals];
+      };
+      const a={px:0,py:0}, b={px:12,py:16}, c={px:12,py:76};
+      return [advance([a,{px:200,py:0}]),advance([a,b,b,c]),advance([a,a,b])];
+    }""")==[[0.25,[0]],[2.5,[0,200,200]],[2,[0,0,200]]]
     f('#trafficSpeed').select_option('1')
     f('#trafficFrom').fill('2026-01-01')
     f('#trafficTo').fill('2027-02-01')
@@ -135,7 +146,7 @@ def exercise(browser, root):
     def playing(text):
         page.wait_for_function("s=>document.querySelector('#trafficHud span').textContent.includes(s)",arg=text)
     playing('1 / 3 · Routed')
-    assert f('#trafficLists').is_hidden() and three.is_disabled()
+    assert f('#trafficLists').is_hidden() and three.is_enabled() and not three.is_checked()
     def light():
         return page.evaluate("document.querySelector('#trafficLight').toDataURL()")
     first_light=light()
@@ -147,11 +158,30 @@ def exercise(browser, root):
     assert 'Replayed 3 · 1 unavailable' in f('#trafficStatus').inner_text()
     assert not three.is_disabled() and not three.is_checked()
     f('#trafficToggle').click()
-    f('#trafficRebalances button').last.click()
+    f('[data-show-all=rebalance]').click()
+    assert '1 highlighted · 1 unavailable' in hud.inner_text()
+    assert not three.is_checked() and three.is_enabled() and f('#trafficLight').is_hidden()
+    page.wait_for_function('window.frameLines===1537')
+    assert f('[data-play=rebalance]').bounding_box()['x']==f('#trafficRebalances [data-row]').first.bounding_box()['x']
+    f('#trafficRebalances [data-show]').first.click()
+    assert hud.is_hidden() and 'No complete paths' in f('#trafficStatus').inner_text()
+    f('#trafficForwards [data-show]').last.click()
+    page.wait_for_function('window.frameLines===1536')
+    f('[data-show-all=forward]').click()
+    assert '2 highlighted' in hud.inner_text()
+    f('#trafficStop').click()
+    assert not three.is_checked()
+    f('#trafficSpeed').select_option('px400')
+    f('#trafficRebalances [data-row]').last.click()
     playing('1 / 1 · Rebalance')
     f('#trafficStop').click()
+    assert not three.is_checked()
+    three.check()
     f('[data-play=forward]').click()
     playing('1 / 2 · Routed')
+    assert three.is_checked() and three.is_enabled()
+    three.uncheck()
+    assert hud.is_visible() and f('#trafficLight').is_visible()
     f('#trafficStop').click()
     f('[data-play=rebalance]').click()
     playing('1 / 1 · Rebalance')
@@ -433,11 +463,40 @@ def exercise(browser, root):
         assert 'Unknown' not in f('#mapInfo').inner_text()
         f('[data-hop="2"]').click()
         assert f('[data-hop="2"].active').count()==1
-    f('#mapLive').click()
-    page.wait_for_function("document.querySelector('#mapInfo').innerText.includes('Unknown')")
+        if outcome=='failed':
+            f('[data-tab=nodes]').click()
+            f('[data-tab=map]').click()
+            assert three.is_enabled()
+            assert not f('[data-hop]').count()
+        elif outcome=='unresolved':
+            f('#mapLive').click()
+            assert three.is_enabled()
+            assert not f('[data-hop]').count()
+    f('[data-on-map]').click()
+    assert three.is_enabled() and three.is_checked()
+    assert '1 highlighted' in hud.inner_text()
+    assert f('#trafficLight').is_hidden()
+    f('#trafficStop').click()
+    page.evaluate("""() => {
+        const original=call;
+        let busyOnce=true;
+        call=async (action,r)=>{
+          if(action==='transaction_history'&&r.replay&&busyOnce){
+            busyOnce=false;throw Error('Another request is running.');
+          }
+          return original(action,r);
+        };
+        networkMap.open({outcome:'settled',run:'fixture',path:['mine0','0x2','mine4'],at:1799896500,amount:123000,fee:12});
+    }""")
     page.set_viewport_size(dict(width=375,height=760))
-    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    f('#trafficTo').fill('2027-02-01')
+    f('#trafficToggle').click()
     f('[data-clear]').click()
+    f('#trafficForwards [data-row]').first.wait_for()
+    assert three.is_enabled()
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    f('#trafficTo').fill('2026-01-01')
+    f('#trafficToggle').click()
     hide.uncheck()
     pin.uncheck()
     layout.select_option('centrality')
@@ -453,7 +512,7 @@ def exercise(browser, root):
     page.set_viewport_size(dict(width=1520,height=860))
     f('[data-tab=map]').click()
     f('#mapInfo h2').wait_for()
-    assert f('#trafficSpeed').input_value()=='1'
+    assert f('#trafficSpeed').input_value()=='px400'
     assert f('#trafficFrom').input_value()==f('#trafficTo').input_value()=='2026-01-01'
     assert not emphasis.is_checked()
     assert all(control.is_checked() for control in (perspective,fade,background))

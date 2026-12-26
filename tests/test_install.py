@@ -55,6 +55,8 @@ class Handler(socketserver.StreamRequestHandler):
 @unittest.skipIf(os.getuid() == 0, "Installer requires a non-root operator")
 class Install(unittest.TestCase):
     def setUp(self):
+        # Match the operator process even in containers with a permissive umask.
+        self.addCleanup(os.umask, os.umask(0o077))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name)

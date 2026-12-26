@@ -4,7 +4,7 @@
 <title>Zeus Control (CLN + LND) · Setup</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="/wizard.css"><script defer src="/wizard.js"></script>
 </head><body>
-<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small id="sessionInfo">1.0.0 · CLN + LND</small></div></header>
+<header><div class="wrap"><b><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#087965"/><path fill="white" d="M8 7h17L14 17h7L8 27l6-11h-4l8-6H8z"/></svg> Zeus <span>Control</span></b><small id="sessionInfo">1.1.0 · CLN + LND</small></div></header>
 <main class="wrap">
 <nav><button data-page="home">Overview</button><button data-page="backup">Backups</button><button data-page="updates">Updates</button><button data-page="recover">Recovery</button></nav>
 <section id="home">
@@ -107,6 +107,7 @@
 <p>Choose a unique password for this dashboard. Keep it separate from wallet and backup secrets.</p>
 <p>This dashboard can spend funds. Installation pins this node and may generate a receiving address. Safe Mode still permits reviewed transactions.</p>
 <label><input type="checkbox" name="settings"> Let Zeus add a managed settings include to CLN</label>
+<label id="appCheck"><input type="checkbox" name="latestApp" checked> Check GitHub for the latest signed application patch and install it. Uncheck to use the bundled version offline.</label>
 <label><input type="checkbox" name="verified" required> I checked the node identity, saved my recovery material separately and understand the risks.</label>
 <button>Install dashboard</button></form></section>
 <section id="recover" hidden>

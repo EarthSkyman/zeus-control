@@ -59,7 +59,8 @@ $('linger').onchange=()=>{
 };
 function draw(s){
   state=s;
-  if(s.expires)text('sessionInfo','1.0.0 · CLN + LND · Setup ends '+new Date(s.expires*1000).toLocaleTimeString());
+  show('appCheck',s.trusted);
+  if(s.expires)text('sessionInfo',s.version+' · CLN + LND · Setup ends '+new Date(s.expires*1000).toLocaleTimeString());
   if(s.migration){
     document.querySelector('nav').hidden=true;
     $('automatic').parentElement.hidden=true;
@@ -110,7 +111,7 @@ function draw(s){
   show('next',node&&b?.current&&b.node===node.node&&!s.installed);
   text('versions','Installed dashboard · '+(s.installed||'None')+'   /   Setup · '+s.version+
     (s.latest.checked?'   /   GitHub · '+(s.latest.version||'No newer release')+' as of '+new Date(s.latest.checked*1000).toLocaleString():''));
-  text('trust',s.trusted?'GitHub packages require a valid signature.':'No release verification key installed. Signed GitHub updates are disabled. You can apply the local Debian package version.');
+  text('trust',s.trusted?'GitHub packages require a valid signature.':'No release verification key installed. Signed GitHub updates are disabled. You can apply the local system package version.');
   $('automatic').checked=s.automatic;
   const local=s.installed&&s.installed.localeCompare(s.version,undefined,{numeric:true})<0;
   const update=local?s.version:(s.trusted&&s.latest.version);
@@ -160,6 +161,7 @@ async function request(action,args={}){
       if(action==='port')message('Dashboard port saved for this account.');
       if(action==='password')message('Password saved. Sign in again on the dashboard.');
       if(['create','install','dashboard'].includes(action))navigate('home');
+      if(result.installNote)message('Zeus Control '+result.installed+' · '+result.installNote);
       if(action==='configure')message('Verified. Disconnect the recovery key device and keep it offline.');
       if(action==='backup')message('Encrypted copy saved.');
     }

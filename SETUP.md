@@ -1,15 +1,30 @@
-# Zeus Control 1.0.0 · Linux setup (CLN + LND)
+# Zeus Control 1.1.0 · Linux setup (CLN + LND)
 
-Zeus Control 1.0.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control 1.1.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
-Zeus Control targets Debian 13 or Ubuntu 24.04 LTS on amd64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
+Zeus Control targets Debian 13, Ubuntu 24.04 or 26.04 LTS and Fedora 44 on x86-64 or ARM64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
 
 ## Start
 
-1. Verify the origin and digest of the package before installation. Open it with a Debian package manager or run `sudo apt install ./zeus-control_1.0.0_amd64.deb` in the download folder. APT resolves dependencies including Tor and age. Installing the package alone does not create a wallet.
+One version covers both backends. Check `uname -m` and `/etc/os-release`. For a new installation, use the matching file from the [1.1.0 installer release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.1.0). Existing 1.0.0 installations can use the [dashboard updater](#updates-and-trust).
+
+| System | x86_64 | aarch64 |
+|---|---|---|
+| Debian 13, Ubuntu 24.04 or 26.04 | `zeus-control_1.1.0_amd64.deb` | `zeus-control_1.1.0_arm64.deb` |
+| Fedora 44 | `zeus-control-1.1.0-1.x86_64.rpm` | `zeus-control-1.1.0-1.aarch64.rpm` |
+
+1. Verify the package's detached signature against the independently trusted [release key](#verification-and-rollback). From its directory run `sudo apt install ./FILENAME.deb` on Debian or Ubuntu, or `sudo dnf install ./FILENAME.rpm` on Fedora. Substitute the exact filename above. Leave dependency and SELinux checks enabled. Installing the package alone does not create a wallet.
 2. Launch **Zeus Control** from the desktop as the operator. Alternatively run `zeus-setup`. On a headless server use `zeus-setup --no-browser` and forward loopback ports 8791 and 8790 over SSH. Open the printed private URL only in a trusted browser. Never publish either port or share the URL.
 3. Choose an existing or new node. The setup URL expires after 30 minutes. Reopen the launcher to resume. Set a unique dashboard password of 12–256 characters in final review. By default a password session lasts up to eight hours in the current tab. Change or reset it under **Overview** with the trusted local launcher. This invalidates password sessions. The independent recovery token in `~/.local/share/zeus-control/token` still grants full access.
 4. Services run under the logged-in user. For unattended startup turn on **Start user services before login** in Overview. Zeus requests lingering through systemd and polkit. An administrator may need to approve this under local policy. Check that the home and any replica disk are mounted at boot. This also keeps other user services running after logout.
+
+### Installer and application versions
+
+The package version identifies the system launcher, service units, dependencies, native binaries and offline application. It can stay at 1.1.0 across application patches. The dashboard and Setup share the active application version for each Linux account.
+
+On first dashboard installation the final checkbox defaults to checking GitHub for a newer stable 1.1.x patch. This contacts GitHub and may disclose your IP address. Uncheck the update option to install the bundled application offline. New node provisioning may still require network access. Setup uses the bundled application if discovery is unreachable or no compatible patch is found. If a selected download or its verification fails, installation stops. Retry or explicitly select the offline option. Reopen Setup to see the active version under Updates.
+
+Existing installations retain their current version until you approve an update. Use a new system package when the platform requirements change. The source installer uses the verified local archive you supply.
 
 ## Lightning Fork (LND)
 
@@ -64,14 +79,14 @@ The updater runs under the same Linux account in a separate user service. It ver
 
 **System → Backups** checks a configured encrypted archive against the current recovery material or creates a new encrypted copy after confirmation. A checksum check cannot replace a recovery drill. Use local Setup for initial configuration and offline recovery. **About Zeus** lists the dashboard version and node identity.
 
-### From the Beta 5 through 6.2 desktop or SSH setup
+### Desktop or SSH upgrade from 1.0.0 or Beta 5 through 6.2
 
 1. You can stay on your current version. Daily notifications start off and only check for releases. Verify your recovery kit, back up dashboard state with the dashboard stopped, disable both rebalance schedules and clear queued and pending work before updating. Keep CLN or LND and the chain backend online.
-2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.0.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
+2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.1.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
 3. Refresh the dashboard and verify the node ID, settings, history and backup status before re-enabling schedules. If the check fails, keep automation off and inspect the error. Never erase pending work to get past a check.
 4. The running setup session still serves its original code. Exit that process or wait for its 30-minute session to end. Open **Zeus Control** from the desktop again. Over SSH run `~/.local/share/zeus-control/zeus-setup --no-browser` with the same tunnel. Use this path if a custom desktop entry overrides the shortcut. Keep session links private.
 
-The signed release changes the dashboard and setup wizard together for this login. The Beta 5 system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the 1.0.0 Debian package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
+The signed release changes the dashboard and setup wizard together for this login. The system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the matching 1.1.0 system package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
 
 ### When the dashboard cannot load the node
 
@@ -89,7 +104,7 @@ Check the node identity and the connection to the chain backend. Open **Updates*
 
 ### Review an update with unresolved operations
 
-1.0.0 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause active schedules** stops future runs and refreshes the review. This also cancels queued one-time rebalances and remaining manual fee changes. Cancel unsent splice groups separately. You can pause while reviewing a blocker. Submitted work still needs verification. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
+1.1.0 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause active schedules** stops future runs and refreshes the review. This also cancels queued one-time rebalances and remaining manual fee changes. Cancel unsent splice groups separately. You can pause while reviewing a blocker. Submitted work still needs verification. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
 
 For an expired self-payment with a matching outgoing HTLC or a confirmed splice awaiting lock-in, Zeus may offer **Install anyway**. Check the node ID and operations, acknowledge the risk and confirm the restart. The dashboard briefly stops monitoring. Payments can still settle or fail and channels can go on chain. Keep the node and chain backend online. The journal and existing transaction guards remain in place. Check **Problems** after the restart. Never retry a pending payment. A changed operation requires a fresh review. Manual rollback still requires all work to clear.
 
@@ -98,36 +113,40 @@ For an expired self-payment with a matching outgoing HTLC or a confirmed splice 
 Managed nodes use the bundled chain client. For external nodes, the dashboard account needs a local `bitcoin-cli` in `/usr/local/bin` or `/usr/bin` with access to `gettxspendingprevout` on the same chain backend. Setup uses loopback and the client's default configuration unless you supply a private `~/.local/share/zeus-system/update-chain.conf` (mode 0600, absolute paths). Use a dedicated RPC account restricted to that read-only method. Never copy wallet keys. Without this access, wait for the pending operation to resolve. Older setup versions need the new signed migration utility to use this exception.
 
 
-### Optional migration from Beta 5 through 6.2
+### Optional migration utility
 
-Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-1.0.0.sh`, `zeus-control-1.0.0.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
+The 1.1.0 migration utility supports 1.0.0 and Beta 5 through 6.2. Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-1.1.0.sh`, `zeus-control-1.1.0.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
 
 ```sh
 key=/usr/lib/zeus-control/release.pem
 if [ -e /etc/zeus-control/release.pem ]; then key=/etc/zeus-control/release.pem; fi
-openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-1.0.0.sh -sigfile migrate-1.0.0.sh.sig &&
-sh ./migrate-1.0.0.sh
+openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-1.1.0.sh -sigfile migrate-1.1.0.sh.sig &&
+sh ./migrate-1.1.0.sh
 ```
 
-For SSH append `--no-browser --port 8891` to the final command and forward that loopback port to your PC. Keep the current dashboard port unchanged. The utility checks the signed archive before opening a temporary update-only wizard. Review the correct node and choose whether to install. Close the temporary setup when done. After 30 minutes reopen setup with a fresh private link. Never share that link. This does not upgrade the Debian package or node software.
+For SSH append `--no-browser --port 8891` to the final command and forward that loopback port to your PC. Keep the current dashboard port unchanged. The utility checks the signed archive before opening a temporary update-only wizard. Review the correct node and choose whether to install. Close the temporary setup when done. After 30 minutes reopen setup with a fresh private link. Never share that link. This does not upgrade the system package or node software.
 
 ### Verification and rollback
 
-GitHub checks query the public EarthSkyman/zeus-control release list. Daily checks are opt-in. Applying an update requires confirmation. The updater accepts newer dashboard versions only and checks the journal, native evidence and schedules. It verifies a detached signature before unpacking, tests the release version, switches code and checks the local server. A failed startup triggers a code rollback. Keep the previous release and never downgrade a database manually. CLN, Knots, the system manager and Debian packages have separate lifecycles.
+GitHub checks query the public EarthSkyman/zeus-control release list. Daily checks are opt-in. Applying an update requires confirmation. The updater accepts newer dashboard versions only and checks the journal, native evidence and schedules. It verifies a detached signature before unpacking, tests the release version, switches code and checks the local server. A failed startup triggers a code rollback. Keep the previous release and never downgrade a database manually. CLN, Knots, the system manager and native packages have separate lifecycles.
 
 The package includes the maintainer's Ed25519 public key. Verify its DER SHA-256 fingerprint independently before trusting a package. Expected fingerprint `c7852ac08842c4b5ef802d623a4347f2463ca43969a68e61086b269b838d9033`. An administrator can override the bundled key with a root-owned /etc/zeus-control/release.pem, mode 0644. The updater first requests release assets. When missing, it checks downloads/beta-N for 0.N.0-beta releases or downloads/vVERSION otherwise. Both paths require a valid signature over the source archive. Use **Check GitHub**, then **Install** and confirm the restart.
 
-For maintainers, sign the exact tested source and Debian package with `packaging/sign-release.sh` on a trusted signing machine. Verify both detached signatures before publishing. Rebuilding the archive after testing changes its bytes. GitHub's automatic archives are unsuitable for in-app updates.
+For maintainers, sign the exact tested source, migration utility and all four system packages with `packaging/sign-release.sh` on a trusted signing machine. Verify all detached signatures before publishing. Rebuilding the archive after testing changes its bytes. GitHub's automatic archives are unsuitable for in-app updates.
 
 ## Operations
 
 Use `systemctl --user status zeus-knots zeus-tunnel zeus-cln zeus-tor zeus-dashboard zeus-backup.timer` for the managed services. Inspect local logs with `journalctl --user -u zeus-cln`. Never post raw logs or wallet material. Before uninstalling, settle pending work and stop managed services in reverse dependency order. Keep the binaries and data until recovery and any migration are complete.
 
-From a clean reviewed checkout use `packaging/candidate.sh ../stable-build` on Linux amd64 with Git, make, Go matching the pinned fork and dpkg. This builds the pinned source and creates an unsigned package, source archive and checksum file. For offline rebuilds set LND_BIN to a trusted directory containing lnd, lncli and LICENSE from that build. Use the same variable for tests/vm/run.sh. Keep signing separate from the build.
+### Package builds
+
+Use a clean Linux checkout with Git, make, the pinned fork's Go toolchain, Python 3, dpkg, curl and rpmbuild. Run `TARGET_ARCH=amd64 packaging/build-lnd.sh /path/bin/amd64`, then repeat with arm64 and its own empty directory. Run `MATRIX_BIN=/path/bin packaging/candidate.sh ../candidate` for one source archive, a migration utility, four unsigned packages and SHA256SUMS. For one target use TARGET_ARCH and optionally LND_BIN with the reviewed lnd, lncli and LICENSE. The installer selects pinned CLN and Knots downloads at setup. Ubuntu 26.04 uses its own CLN build. Other supported systems use the 24.04 build.
+
+The RPM stages a checksum-pinned copy of libsodium ABI 23 and its license for the managed CLN service and version check only. The system library remains untouched. For offline packaging set SODIUM_CACHE to the directory containing the pinned Ubuntu packages renamed amd64.deb and arm64.deb. Review these pins for security updates on each release. Test each [platform and backend](tests/vm/README.md) before signing. Dashboard updates use a single signed archive across CPUs. They do not replace packages, native binaries or service units. Moving a wallet to a different machine requires a separate recovery plan. Never start a second copy of a live node.
 
 ## Multiple dashboards on one machine
 
-Install the Debian package once. Use **one dedicated Linux login per node**. Each login owns one pinned node, password, recovery token, journal, backup plan and set of systemd user services. Use distinct backup folders. The package and bundled binaries are shared across accounts. Never run two copies of one Lightning identity.
+Install the system package once. Use **one dedicated Linux login per node**. Each login owns one pinned node, password, recovery token, journal, backup plan and set of systemd user services. Use distinct backup folders. The package and bundled binaries are shared across accounts. Never run two copies of one Lightning identity.
 
 Choose two unused loopback ports per login. The original pair is 8791 for setup and 8790 for the dashboard. For a second instance, open a terminal on your PC and substitute your actual SSH login and hostname.
 
@@ -203,6 +222,6 @@ Forwards show adjacent peers only. Rebalances can also match recorded intermedia
 
 ## Plugin worker prerequisites
 
-The Debian package includes the probe and depends on libseccomp2. Existing installations get plugin_runner.py in the regular dashboard update alongside plugins.py. No extra service, socket, system account, or node restart is needed. The updater does not change APT dependencies.
+The system package includes the probe and depends on libseccomp2 (Fedora libseccomp). Existing installations get plugin_runner.py in the regular dashboard update alongside plugins.py. No extra service, socket, system account, or node restart is needed. The updater does not change APT dependencies.
 
-On Linux amd64, open System → Plugins to check isolation. If libseccomp2 is missing, install that distribution package and refresh the plugin list. If the check still fails, keep executable support disabled and inspect host policy. Do not relax systemd or kernel restrictions. Declarative panels remain available. No executable plugin can run in this version.
+On Linux x86-64 or ARM64, open System → Plugins to check isolation. If the seccomp library is missing, install that distribution package and refresh the plugin list. If the check still fails, keep executable support disabled and inspect host policy. Do not relax systemd or kernel restrictions. Declarative panels remain available. No executable plugin can run in this version.

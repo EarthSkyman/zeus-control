@@ -47,13 +47,16 @@ def installed():
     return run(HOME / "zeus-control", "--version").decode().strip()
 
 
-def latest():
-    current = installed() or control.VERSION
-    releases = json.loads(
+def releases():
+    return json.loads(
         download(f"https://api.github.com/repos/{REPO}/releases?per_page=50", 2 << 20)
     )
+
+
+def latest():
+    current = installed() or control.VERSION
     candidates = []
-    for entry in releases:
+    for entry in releases():
         tag = entry["tag_name"]
         if entry["draft"] or not re.fullmatch(r"v\d+\.\d+\.\d+(-beta)?", tag):
             continue
@@ -74,7 +77,7 @@ def trusted():
 
 
 def signed_source(dest, release):
-    need(version(release) > version(installed()), "Choose a newer release.")
+    need(version(release) > version(installed() or control.VERSION), "Choose a newer release.")
     need(trusted(), "Invalid trust anchor.")
     name = f"zeus-control-{release}"
     url = f"https://github.com/{REPO}/releases/download/v{release}/{name}.tar.gz"
@@ -207,15 +210,60 @@ def review(release):
     return readiness.review(HOME, cfg, control.site(cfg, HOME), release, control.release("current"))
 
 
-def activate(source, release, accepted=None):
-    before = control.release("current")
+def verify_source(source, release, baseline):
     need(
-        version(release) > version(installed())
+        version(release) > version(baseline)
         and invoke(source, "--version").strip() == release,
         "Version mismatch or downgrade.",
     )
     need('UPDATE_FORMAT = 1' in (source / "control.py").read_text().splitlines(),
          "Incompatible journal format. Use the migration instructions for this release.")
+
+
+def latest_patch():
+    """Only stable patches in this installer's supported major.minor line."""
+    base = version(control.VERSION)
+    candidates = []
+    for entry in releases():
+        tag = entry.get("tag_name", "")
+        if (entry.get("draft") is not False or entry.get("prerelease") is not False
+                or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)):
+            continue
+        target = version(tag[1:])
+        if target[:2] == base[:2] and target > base:
+            candidates.append(tag[1:])
+    return max(candidates, key=version, default=None)
+
+
+def install_fresh(check, *args):
+    """Choose one verified source before writing any dashboard state."""
+    need(not (HOME / "current").exists() and not (HOME / "config.json").exists(),
+         "Dashboard already configured. Use Updates.")
+    note = "Installed the bundled version."
+    if check and trusted():
+        try:
+            release = latest_patch()
+        except (OSError, http.client.HTTPException):
+            note = "GitHub unavailable. Installed the bundled version. Check Updates later."
+        else:
+            if release:
+                with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+                    try:
+                        source = signed_source(Path(folder), release)
+                        verify_source(source, release, control.VERSION)
+                    except (OSError, http.client.HTTPException, subprocess.SubprocessError,
+                            ValueError, tarfile.TarError) as exc:
+                        raise ValueError("Could not download or verify the application update. "
+                                         "Retry or deselect the update check to use the bundled version.") from exc
+                    invoke(source, "install", *args)
+                return "Installed the signed update. Reopen Setup to use the updated wizard."
+    invoke(control.BASE, "install", *args)
+    return note
+
+
+def activate(source, release, accepted=None):
+    before = control.release("current")
+    verify_source(source, release, installed())
     service("daemon-reload")
     with readiness.exclusive(HOME):
         need(control.release("current") == before, "Installation changed. Review again.")

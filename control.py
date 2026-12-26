@@ -21,7 +21,7 @@ from native import need
 from web import setup
 
 # Daniel 12:1
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 UPDATE_FORMAT = 1
 HOME = Path.home() / ".local/share/zeus-control"
 FILES = """plugin_runner.py plugins.py operator_api.py static/zeus_mcp.py API.md lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py strategies.py formulas.py native.py options.json
