@@ -1,0 +1,102 @@
+name: Zeus verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: CLN and LND source tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install recovery test dependency
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age
+      - name: Run unit and synthetic backend tests
+        run: python3 -B -m unittest discover -s tests -v
+
+  stable:
+    name: Signed v1.0.0 files and installed backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch the public tag and immutable release files
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/EarthSkyman/zeus-control.git refs/tags/v1.0.0:refs/tags/v1.0.0
+          files="$RUNNER_TEMP/stable"
+          mkdir "$files"
+          base=https://raw.githubusercontent.com/EarthSkyman/zeus-control/e6be54179c3a0c4c6ffac53d6fbc7c24ebe0cc96
+          for name in zeus-control_1.0.0_amd64.deb zeus-control-1.0.0.tar.gz migrate-1.0.0.sh; do
+            for file in "$name" "$name.sig"; do
+              curl --proto '=https' -fsSL --retry 3 --max-time 180 "$base/$file" -o "$files/$file"
+            done
+          done
+      - name: Verify the key, hashes, signatures and source against v1.0.0
+        run: python3 -IBS .github/checks/release.py "$RUNNER_TEMP/stable" v1.0.0
+      - name: Exercise CLN and LND on the released Debian package
+        run: bash .github/checks/native.sh "$RUNNER_TEMP/stable/zeus-control_1.0.0_amd64.deb"
+
+  current:
+    name: Signed v1.1.0 and CLN + LND on ${{ matrix.cpu }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: amd64
+            runner: ubuntu-24.04
+          - cpu: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch the signed files from the pinned 1.1.0 download commit
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/EarthSkyman/zeus-control.git refs/tags/v1.1.0:refs/tags/v1.1.0
+          files="$RUNNER_TEMP/current"
+          mkdir "$files"
+          base=https://raw.githubusercontent.com/EarthSkyman/zeus-control/1414827f0d86cd04215038e1975467d74496b646
+          for name in zeus-control_1.1.0_{amd64,arm64}.deb zeus-control-1.1.0-1.{x86_64,aarch64}.rpm zeus-control-1.1.0.tar.gz migrate-1.1.0.sh; do
+            for file in "$name" "$name.sig"; do
+              curl --proto '=https' -fsSL --retry 3 --max-time 180 "$base/$file" -o "$files/$file"
+            done
+          done
+      - name: Verify all six signatures and compare the application archive with its tag
+        run: python3 -IBS .github/checks/release.py "$RUNNER_TEMP/current" v1.1.0
+      - name: Exercise CLN and LND on the native Debian package
+        run: bash .github/checks/native.sh "$RUNNER_TEMP/current/zeus-control_1.1.0_${{ matrix.cpu }}.deb"
+
+  build:
+    name: Build from source and test CLN and LND
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Build the pinned Lightning Fork and local test package
+        run: |
+          export LND_BIN="$RUNNER_TEMP/lnd-tools"
+          packaging/build-lnd.sh "$LND_BIN"
+          packaging/build.sh "$RUNNER_TEMP/checkout.deb"
+      - name: Exercise CLN and LND on the new build
+        run: bash .github/checks/native.sh "$RUNNER_TEMP/checkout.deb"

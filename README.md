@@ -1,6 +1,14 @@
 # Zeus Control — 1.1.0 (CLN + LND)
 
+[![Download 1.1.0 (CLN + LND)](docs/download-1.1.0.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.1.0)
+
+[![Zeus verification](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml)
+
+[Trust and verification](TRUST.md) · [Test results](docs/validation/README.md) · [Changelog](CHANGELOG.md)
+
 [Latest published version](https://github.com/EarthSkyman/zeus-control/releases/latest) · [Linux installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.1.0) · [Installation and verification](SETUP.md#start)
+
+**Already on 1.0.0?** You can upgrade the dashboard and Setup from **Updates → Check GitHub** after reviewing the [upgrade instructions](#already-running-100-or-beta-5-through-62). The host package and node software stay in place.
 
 Version 1.1.0 adds ARM64, Ubuntu 26.04 LTS and Fedora 44 packages. It also fixes a Setup hang when the browser waits for the page to load. Use a verified signed release for production.
 
