@@ -10,6 +10,12 @@ The [maintainer report](v1.3.0.md) covers fresh installs, upgrades, rollback and
 
 The download workflow checks all 14 release files anonymously, then runs the original updaters from signed 1.0.0, 1.1.0 and 1.2.0 amd64 DEBs in disposable accounts. Each must discover 1.3.0, verify the signature, extract the archive and confirm its version. No update is activated. Run this while 1.3.0 is Latest.
 
+### Earlier package regression check
+
+The signed 1.3.0 packages, fresh build, 392 source tests and both architectures of 1.1.0 and 1.2.0 passed on [8b6577c](https://github.com/EarthSkyman/zeus-control/actions/runs/52123104444/attempts/1). Only the signed 1.0.0 amd64 job stopped between the LND circular payment and fee policy checks on [two attempts](https://github.com/EarthSkyman/zeus-control/actions/runs/52123104444/attempts/2). The logs did not establish the cause.
+
+The public test now submits the fee change once and waits up to 30 seconds for the same channel to report exactly 23 ppm. The logs show when the write returns and whether the first read needed more time. The tag and signed files are unchanged.
+
 ## v1.2.0 · 2026-12-26 UTC
 
 [Release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.2.0) · [Source at the tag](https://github.com/EarthSkyman/zeus-control/tree/282f6e78c1a98bd786f268905c5b1e6dec1f294e) · [Signed files](https://github.com/EarthSkyman/zeus-control/tree/5cfb6521fd9bb1d947f9214e59403738baba0654) · [Download and updater checks](https://github.com/EarthSkyman/zeus-control/actions/workflows/downloads.yml)

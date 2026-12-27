@@ -32,12 +32,17 @@ for name, (path, digest) in archives.items():
     print("Verified", name)
 PY
 # Daemon diagnostics can contain disposable payment secrets. Publish fixed markers only.
+policy_progress() {
+    grep -Ex 'Fee policy write returned|Waiting for fee policy visibility' "$dir/result" || true
+}
 if ! tar cf - -C tests/vm lnd-regtest -C .. lab.py -C "$dir" cln.tar.xz knots.tar.gz |
     docker run --rm --network none -i "$image" bash /opt/regtest.sh >"$dir/result" 2>&1; then
+    policy_progress
     grep -Ex 'PASS receive, repeated request, paid and hidden invoice|LND dashboard OK|LND invoice OK|Atomic batch OK|Circular payment OK|Fee policy OK|Single splice OK|Cooperative close OK' "$dir/result" || true
     echo "Regtest failed. Reproduce in a disposable local lab to inspect diagnostics." >&2
     exit 1
 fi
+policy_progress
 for proof in 'PASS receive, repeated request, paid and hidden invoice' 'LND dashboard OK' 'LND invoice OK' 'Atomic batch OK' 'Circular payment OK' 'Fee policy OK' 'Single splice OK' 'Cooperative close OK' 'LND recovery OK' 'LND-PASS'; do
     grep -Fx "$proof" "$dir/result"
 done

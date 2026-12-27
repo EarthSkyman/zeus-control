@@ -160,7 +160,16 @@ if os.environ.get("ZEUS_LAB_PEERS")=="1":
         assert next(i for i in x.payments() if i["payment_hash"]==inv["payment_hash"])["destination"]==s.owner
         print("Circular payment OK")
         x.guarded("setchannel",dict(id=keys[a],feebase=1050,feeppm=23),lambda:None)
-        assert manager.snapshot().channels[keys[a]]["ppm"]==23
+        print("Fee policy write returned")
+        # Submit once. LND can publish the new policy after the RPC returns.
+        deadline=time.monotonic()+30
+        observed=manager.snapshot().channels[keys[a]]["ppm"]
+        if observed!=23:
+            print("Waiting for fee policy visibility")
+        while observed!=23 and time.monotonic()<deadline:
+            time.sleep(0.5)
+            observed=manager.snapshot().channels[keys[a]]["ppm"]
+        assert observed==23, "Expected 23 ppm on the updated channel"
         print("Fee policy OK")
         r=execute(kind="splice",id=keys[a],direction="in",sat=50000)
         assert r["txid"]
