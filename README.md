@@ -1,6 +1,14 @@
 # Zeus Control — 1.3.0 (CLN + LND)
 
+[![Download 1.3.0 (CLN + LND)](docs/download-1.3.0.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.3.0)
+
+[![Zeus verification](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml)
+
+[Trust and verification](TRUST.md) · [Test results](docs/validation/README.md) · [Changelog](CHANGELOG.md)
+
 [Latest published version](https://github.com/EarthSkyman/zeus-control/releases/latest) · [Linux installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.3.0) · [Installation and verification](SETUP.md#start)
+
+**Already on 1.2.0, 1.1.0 or 1.0.0?** Verify your recovery copies, pause automation and resolve pending work. Use **System → Updates → Check GitHub** and review the [upgrade instructions](SETUP.md#updates-and-trust). The dashboard and Setup update together. Your node software stays in place.
 
 Version 1.3.0 expands the amount, fee rate, budget and timing ranges in Auto Rebalance and Auto Fees. Simple Fees can fit rates above 5,000 ppm. Existing settings, passwords and defaults are preserved. Review your spending limits before enabling automation.
 
