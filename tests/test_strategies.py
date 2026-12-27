@@ -31,9 +31,20 @@ class Strategies(unittest.TestCase):
         self.assertTrue(preview["actions"],preview["rows"])
         return dict(config=cfg,revision=1,token=preview["token"],at=preview["at"],confirm=True)
 
+    def test_custom_boundaries(self):
+        for kind,fields in st.FIELDS.items():
+            cfg = dict(st.defaults(kind),scope=[str(i) for i in range(501)])
+            cfg.update({k:v[2] for k,v in fields.items()})
+            st.validate(cfg,kind)
+            for k in fields:
+                with self.subTest(field=k),self.assertRaises(ValueError):
+                    st.validate(dict(cfg,**{k:cfg[k]+1}),kind)
+        formula=formulas.Program("base = 1\nppm = count(history.ppm, 365d)","fees")
+        self.assertEqual(formula.run({}, {})["ppm"],0)
+
     def test_numeric_only(self):
         for bad in ["open(1)","channel.__class__","(1).__class__","2**3","lambda:1","1/0",
-                    "average(history.ppm,181d)","[1]","1e999","x","sum(history.ppm,7d)"]:
+                    "average(history.ppm,0d)","[1]","1e999","x","sum(history.ppm,7d)"]:
             with self.assertRaises(ValueError):
                 formulas.Program("base = 1\nppm = "+bad,"fees").run({}, {})
         p=formulas.Program("base = 7\nppm = weighted_average(routing.earned_ppm, 7d) if channel.ratio < 0.5 else 1","fees")
@@ -51,6 +62,13 @@ class Strategies(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.send("run",**auth)
         self.assertEqual(len(x.calls),1)
+
+    def test_cln_high_custom_fees(self):
+        x=self.fixture(test_simple_fees.SimpleFees)
+        auth=self.stage("fees",source="base = 2000000\nppm = 100000",high=3000000,
+                        ceiling=250000,batch=1000,hours=800,cooldown=900)
+        self.send("run",**auth)
+        self.assertEqual((x.calls[0]["feebase"],x.calls[0]["feeppm"]),(2000000,100000))
 
     def test_pause(self):
         x=self.fixture(test_simple_fees.SimpleFees)
@@ -78,7 +96,7 @@ class Strategies(unittest.TestCase):
         cfg=self.stage("fees")["config"]
         with sqlite3.connect(x.home/"control.sqlite") as db:
             st.capture(db,x.s,int(time.time()))
-        report=self.send("replay",config=cfg,channel="b",days=7)
+        report=self.send("replay",config=cfg,channel="b",days=365)
         self.assertEqual(report["usable"],1)
 
     def test_cln_rebalance(self):
@@ -101,8 +119,9 @@ class Strategies(unittest.TestCase):
                 x.edges[0]["node1_policy"]=dict(test_lnd.P,fee_base_msat=data["base_fee_msat"],fee_rate_milli_msat=str(data["fee_rate_ppm"]))
             return old(path,data,**kw)
         x.call=call
-        z=self.send("run",**self.stage("fees"))
+        z=self.send("run",**self.stage("fees",source="base = 300\nppm = 9000",ceiling=20000))
         self.assertEqual(z["log"][0][-1],"settled")
+        self.assertEqual(x.edges[0]["node1_policy"]["fee_rate_milli_msat"],"9000")
 
     def test_lnd_rebalance(self):
         self.lnd_transfer(False)
@@ -115,11 +134,11 @@ class Strategies(unittest.TestCase):
         x.raw[0].update(local_balance="450000",remote_balance="49000")
         x.raw[1].update(local_balance="50000",remote_balance="449000")
         if simple:
-            profile=dict(test_control.Commands().simple_profile(),enabled=False,maxPpm=500,channelLimit=50000)
+            profile=dict(test_control.Commands().simple_profile(),enabled=False,maxPpm=2**36,channelLimit=2**35,rounds=20,seconds=1800)
             self.m.handle(dict(action="save_rebalance_profile",node=self.node,revision=0,profile=profile))
             self.m.handle(dict(action="force_rebalance",node=self.node,revision=1,confirm=True))
         else:
-            auth=self.stage("rebalance")
+            auth=self.stage("rebalance",amount=50000000,rate=50000,fee=2000000,daily=30000000)
         self.assertFalse(x.sent)
         old=x.call
         events=[]

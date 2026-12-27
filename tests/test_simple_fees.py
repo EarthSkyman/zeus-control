@@ -62,10 +62,43 @@ class SimpleFees(unittest.TestCase):
             economics.record_fees(db,"Z",market,10000)
             self.assertEqual(economics.fee_series(db,"Z","@network",0,11000)["points"][0]["12500"],market["network"]["12500"])
 
+    def test_full_policy_range(self):
+        top = 2**32-1
+        for e in self.s.edges:
+            e["fee_per_millionth"] = 25000
+        settings = dict(manager.FEE_DEFAULTS,intervalHours=9000,windowHours=18000,
+                        low=0,high=top,floor=6000,ceiling=top,limitSpeed=True,
+                        ppmStep=top,baseStep=top,stepPercent=200)
+        self.m.handle(dict(action="fee_save",node="Z",revision=0,**settings))
+        for compensate in (True,False):
+            view = self.m.handle(dict(action="fee_preview",node="Z",**dict(settings,compensate=compensate)))
+            self.assertEqual(view["profile"]["ceiling"],top)
+            q = view["quotes"][0]
+            self.assertEqual((q["nextBase"],q["nextPpm"]),(100,25000))
+        for field in ("baseStep","ppmStep","high","ceiling"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                manager.fee_config(dict(settings,**{field:top+1}))
+        frozen = dict(settings,stepPercent=0,baseStep=0,ppmStep=0)
+        self.assertEqual(economics.fee_allowance(dict(base=75,ppm=500),manager.fee_config(frozen)),
+                         dict(base=0,ppm=0))
+        self.assertEqual(economics.fit_prices([(1000,top),(10000,top)],top),(0,top))
+
+    def test_fee_fit_matches_enumeration_with_msat_truncation(self):
+        points = [(127,7458.3),(2023,6419.75),(15010,6150.5)]
+        for above in (False,True):
+            def score(rate):
+                return economics.fit_prices(points,rate,rate,20,900,above)
+            def loss(pair):
+                b,r = pair
+                gaps = [(b+s*r//1000)*1000/s-t for s,t in points]
+                return (above and min(gaps)<0,sum((g/(1+t))**2 for g,(_,t) in zip(gaps,points)),b,r)
+            expected = min(map(score,range(3000,12001)),key=loss)
+            self.assertEqual(economics.fit_prices(points,12000,3000,20,900,above),expected)
+
     def test_draft_limits_and_save(self):
         def preview(**args):
             return self.m.handle(dict(action="fee_preview",node="Z",**args))
-        for bad in (dict(compensate=1),dict(limitSpeed=1),dict(baseStep=0),dict(ppmStep=-1),dict(stepPercent=101),dict(intervalHours=0),dict(windowHours=8761),dict(intervalHours=1.5),dict(target=101),dict(target=-1),dict(target=True),dict(floor=101),dict(high=199),dict(low=-1)):
+        for bad in (dict(compensate=1),dict(limitSpeed=1),dict(baseStep=-1),dict(ppmStep=-1),dict(stepPercent=2**53),dict(intervalHours=0),dict(windowHours=2**53),dict(intervalHours=1.5),dict(target=101),dict(target=-1),dict(target=True),dict(floor=101),dict(high=199),dict(low=-1)):
             with self.assertRaises(ValueError):
                 preview(**bad)
         draft=dict(manager.FEE_DEFAULTS,intervalHours=3,windowHours=48,target=37.5,low=55,high=55,floor=7,ceiling=7)

@@ -1,8 +1,12 @@
 """Optional offline UI regression check. Run with Playwright and Chromium installed."""
+import sys
 from pathlib import Path
 from shutil import which
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import economics
 
 
 def exercise(browser, root):
@@ -138,7 +142,23 @@ def exercise(browser, root):
     page.once("dialog",lambda d:d.accept())
     once.click()
     assert "Force rebalance now" in once.inner_text()
-    find("#interval").fill("30")
+    find("#interval").fill("4320")
+    assert page.evaluate("""() => {
+        for(const [id,value] of Object.entries({rounds:30,seconds:3600,verifySeconds:120,
+                 maxPpm:5000000000,margin:250,channelLimit:6000000,memory:5000})){
+            const field=$(id);
+            field.value=value;
+            field.dispatchEvent(new Event('input',{bubbles:true}));
+            if(!field.checkValidity() || profileDraft[id]!==val(id))return false;
+        }
+        return $('interval').checkValidity() && profileDraft.channelLimit===6000000000;
+    }""")
+    assert page.evaluate("""state => {
+        ecoControls(state);
+        $('eco-maximum').value=2500000;
+        $('eco-ppm').value=5000000000;
+        return Array.from($('ecoInputs').querySelectorAll('input')).every(x=>x.checkValidity());
+    }""",dict(options=economics.DEFAULTS,bounds=economics.FIELDS))
     assert once.is_disabled()
     page.evaluate("expandSimple(false)")
     find("[data-tab=statistics]").click()
@@ -241,9 +261,12 @@ def exercise(browser, root):
     find("#feeCompensate").click()
     find("#feeSpeed").click()
     find("#feeBaseStep").fill("75")
-    find("#feePercent").fill("20")
-    find("#feeInterval").fill("3")
-    find("#feeWindow").fill("48")
+    find("#feePercent").fill("200")
+    find("#feePpmStep").fill("10000")
+    find("#feeFloor").fill("7000")
+    find("#feeLimit").fill("4294967295")
+    find("#feeInterval").fill("9000")
+    find("#feeWindow").fill("10000")
     find("#feeTarget").fill("37.5")
     assert find("#feeSwitch").is_disabled()
     find("#feePreview").click()
@@ -252,7 +275,7 @@ def exercise(browser, root):
     find("#feeSave").click()
     assert "Compensation On" in " ".join(find("#feeSaved").inner_text().split())
     assert "P37.5" in find("#feeSaved").inner_text()
-    assert all(v in find("#feeSaved").inner_text() for v in ("3 h","48 h","75 msat","20%"))
+    assert all(v in find("#feeSaved").inner_text() for v in ("9000 h","10000 h","75 msat","200%","4,294,967,295 ppm"))
     page.once("dialog", lambda dialog: dialog.accept())
     find("#feeSwitch").click()
     assert find("#feeSwitch").is_checked()

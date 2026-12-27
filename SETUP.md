@@ -1,17 +1,17 @@
-# Zeus Control 1.2.0 · Linux setup (CLN + LND)
+# Zeus Control 1.3.0 · Linux setup (CLN + LND)
 
-Zeus Control 1.2.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control 1.3.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 Zeus Control targets Debian 13, Ubuntu 24.04 or 26.04 LTS and Fedora 44 on x86-64 or ARM64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
 
 ## Start
 
-One version covers both backends. Check `uname -m` and `/etc/os-release`. For a new installation, use the matching file from the [1.2.0 installer release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.2.0). Existing 1.0.0 installations can use the [dashboard updater](#updates-and-trust).
+One version covers both backends. Check `uname -m` and `/etc/os-release`. For a new installation, use the matching file from the [1.3.0 installer release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.3.0). Existing 1.0.0 installations can use the [dashboard updater](#updates-and-trust).
 
 | System | x86_64 | aarch64 |
 |---|---|---|
-| Debian 13, Ubuntu 24.04 or 26.04 | `zeus-control_1.2.0_amd64.deb` | `zeus-control_1.2.0_arm64.deb` |
-| Fedora 44 | `zeus-control-1.2.0-1.x86_64.rpm` | `zeus-control-1.2.0-1.aarch64.rpm` |
+| Debian 13, Ubuntu 24.04 or 26.04 | `zeus-control_1.3.0_amd64.deb` | `zeus-control_1.3.0_arm64.deb` |
+| Fedora 44 | `zeus-control-1.3.0-1.x86_64.rpm` | `zeus-control-1.3.0-1.aarch64.rpm` |
 
 1. Verify the package's detached signature against the independently trusted [release key](#verification-and-rollback). From its directory run `sudo apt install ./FILENAME.deb` on Debian or Ubuntu, or `sudo dnf install ./FILENAME.rpm` on Fedora. Substitute the exact filename above. Leave dependency and SELinux checks enabled. Installing the package alone does not create a wallet.
 2. Launch **Zeus Control** from the desktop as the operator. Alternatively run `zeus-setup`. On a headless server use `zeus-setup --no-browser` and forward loopback ports 8791 and 8790 over SSH. Open the printed private URL only in a trusted browser. Never publish either port or share the URL.
@@ -20,9 +20,9 @@ One version covers both backends. Check `uname -m` and `/etc/os-release`. For a 
 
 ### Installer and application versions
 
-The package version identifies the system launcher, service units, dependencies, native binaries and offline application. It can stay at 1.2.0 across application patches. The dashboard and Setup share the active application version for each Linux account.
+The package version identifies the system launcher, service units, dependencies, native binaries and offline application. It can stay at 1.3.0 across application patches. The dashboard and Setup share the active application version for each Linux account.
 
-On first dashboard installation the final checkbox defaults to checking GitHub for a newer stable 1.2.x patch. This contacts GitHub and may disclose your IP address. Uncheck the update option to install the bundled application offline. New node provisioning may still require network access. Setup uses the bundled application if discovery is unreachable or no compatible patch is found. If a selected download or its verification fails, installation stops. Retry or explicitly select the offline option. Reopen Setup to see the active version under Updates.
+On first dashboard installation the final checkbox defaults to checking GitHub for a newer stable 1.3.x patch. This contacts GitHub and may disclose your IP address. Uncheck the update option to install the bundled application offline. New node provisioning may still require network access. Setup uses the bundled application if discovery is unreachable or no compatible patch is found. If a selected download or its verification fails, installation stops. Retry or explicitly select the offline option. Reopen Setup to see the active version under Updates.
 
 Existing installations retain their current version until you approve an update. Use a new system package when the platform requirements change. The source installer uses the verified local archive you supply.
 
@@ -105,14 +105,14 @@ The updater runs under the same Linux account in a separate user service. It ver
 
 **System → Backups** checks a configured encrypted archive against the current recovery material or creates a new encrypted copy after confirmation. A checksum check cannot replace a recovery drill. Use local Setup for initial configuration and offline recovery. **About Zeus** lists the dashboard version and node identity.
 
-### Desktop or SSH upgrade from 1.1.0, 1.0.0 or Beta 5 through 6.2
+### Desktop or SSH upgrade from 1.2.0, 1.1.0, 1.0.0 or Beta 5 through 6.2
 
 1. You can stay on your current version. Daily notifications start off and only check for releases. Verify your recovery kit, back up dashboard state with the dashboard stopped, disable both rebalance schedules and clear queued and pending work before updating. Keep CLN or LND and the chain backend online.
-2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.2.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
+2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.3.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
 3. Refresh the dashboard and verify the node ID, settings, history and backup status before re-enabling schedules. If the check fails, keep automation off and inspect the error. Never erase pending work to get past a check.
 4. The running setup session still serves its original code. Exit that process or wait for its 30-minute session to end. Open **Zeus Control** from the desktop again. Over SSH run `~/.local/share/zeus-control/zeus-setup --no-browser` with the same tunnel. Use this path if a custom desktop entry overrides the shortcut. Keep session links private.
 
-The signed release changes the dashboard and setup wizard together for this login. The system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the matching 1.2.0 system package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
+The signed release changes the dashboard and setup wizard together for this login. The system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the matching 1.3.0 system package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
 
 ### When the dashboard cannot load the node
 
@@ -130,7 +130,7 @@ Check the node identity and the connection to the chain backend. Open **Updates*
 
 ### Review an update with unresolved operations
 
-1.2.0 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause active schedules** stops future runs and refreshes the review. This also cancels queued one-time rebalances and remaining manual fee changes. Cancel unsent splice groups separately. You can pause while reviewing a blocker. Submitted work still needs verification. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
+1.3.0 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause active schedules** stops future runs and refreshes the review. This also cancels queued one-time rebalances and remaining manual fee changes. Cancel unsent splice groups separately. You can pause while reviewing a blocker. Submitted work still needs verification. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
 
 For an expired self-payment with a matching outgoing HTLC or a confirmed splice awaiting lock-in, Zeus may offer **Install anyway**. Check the node ID and operations, acknowledge the risk and confirm the restart. The dashboard briefly stops monitoring. Payments can still settle or fail and channels can go on chain. Keep the node and chain backend online. The journal and existing transaction guards remain in place. Check **Problems** after the restart. Never retry a pending payment. A changed operation requires a fresh review. Manual rollback still requires all work to clear.
 
@@ -141,13 +141,13 @@ Managed nodes use the bundled chain client. For external nodes, the dashboard ac
 
 ### Optional migration utility
 
-The 1.2.0 migration utility supports 1.1.0, 1.0.0 and Beta 5 through 6.2. Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-1.2.0.sh`, `zeus-control-1.2.0.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
+The 1.3.0 migration utility supports 1.2.0, 1.1.0, 1.0.0 and Beta 5 through 6.2. Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-1.3.0.sh`, `zeus-control-1.3.0.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
 
 ```sh
 key=/usr/lib/zeus-control/release.pem
 if [ -e /etc/zeus-control/release.pem ]; then key=/etc/zeus-control/release.pem; fi
-openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-1.2.0.sh -sigfile migrate-1.2.0.sh.sig &&
-sh ./migrate-1.2.0.sh
+openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-1.3.0.sh -sigfile migrate-1.3.0.sh.sig &&
+sh ./migrate-1.3.0.sh
 ```
 
 For SSH append `--no-browser --port 8891` to the final command and forward that loopback port to your PC. Keep the current dashboard port unchanged. The utility checks the signed archive before opening a temporary update-only wizard. Review the correct node and choose whether to install. Close the temporary setup when done. After 30 minutes reopen setup with a fresh private link. Never share that link. This does not upgrade the system package or node software.
@@ -212,7 +212,9 @@ In Advanced → Automations → Auto Fees, edit the target percentile (0–100, 
 
 **Limit adjustment speed** defaults off for new profiles. Existing policies retain gradual adjustment. Turn it off to fit both fees directly within your saved limits. Saving this switch while automation is active schedules an immediate review. With automation off, save and select **Force fees now** to apply once. When limiting speed, set the percentage and minimum movement allowances in msat and ppm. The larger value applies to each fee. New allowances take effect at the next window.
 
-Review interval and adjustment window each accept 1–8,760 whole hours and default to 24. A review can change both fees. With **Limit adjustment speed** enabled, reviews share the remaining movement allowance until the window expires, measured from the first adjustment per channel. Changing the window recalculates expiry from that adjustment. Unused allowances do not accumulate.
+Review interval and adjustment window each accept positive whole hours and default to 24. A review can change both fees. With **Limit adjustment speed** enabled, reviews share the remaining movement allowance until the window expires, measured from the first adjustment per channel. Changing the window recalculates expiry from that adjustment. Unused allowances do not accumulate.
+
+Base and proportional fees each use Lightning’s unsigned 32-bit range of 0 through 4,294,967,295. The percentage used for adjustment speed can exceed 100. A zero minimum allowance lets the percentage determine the whole allowance, which can leave a zero component at zero.
 
 P0 uses both minimums. To target zero fees, set both minimums to zero. A zero policy stays protected until changed manually. P100 targets one ppm above the highest competing effective rate at each qualifying size. Adjustment windows, rounding, saved limits and fitting one policy across sizes can restrict the result. Fees outside the configured ranges may move directly to a boundary.
 

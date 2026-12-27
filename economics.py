@@ -6,16 +6,16 @@ import json
 import time
 
 from graph import quote, Routing
-from native import need, number
+from native import MAX_INT, MAX_MINUTES, MAX_POLICY, MAX_SAT, need, number
 
 DAY = 86400
 KEEP = 180 * DAY
 # Default, minimum, maximum. Monetary inputs are sat, internal amounts are msat.
-FIELDS = dict(interval=(60, 15, 1440), days=(30, 1, 180), horizon=(7, 1, 30),
-              evidence=(5, 1, 1000), reserve=(15, 5, 45), roi=(50, 0, 1000),
-              minimum=(10000, 1, 1000000), maximum=(100000, 1, 1000000),
-              ppm=(250, 0, 10000), fee=(10, 0, 10000), daily=(100, 0, 100000),
-              weekly=(500, 0, 500000), cooldown=(6, 0, 168))
+FIELDS = dict(interval=(60, 1, MAX_MINUTES), days=(30, 1, MAX_INT), horizon=(7, 1, MAX_INT),
+              evidence=(5, 1, MAX_INT), reserve=(15, 0, 100), roi=(50, 0, MAX_INT),
+              minimum=(10000, 1, MAX_SAT), maximum=(100000, 1, MAX_SAT),
+              ppm=(250, 0, MAX_INT), fee=(10, 0, MAX_SAT), daily=(100, 0, MAX_SAT),
+              weekly=(500, 0, MAX_SAT), cooldown=(6, 0, MAX_INT))
 DEFAULTS = {k: v[0] for k, v in FIELDS.items()}
 
 
@@ -147,7 +147,7 @@ def observed(db, node, now, days):
     flows = defaultdict(Counter)
     periods = [dict(days=d, volume=0, revenue=0, fees=0, payments=0) for d in sorted({1, 7, 30, days})]
     for at, src, dst, volume, fee in db.execute("""SELECT at,incoming,outgoing,volume,fee
-            FROM economic_events WHERE node=? AND at BETWEEN ? AND ?""", (node, now-max(days,30)*DAY, now)):
+            FROM economic_events WHERE node=? AND at BETWEEN ? AND ?""", (node, max(0, now-max(days,30)*DAY), now)):
         for period in periods:
             if at >= now-period["days"]*DAY:
                 period["volume"] += volume
@@ -1011,24 +1011,51 @@ def network_benchmark(snapshot, sizes):
 
 
 def fit_prices(points, ceiling, floor=0, low=0, high=1000, above=False):
-    """Exact bounded integer search. At each ppm the relative loss is quadratic in base."""
-    from math import ceil
+    """Fit integer policies without enumerating the entire uint32 rate range."""
+    from math import ceil, gcd
     terms = [(s,s*t/1000,(1000/(s*(1+t)))**2) for s,t in points]
     total = sum(w for _,_,w in terms)
-    best = None
-    for rate in range(floor,ceiling+1):
+
+    def choice(rate):
         residuals = [(desired-s*rate//1000,w) for s,desired,w in terms]
-        # Once the variable fee alone overshoots enough, larger rates cannot win.
-        if best and not best[0] and any(x < low and w*(low-x)**2 > best[1] for x,w in residuals):
-            break
         base = round(sum(x*w for x,w in residuals)/total)
         minimum = low
         if above:
             minimum = max(low,ceil(max(x for x,_ in residuals)-1e-8))
         base = min(high,max(minimum,base))
-        choice = (minimum>high, sum(w*(base-x)**2 for x,w in residuals),base,rate)
-        if best is None or choice<best:
-            best = choice
+        return (minimum>high, sum(w*(base-x)**2 for x,w in residuals),base,rate)
+
+    # Beyond this point every size overshoots even at the lowest base.
+    stop = max((ceil(desired-low)*1000+s-1)//s for s,desired,_ in terms)
+    ceiling = min(ceiling,max(floor,stop))
+    if above and not choice(ceiling)[0]:
+        # P100 prefers any feasible price over all infeasible prices.
+        end = ceiling
+        while floor < end:
+            mid = (floor+end)//2
+            if choice(mid)[0]:
+                floor = mid+1
+            else:
+                end = mid
+
+    # For each residue, variable fees change by whole msat per step.
+    # The least squared loss over integer bases is then discrete convex:
+    # rounding a midpoint base costs at most the half-step loss on each
+    # integer fee. Search adjacent steps and preserve the original tie-break.
+    period = 1000//gcd(1000,*(s for s,_,_ in terms))
+    best = None
+    for start in range(floor,min(floor+period,ceiling+1)):
+        left, right = 0, (ceiling-start)//period
+        while left < right:
+            mid = (left+right)//2
+            rate = start+mid*period
+            if choice(rate) <= choice(rate+period):
+                right = mid
+            else:
+                left = mid+1
+        candidate = choice(start+left*period)
+        if best is None or candidate < best:
+            best = candidate
     return best[2:]
 
 
@@ -1066,7 +1093,7 @@ def simple_quote(c, group, target, ceiling, floor=10, low=200, high=500, budget=
         bottom,top = step("base",low,high)
         if not compensate:
             # Fit over the full supported policy range before applying either user limit.
-            base,ppm = fit_prices(points,5000,0,0,2**32-1,above=target==100)
+            base,ppm = fit_prices(points,MAX_POLICY,0,0,MAX_POLICY,above=target==100)
             base = min(top,max(bottom,base))
             ppm = min(right,max(left,ppm))
         else:

@@ -13,7 +13,16 @@ def need(ok, message):
         raise ValueError(message)
 
 
-def number(n, minimum=0, maximum=2**32 - 1):
+# Dashboard JSON must round-trip integer inputs exactly. Policy fields are
+# unsigned 32-bit on the Lightning wire. Schedules use seconds internally.
+MAX_INT = 2**53 - 1
+MAX_POLICY = 2**32 - 1
+MAX_SAT = MAX_INT // 1000
+MAX_MINUTES = MAX_INT // 60
+MAX_HOURS = MAX_INT // 3600
+
+
+def number(n, minimum=0, maximum=MAX_POLICY):
     need(type(n) is int and minimum <= n <= maximum, f"Enter a whole number between {minimum} and {maximum}.")
     return n
 

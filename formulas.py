@@ -3,7 +3,7 @@ import ast
 import math
 import operator
 import re
-from native import need
+from native import MAX_INT, need
 
 VARIABLES = {
     "channel.capacity": "Total capacity · sat",
@@ -56,7 +56,7 @@ GUIDE = """Write one assignment per line. Use # for comments. Use earlier variab
 Operators + - * / and comparisons < <= == != >= >, and, or, not. Use a if condition else b.
 Functions abs(x), min(a,b), max(a,b), clamp(value,low,high), round(x).
 Series require sum, count, average, weighted_average or percentile. Use e.g. average(rebalance.cost_ppm, 30d)
-or percentile(routing.earned_ppm, 7d, 75). Use 1d to 180d. Weighted averages use payment volume.
+or percentile(routing.earned_ppm, 7d, 75). Use positive whole days. Only retained data is available. Weighted averages use payment volume.
 Missing observations skip the channel except count returns 0. No external calls, loops or strings.
 At most 24 assignments, 300 syntax nodes and 3000 characters. Use only finite values."""
 OUTPUT = {
@@ -121,7 +121,7 @@ class Program:
                 need(len(n.args)==(3 if f=="percentile" else 2) and key(n.args[0]) in SERIES,
                      "Use a series and a window in days.")
                 d=n.args[1]
-                need(isinstance(d,ast.Constant) and type(d.value) is int and 1<=d.value<=180,"Use 1 to 180 days.")
+                need(isinstance(d,ast.Constant) and type(d.value) is int and 1<=d.value<=MAX_INT,"Use a positive whole number of days.")
                 self.windows.add((key(n.args[0]),d.value))
                 need(len(self.windows)<=10,"Use at most ten series windows.")
                 if f=="percentile":

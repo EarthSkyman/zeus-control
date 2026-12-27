@@ -219,16 +219,16 @@
    <form id="feeControls">
     <div class="feesGrid">
      <div>
-      <label class="field">Review interval (hours)<input id="feeInterval" type="number" min="1" max="8760" value="24" required></label>
+      <label class="field">Review interval (hours)<input id="feeInterval" type="number" min="1" max="2501999792983" value="24" required></label>
       <label class="autoSwitch"><input type="checkbox" role="switch" id="feeSpeed">Limit adjustment speed</label>
       <fieldset id="feeSteps" hidden disabled>
        <div class="feePair">
-        <label class="field">Adjustment window (hours)<input id="feeWindow" type="number" min="1" max="8760" value="24" required></label>
-        <label class="field">Movement per window (%)<input id="feePercent" type="number" min="0" max="100" value="25" required></label>
+        <label class="field">Adjustment window (hours)<input id="feeWindow" type="number" min="1" max="2501999792983" value="24" required></label>
+        <label class="field">Movement per window (%)<input id="feePercent" type="number" min="0" max="9007199254740991" value="25" required></label>
        </div>
        <div class="feePair">
-        <label class="field">Minimum base movement allowance (msat)<input id="feeBaseStep" type="number" min="1" max="4294967295" value="50" required></label>
-        <label class="field">Minimum rate movement allowance (ppm)<input id="feePpmStep" type="number" min="1" max="5000" value="2" required></label>
+        <label class="field">Minimum base movement allowance (msat)<input id="feeBaseStep" type="number" min="0" max="4294967295" value="50" required></label>
+        <label class="field">Minimum rate movement allowance (ppm)<input id="feePpmStep" type="number" min="0" max="4294967295" value="2" required></label>
        </div>
        <p class="feeNote">Each fee can move by the larger of its percentage or minimum allowance across all reviews in a window. New allowances start with the next window. Bounds and P0 take priority.</p>
       </fieldset>
@@ -237,8 +237,8 @@
       <p class="feeNote" id="feeCompensationNote"></p>
       <label class="field">Target percentile · 0–100<input id="feeTarget" type="number" min="0" max="100" step="any" value="50" required></label>
       <div class="feePair">
-       <label class="field">Minimum ppm<input id="feeFloor" type="number" min="0" max="5000" value="10" required></label>
-       <label class="field">Maximum ppm<input id="feeLimit" type="number" min="0" max="5000" value="100" required></label>
+       <label class="field">Minimum ppm<input id="feeFloor" type="number" min="0" max="4294967295" value="10" required></label>
+       <label class="field">Maximum ppm<input id="feeLimit" type="number" min="0" max="4294967295" value="100" required></label>
       </div>
       <div class="feePair">
        <label class="field">Minimum base (msat)<input id="baseMin" type="number" min="0" max="4294967295" value="200" required></label>
@@ -343,7 +343,7 @@
 <h2><button type="button" id="simpleFold" aria-expanded="false" aria-controls="simpleBody">Simple rebalance</button></h2>
 <label class="autoSwitch"><input id="enabled" type="checkbox" role="switch" aria-label="Simple rebalance" disabled><span>Off</span></label></div>
 <div id="simpleBody" hidden>
-<div class="scheduleRow"><label class="field">Execution interval (minutes)<input id="interval" required type="number" value="15" min="1" max="1440" step="1"></label>
+<div class="scheduleRow"><label class="field">Execution interval (minutes)<input id="interval" required type="number" value="15" min="1" max="150119987579016" step="1"></label>
 <fieldset class="timing"><legend>Schedule</legend>
 <label><input type="radio" name="timing" id="sequential" checked>Sequential</label>
 <label><input type="radio" name="timing" id="fixed">Fixed</label>

@@ -21,7 +21,7 @@ from test_lnd import Fixture, A
 
 os.umask(0o077)
 provision.private(provision.ROOT)
-assert control.VERSION in ("0.5.0-beta","0.6.0-beta", "0.6.1-beta", "0.6.2-beta", "1.0.0", "1.1.0", "1.2.0") and updater.trusted()
+assert control.VERSION in ("0.5.0-beta","0.6.0-beta", "0.6.1-beta", "0.6.2-beta", "1.0.0", "1.1.0", "1.2.0", "1.3.0") and updater.trusted()
 new = sys.argv[2]
 home = control.HOME
 client = Fixture()
@@ -102,7 +102,7 @@ try:
     if sys.argv[3:] in (["fresh"], ["offline"]):
         import wizard, setup_launcher
         online = sys.argv[3] == "fresh"
-        assert control.VERSION == "1.2.0"
+        assert control.VERSION == "1.3.0"
         password = "temporary test account"
         with (patch.object(updater, "download", side_effect=download) as get,
               patch.object(updater, "service", service), patch.object(wizard, "service", service),
@@ -124,7 +124,7 @@ try:
     (home/"password").write_bytes(b"fixture")
     original = {key:(home/key).read_bytes() for key in ("config.json","password","token","options.conf")}
     old = control.release("current")
-    if control.VERSION in ("1.0.0", "1.1.0", "1.2.0"):
+    if control.VERSION in ("1.0.0", "1.1.0", "1.2.0", "1.3.0"):
         import plugins
         owner = json.loads(original["config.json"])["node"]
         catalog = plugins.decode(plugins.SEED)
@@ -137,7 +137,7 @@ try:
 
     def retained():
         assert all((home/key).read_bytes() == value for key, value in original.items())
-        if control.VERSION in ("1.0.0", "1.1.0", "1.2.0"):
+        if control.VERSION in ("1.0.0", "1.1.0", "1.2.0", "1.3.0"):
             with sqlite3.connect((home / "control.sqlite").as_uri() + "?mode=ro", uri=True) as db:
                 assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                 assert db.execute("SELECT state FROM dashboard_plugins WHERE node=?", (owner,)).fetchone() == (record,)

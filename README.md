@@ -1,16 +1,8 @@
-# Zeus Control — 1.2.0 (CLN + LND)
+# Zeus Control — 1.3.0 (CLN + LND)
 
-[![Download 1.2.0 (CLN + LND)](docs/download-1.2.0.svg)](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.2.0)
+[Latest published version](https://github.com/EarthSkyman/zeus-control/releases/latest) · [Linux installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.3.0) · [Installation and verification](SETUP.md#start)
 
-[![Zeus verification](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml)
-
-[Trust and verification](TRUST.md) · [Test results](docs/validation/README.md) · [Changelog](CHANGELOG.md)
-
-[Latest published version](https://github.com/EarthSkyman/zeus-control/releases/latest) · [Linux installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.2.0) · [Installation and verification](SETUP.md#start)
-
-**Already on 1.1.0 or 1.0.0?** Verify your recovery copies, then use **System → Updates → Check GitHub** and review the [upgrade instructions](SETUP.md#updates-and-trust). The dashboard and Setup update together. Your node software stays in place.
-
-Version 1.2.0 adds dashboard password changes, optional CLN settings management and Remote Access in Setup for SSH and Tailscale. Existing dashboard passwords are retained on update. Use a verified signed release for production.
+Version 1.3.0 expands the amount, fee rate, budget and timing ranges in Auto Rebalance and Auto Fees. Simple Fees can fit rates above 5,000 ppm. Existing settings, passwords and defaults are preserved. Review your spending limits before enabling automation.
 
 **Zeus Control supports both XBT Core Lightning (CLN) and XBT Lightning Fork (LND).** One dashboard for Debian 13, Ubuntu 24.04 and 26.04 LTS, and Fedora 44 on x86-64 and ARM64. Bind each installation to one XBT mainnet node running Core Lightning `v26.06.10-blake2b.4` or Lightning Fork `v0.21.8-beta-blake2b.24.9`. Keep your current installation until you choose to update. [Beta 5](https://github.com/EarthSkyman/zeus-control/releases/tag/v0.5.0-beta) remains available.
 
@@ -70,11 +62,11 @@ Switch to **Zeus Advanced** from the top of the sidebar. Use **Guide** to show c
 
 See the [operator guide](OPERATIONS.md) for calculation details, daemon differences and troubleshooting, and [setup and recovery](SETUP.md) for installation, upgrades and rollback.
 
-## Already running 1.1.0, 1.0.0 or Beta 5 through 6.2?
+## Already running 1.2.0, 1.1.0, 1.0.0 or Beta 5 through 6.2?
 
-These versions can upgrade directly to 1.2.0. If your installed updater blocks a pending operation, use the [optional signed migration utility](SETUP.md#optional-migration-utility) to review it. Only verified cases support a warning override.
+These versions can upgrade directly to 1.3.0. If your installed updater blocks a pending operation, use the [optional signed migration utility](SETUP.md#optional-migration-utility) to review it. Only verified cases support a warning override.
 
-Updates are optional. If you installed through the system package, verify your backups, turn off both rebalance schedules, cancel unsent groups and let pending work finish. Open **Zeus Control → Updates → Check GitHub**, choose **Install 1.2.0** and confirm. Reload the dashboard and check the node identity before resuming automation. The same signed download includes the updated setup wizard for that account. [Desktop, SSH and rollback instructions](SETUP.md#updates-and-trust). Source installs use [source upgrade](#source-upgrade).
+Updates are optional. If you installed through the system package, verify your backups, turn off both rebalance schedules, cancel unsent groups and let pending work finish. Open **Zeus Control → Updates → Check GitHub**, choose **Install 1.3.0** and confirm. Reload the dashboard and check the node identity before resuming automation. The same signed download includes the updated setup wizard for that account. [Desktop, SSH and rollback instructions](SETUP.md#updates-and-trust). Source installs use [source upgrade](#source-upgrade).
 
 ## Native installer (CLN + LND)
 
@@ -84,7 +76,7 @@ Installation and recovery tests used isolated systems and disposable nodes. Veri
 
 [Remote Access](SETUP.md#remote-access) provides SSH forwarding commands and opt-in Tailscale dashboard access for selected devices on CLN and LND.
 
-The CLN wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. The 1.2.0 installers include an offline copy. On first installation Setup checks GitHub for newer signed stable 1.2.x application patches by default. Existing operators use Updates. The native package provides the initial launcher, dependencies, service definitions and bundled binaries. Changes to these system components require a separate package upgrade.
+The CLN wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. The 1.3.0 installers include an offline copy. On first installation Setup checks GitHub for newer signed stable 1.3.x application patches by default. Existing operators use Updates. The native package provides the initial launcher, dependencies, service definitions and bundled binaries. Changes to these system components require a separate package upgrade.
 
 ## Dashboard-only installation (CLN + LND)
 
@@ -97,17 +89,17 @@ The dashboard-only installer leaves CLN, its wallet, system services and network
 ## Source upgrade
 
 1. Disable both rebalance schedules and finish pending operations. Stop the dashboard and back up the private installation directory, daemon configuration, and node recovery material separately.
-2. Download the **zeus-control-1.2.0.tar.gz** release asset and its **.sig** into an empty directory. Use an independently verified public key at the path below. [Check its fingerprint](SETUP.md#updates-and-trust) before running the installer.
+2. Download the **zeus-control-1.3.0.tar.gz** release asset and its **.sig** into an empty directory. Use an independently verified public key at the path below. [Check its fingerprint](SETUP.md#updates-and-trust) before running the installer.
 3. As the original operator, run
 
 ```sh
-openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in zeus-control-1.2.0.tar.gz -sigfile zeus-control-1.2.0.tar.gz.sig &&
-tar -xzf zeus-control-1.2.0.tar.gz &&
-cd zeus-control-1.2.0 &&
+openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in zeus-control-1.3.0.tar.gz -sigfile zeus-control-1.3.0.tar.gz.sig &&
+tar -xzf zeus-control-1.3.0.tar.gz &&
+cd zeus-control-1.3.0 &&
 ./install.sh update
 ```
 
-Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the 1.2.0 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
+Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the 1.3.0 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
 
 ## Dashboard-only quick start
 
@@ -184,15 +176,17 @@ Select **Zeus Control → Zeus Advanced**, then **Lightning → Network Map**. L
 
 ### Rebalancing
 
+**Automation settings** use the same defaults as before. You can raise payment amounts above 1 million sat and set fee policies above 5,000 ppm. A larger maximum only allows a larger payment when channel liquidity, route limits and your fee budgets permit it. Review a simulation or fee preview before enabling a wider range.
+
 **Advanced rebalance** under Automations → Auto Rebalance starts Off. Simulation runs periodic forecasts without spending. Automatic requires explicit confirmation, checks immediately on the next timer tick and can make one circular payment per interval for the highest projected net gain. Only one of Simple and Advanced can spend automatically. Switching Off stops new attempts while submitted payments continue to reconcile. Check Automatic payments for outcomes. Simulate now never pays. The Scenario lab uses fictional traffic. Observations are local for up to 180 days. Sparse traffic makes forecasts uncertain. The rolling daily and weekly budgets subtract all recorded Zeus rebalance fees. Per-payment and ppm limits also apply. The model requires positive projected net earnings even at 0% minimum return.
 
 With **Safe Mode off**, Simple and Advanced schedules can run during channel activation once Zeus verifies all pending openings against confirmed funding. They exclude peers awaiting lock-in or a splice, and skip offline, unconfirmed, protected or otherwise unusable channels. Zeus rechecks funding and the route before sending. Safe Mode on, uncertain funding, unresolved payments, queued splice groups and active reviews still block new runs during activation. An overdue schedule can resume on the next timer check without a dashboard refresh.
 
-In Advanced, open **Automations → Auto Rebalance → Simple rebalance**. The switch defaults to Off, including after upgrading from estimate-only settings. Confirming On saves the displayed parameters and authorizes recurring circular payments for all eligible channels while the server is running, even after closing the dashboard. The first run is due after the selected interval (1–1,440 minutes, default 15). Sequential (default) waits the full interval after completion or payment reconciliation. Fixed keeps the original schedule and skips missed slots. Next scheduled execution shows the saved schedule in browser local time. Saving active changes requires renewed confirmation and restarts the interval. Limits are per run. Auto fee recalculates the total each time. There is no daily budget. The worker checks about every 30 seconds, skips overlapping jobs and never backfills missed runs. Off prevents new attempts. A submitted payment can still settle. Check Recent operations for results. Manual preferences stay separate. Three expandable logs show scheduled payment attempts, newest first, 30 per page. Settled and failed attempts remain available for seven days. Unresolved payments stay visible until reconciled. Aggregate statistics cover the last seven days, last 24 hours or a browser-local calendar day within seven-day retention. The oldest day can be partial. The channel balance bar always stays live. Each retry or split part counts separately. Success rate is settled divided by settled plus failed. Real average ppm is total fees divided by delivered volume times one million, using settled payments only. The live balance bar uses saved inclusive thresholds and counts non-closed channels with known balances, including offline channels. Average payment uses settled parts. Unique channels include both local endpoints of settled routes. Channels restored to band counts unique local endpoints moved from outside to inside the inclusive run thresholds by a settled payment, using the pre-send balance and including outgoing fees. Older payments without this information are marked untracked. Planned liquidity moved divides delivered volume by total planned volume across finished scheduled runs started in the selected period, including partial runs. New and restored profiles use automatic balance targets, automatic fees with a 25% margin and automatic execution timing. Saved profiles retain their settings. The clock for route history is independent of these logs.
+In Advanced, open **Automations → Auto Rebalance → Simple rebalance**. The switch defaults to Off, including after upgrading from estimate-only settings. Confirming On saves the displayed parameters and authorizes recurring circular payments for all eligible channels while the server is running, even after closing the dashboard. The first run is due after the selected interval (whole minutes, default 15). Sequential (default) waits the full interval after completion or payment reconciliation. Fixed keeps the original schedule and skips missed slots. Next scheduled execution shows the saved schedule in browser local time. Saving active changes requires renewed confirmation and restarts the interval. Limits are per run. Auto fee recalculates the total each time. There is no daily budget. The worker checks about every 30 seconds, skips overlapping jobs and never backfills missed runs. Off prevents new attempts. A submitted payment can still settle. Check Recent operations for results. Manual preferences stay separate. Three expandable logs show scheduled payment attempts, newest first, 30 per page. Settled and failed attempts remain available for seven days. Unresolved payments stay visible until reconciled. Aggregate statistics cover the last seven days, last 24 hours or a browser-local calendar day within seven-day retention. The oldest day can be partial. The channel balance bar always stays live. Each retry or split part counts separately. Success rate is settled divided by settled plus failed. Real average ppm is total fees divided by delivered volume times one million, using settled payments only. The live balance bar uses saved inclusive thresholds and counts non-closed channels with known balances, including offline channels. Average payment uses settled parts. Unique channels include both local endpoints of settled routes. Channels restored to band counts unique local endpoints moved from outside to inside the inclusive run thresholds by a settled payment, using the pre-send balance and including outgoing fees. Older payments without this information are marked untracked. Planned liquidity moved divides delivered volume by total planned volume across finished scheduled runs started in the selected period, including partial runs. New and restored profiles use automatic balance targets, automatic fees with a 25% margin and automatic execution timing. Saved profiles retain their settings. The clock for route history is independent of these logs.
 
 Click **Zeus Control** to switch to **Zeus Advanced**. Click **Zeus Advanced** to return. The browser remembers the layout. Advanced groups Our channels and Available nodes under Lightning in the left sidebar. On smaller screens, open the menu at the top left. Switching layouts preserves selections and Safe Mode and starts no automation.
 
-Rebalances default to a cumulative 5 sat fee limit per outgoing channel across all pairs and rounds, plus 150 ppm per part including base fees. Disable either independently in **Advanced routing**. Auto fee adjusts only the total. Payment verification defaults to 30 seconds (1–60). Zeus waits on the same payment hash and continues only after CLN confirms settlement or failure against the invoice. An unresolved payment suspends execution.
+Rebalances default to a cumulative 5 sat fee limit per outgoing channel across all pairs and rounds, plus 150 ppm per part including base fees. Disable either independently in **Advanced routing**. Auto fee adjusts only the total. Payment verification defaults to 30 seconds. Zeus waits on the same payment hash and continues only after CLN confirms settlement or failure against the invoice. An unresolved payment suspends execution.
 
 **Advanced routing** saves only routing preferences in this browser for all rebalance dialogs. Restore defaults clears those preferences. Approval, total fee limits, channel selections and target settings are separate. Manual time defaults to 600 seconds. Auto time is off by default and uses three seconds per proposed pair per round, bounded to 600–900 seconds. Review shows the final limit.
 

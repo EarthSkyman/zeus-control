@@ -10,16 +10,16 @@ from contextlib import closing
 
 import economics as ec
 import formulas as f
-from native import need
+from native import MAX_HOURS, MAX_INT, MAX_POLICY, MAX_SAT, need
 
 TICK = object()
 DAY = 86400
-LIMITS = dict(hours=(24,1,720),cooldown=(24,1,720))
+LIMITS = dict(hours=(24,1,MAX_HOURS),cooldown=(24,0,MAX_INT))
 FIELDS = {
-    'fees':dict(LIMITS,low=(200,0,1000000),high=(500,0,1000000),floor=(10,0,5000),
-                ceiling=(100,0,5000),batch=(5,1,100)),
-    'rebalance':dict(LIMITS,amount=(50000,1,10000000),rate=(150,0,5000),
-                     fee=(5000,0,1000000),daily=(20000,0,10000000))
+    'fees':dict(LIMITS,low=(200,0,MAX_POLICY),high=(500,0,MAX_POLICY),floor=(10,0,MAX_POLICY),
+                ceiling=(100,0,MAX_POLICY),batch=(5,1,MAX_INT)),
+    'rebalance':dict(LIMITS,amount=(50000,1,MAX_SAT),rate=(150,0,MAX_INT),
+                     fee=(5000,0,MAX_INT),daily=(20000,0,MAX_INT))
 }
 
 
@@ -34,7 +34,7 @@ def validate(cfg,kind):
     need(type(name) is str and name.strip()==name and 1<=len(name)<=48 and name.isprintable()
          and name not in ("__proto__","constructor","prototype"),"Choose a strategy name.")
     ids=cfg["scope"]
-    need(ids=="all" or (type(ids) is list and len(ids)<=500 and
+    need(ids=="all" or (type(ids) is list and
          all(type(k) is str and 0<len(k)<=100 for k in ids)),"Invalid scope.")
     need(cfg["clock"] in ("sequential","fixed"),"Invalid schedule.")
     for key,(_,a,b) in FIELDS[kind].items():
@@ -219,7 +219,7 @@ def preview(db,s,kind,cfg,program,z,now):
         try:
             row.update(evaluate(kind,cfg,program,v,events,scid,now))
             if kind=="fees" and q.get("points") and policy["compensate"]:
-                row["unconstrained"]=ec.fit_prices(q["points"],5000,0,0,2**32-1,above=policy["target"]==100) if policy["target"] else [0,0]
+                row["unconstrained"]=ec.fit_prices(q["points"],MAX_POLICY,0,0,MAX_POLICY,above=policy["target"]==100) if policy["target"] else [0,0]
             if kind=="fees" and row["result"]==[p["base"],p["ppm"]]:
                 row["reason"]="Unchanged"
             elif now-z["checked"].get(k,0)<cfg["cooldown"]*3600:
@@ -268,10 +268,10 @@ def choose(db,s,kind,cfg,rows,now,jobs):
 
 
 def replay(db,s,kind,cfg,program,k,days,now):
-    need(k in s.channels and type(days) is int and 1<=days<=180,"Choose a channel and 1–180 days.")
+    need(k in s.channels and type(days) is int and 1<=days<=MAX_INT,"Choose a channel and a positive whole number of days.")
     scid=s.channels[k].get("scid")
     need(scid and (cfg["scope"]=="all" or k in cfg["scope"]),"Select a channel in scope.")
-    start=now-days*DAY
+    start=max(now-ec.KEEP,now-days*DAY)
     events=historical(db,s.owner,now-180*DAY,now,program.windows,True)
     # Never substitute today's channel state into a historical decision.
     samples={}

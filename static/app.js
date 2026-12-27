@@ -2262,7 +2262,9 @@ function editFees(keys){
 }
 const routingKey='zeus.routing.v1';
 const routingDefaults={capChannel:true,channelLimit:5000,capRate:true,maxPpm:150,verifySeconds:30,priority:'reliable',excludeFailed:true,retryPct:25,autoTime:false,seconds:600,rounds:5,minimum:10000,memory:30};
-const routingRanges={channelLimit:[0,2**32-1],maxPpm:[0,2**32-1],verifySeconds:[1,60],seconds:[10,900],rounds:[1,10],minimum:[1,2100000000000000],memory:[0,1440],retryPct:[1,99]};
+const maxInteger=Number.MAX_SAFE_INTEGER;
+const routingRanges={channelLimit:[0,maxInteger],maxPpm:[0,maxInteger],verifySeconds:[1,maxInteger],seconds:[1,maxInteger],
+ rounds:[1,maxInteger],minimum:[1,2100000000000000],memory:[0,Math.floor(maxInteger/60)],retryPct:[1,99]};
 function validRouting(key,value){
  if(key==='priority')return ['cheapest','reliable'].includes(value);
  if(typeof routingDefaults[key]==='boolean')return typeof value==='boolean';
@@ -2283,23 +2285,23 @@ function routingFields(p){
   '<option value="cheapest" '+(p.priority==='cheapest'?'selected':'')+'>Cheapest</option></select></label>'+
   '<small>Prefer fewer hops and recent successes, or minimize routing fees. Both respect your fee limit.</small>'+
   check('capChannel','Limit fees per outgoing channel')+
-  field('channelLimit','Maximum per outgoing channel (sat)',p.channelLimit,0,2**32-1,3)+
+  field('channelLimit','Maximum per outgoing channel (sat)',p.channelLimit,...routingRanges.channelLimit,3)+
   '<small>Shared across all pairs and rounds in this run. Both limits apply with auto fees.</small>'+
   check('capRate','Limit fee rate per payment part')+
-  field('maxPpm','Maximum effective rate (ppm)',p.maxPpm,0,2**32-1)+
+  field('maxPpm','Maximum effective rate (ppm)',p.maxPpm,...routingRanges.maxPpm)+
   '<small>Includes base fees across the entire route.</small>'+
-  field('verifySeconds','Payment verification (1–60 seconds)',p.verifySeconds,1,60)+
+  field('verifySeconds','Payment verification (seconds)',p.verifySeconds,...routingRanges.verifySeconds)+
   '<small>An unresolved payment pauses the batch.</small>'+
   check('excludeFailed','Exclude failed channel directions')+
   '<small>Try other routes first. Disabled directions stay excluded in either mode.</small>'+
-  field('retryPct','Retry limit at failed hop (%)',p.retryPct,1,99)+
+  field('retryPct','Retry limit at failed hop (%)',p.retryPct,...routingRanges.retryPct)+
   '<small>Percentage of the failed amount including downstream fees. Repeated failures reduce it again. Below the minimum part, Zeus skips the retry.</small>'+
   check('autoTime','Auto execution time limit')+
-  field('seconds','Execution time limit (10–900 seconds)',p.seconds,10,900)+
+  field('seconds','Execution time limit (seconds)',p.seconds,...routingRanges.seconds)+
   '<small>Auto allows 3 seconds per pair per round, bounded to 600–900 seconds.</small>'+
-  field('rounds','Maximum rounds per pair (1–10)',p.rounds,1,10)+
-  field('minimum','Minimum part (sat)',p.minimum,1,2100000000000000)+
-  field('memory','Route history (minutes, 0–1440)',p.memory,0,1440)+
+  field('rounds','Maximum rounds per pair',p.rounds,...routingRanges.rounds)+
+  field('minimum','Minimum part (sat)',p.minimum,...routingRanges.minimum)+
+  field('memory','Route history (minutes)',p.memory,...routingRanges.memory)+
   '<small>Zero ignores previous runs. This run still tracks confirmed outcomes.</small>'+
   '<p id="routingNote">Advanced settings are saved in this browser.</p>'+
   '<button class="small" type="button" id="resetRouting">Restore defaults</button>'
@@ -2322,7 +2324,7 @@ $('body').addEventListener('click',e=>{
 });
 function tuning(single=false,prefs=routingPrefs()){
  return '<label class="choice"><input id="auto" type="checkbox"> Auto fee limit</label>'+
- field('margin','Margin above estimate (%) · 0–100',25,0,100)+
+ field('margin','Margin above estimate (%)',25,0,maxInteger)+
  '<div id="estimate" role="status">'+
  ['Estimated move','Time limit','Routing fee','Manual limit',single?'Request covered':'Remaining surplus / deficit']
   .map(label=>line(label,'—')).join('')+'<small></small></div>'+
@@ -2337,15 +2339,15 @@ function shift(c){
  const select=(id,label,selected)=>`<label class="field">${label}<select id="${id}">${data.channels.map(x=>`<option value="${esc(x.id)}" ${x.id===selected?'selected':''}>${esc(alias(x))} · ${esc(x.scid)} · ${amount(id==='src'?x.spend:x.receive)}</option>`).join('')}</select></label>`;
  const other=data.channels.find(x=>x.id!==c.id&&(c.spend?x.receive:x.spend));
  modal('Circular rebalance',select('src','Send through · spendable',c.spend?c.id:other?.id)+select('dst','Return through · receivable',c.spend?other?.id:c.id)+
- field('move','Amount (sat)',10000,1)+field('max','Maximum fee (msat)',5000)+tuning(true),
+ field('move','Amount (sat)',10000,1)+field('max','Maximum fee (msat)',5000,0,maxInteger)+tuning(true),
  ()=>({kind:'shift',source:$('src').value,dest:$('dst').value,sat:val('move'),...tuningArgs()}));
 }
 function balanceFields(prefs){
  return '<p>Channels outside the band trigger a move toward the target. Other channels can help without crossing the target.</p>'+
- field('low','Lower threshold (%)',25)+field('high','Upper threshold (%)',75)+field('target','Target local balance (%)',50)+
+ field('low','Lower threshold (%)',25,0,98)+field('high','Upper threshold (%)',75,2,100)+field('target','Target local balance (%)',50,1,99)+
  '<label class="choice"><input id="autoTarget" type="checkbox"> Auto target balance</label>'+
  '<small id="targetHint" hidden>Uses the local share of eligible capacity within your thresholds. Keeps 5% of each channel’s transferable liquidity in reserve.</small>'+
- field('max','Maximum total fee (sat)',100_000,0,2**32-1,3)+tuning(false,prefs)
+ field('max','Maximum total fee (sat)',100_000,0,maxInteger,3)+tuning(false,prefs)
 }
 const balanceArgs=keys=>({kind:'balance',ids:keys,low:val('low'),high:val('high'),...($('autoTarget').checked?{auto_target:true}:{target:val('target')}),...tuningArgs()});
 function balance(keys){
@@ -2368,7 +2370,7 @@ const ecoFields={
  weekly:['7-day budget (sat)','Subtract confirmed Zeus rebalance fees over the last seven days. The tighter budget applies.']
 };
 let ecoState=null,ecoBusy=false,ecoDirty=false,ecoStop=0;
-const ecoTime=t=>new Date(t*1000).toLocaleString();
+const ecoTime=t=>t>8640000000000?'Beyond calendar range':new Date(t*1000).toLocaleString();
 const ecoName=id=>{const c=data.channels.find(c=>c.id===id);return esc(c?alias(c)+' · '+c.scid:short(id))};
 const ecoHints={
  'Proposed principal':'Total liquidity the forecast recommends moving. The principal stays on your node.',
@@ -2410,7 +2412,7 @@ function ecoControls(state){
  $('ecoInputs').innerHTML=Object.entries(ecoFields).map(([k,[name,hint]])=>{
   const id='eco-'+k,[,min,max]=state.bounds[k]||[];
   const input=`<input required type="number" step="1" id="${id}" min="${min}" max="${max}" value="${state.options[k]}">`;
-  return `<div class="ecoField"><div><label for="${id}">${name}</label>${guide(name,hint+' Range '+min+'–'+max+'.')}</div>
+  return `<div class="ecoField"><div><label for="${id}">${name}</label>${guide(name,hint+(k==='reserve'?' Range 0–100%.':' Minimum '+num(min)+'.'))}</div>
    ${input}</div>`;
  }).join('');
 }
@@ -3998,7 +4000,7 @@ function showProfile(reset=false){
    saved.paused?'Paused · unresolved payment':
    saved.running&&!data.liveRun?'Awaiting payment confirmation':
    saved.running&&saved.profile.sequential?saved.profile.interval+' min after this run finishes':
-   saved.next*1000>Date.now()?new Date(saved.next*1000).toLocaleString():
+   saved.next*1000>Date.now()?ecoTime(saved.next):
    saved.running?'Current run in progress · missed times are skipped':'Due · waiting for the next available check';
  $('lastCheck').textContent=last?(saved.running&&data.liveRun?'Current run · ':'Last run · ')+new Date(last.at*1000).toLocaleString()+' · '+last.status+
    (last.moved!=null?' · '+amount(last.moved)+' moved · '+amount(last.fee)+' fees':''):'';
@@ -4849,7 +4851,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
  const btn=(key,text)=>`<button type="button" data-do="${key}">${text}</button>`;
  const block=(key,title,editable=false)=>`<div class="formulaBlock"><div class="formulaBar"><strong>${title}</strong>${btn('copy','Copy')}</div><textarea aria-label="${title}" spellcheck="false" data-key="${key}" ${editable?'':'readonly'}></textarea></div>`;
  const json=x=>JSON.stringify(x,null,2);
- const time=t=>t?new Date(t*1000).toLocaleString():'Off';
+ const time=t=>t?ecoTime(t):'Off';
  async function copy(b,field){
   try{await navigator.clipboard.writeText(field.value);b.textContent='Copied'}
   catch{field.focus();field.select();b.textContent=document.execCommand('copy')?'Copied':'Press Ctrl+C'}
@@ -4929,7 +4931,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     <details><summary>Historical comparison</summary>
     <p>Hourly observations only. ${fees?'Reprices observed forwards in the remainder of each sampled hour at unchanged volume.':'Shows possible single-channel target gaps and fees at the cap without matching a route.'} Ignores cooldowns and behavioral changes. Missing observations are skipped. Amounts and costs in sat.</p>
     <div class="formulaBar"><label class="field">Channel<select data-key="channel">${options(data.channels)}</select></label>
-    <label class="field">Days<input data-key="days" type="number" min="1" max="180" value="7"></label>${btn('replay','Compare draft and saved')}</div>
+    <label class="field">Days<input data-key="days" type="number" min="1" max="${maxInteger}" value="7"></label>${btn('replay','Compare draft and saved')}</div>
     ${block('simulation','Historical estimates')}</details>
     <details><summary>Recent activity</summary>${block('log','Strategy log')}</details>`;
    const reference=Object.entries({...z.variables,...z.series}).map(([k,v])=>k+' — '+v).join('\n');

@@ -254,8 +254,32 @@ class Forecast(unittest.TestCase):
         self.save(1,False)
         monitor_rebalance(self.m.home,"Z",lambda:self.fail("disabled tick"))
 
+    def test_large_payment_reaches_review(self):
+        for c in self.s.channels.values():
+            for field in ("capacity","owned","spend","receive"):
+                c[field] *= 100
+            c["policy"]["maximum"] = c["back"]["maximum"] = c["capacity"]
+        self.s.edges[0]["amount_msat"] *= 100
+        for row in self.s.forward_history:
+            row.update(out_msat=row["out_msat"]*100,fee_msat=row["fee_msat"]*100)
+        self.save(interval=1,minimum=1500000,maximum=2500000,ppm=2**33,
+                  daily=5000000,weekly=35000000,fee=20000,cooldown=720)
+        offer = self.simulate(1)["offers"][0]
+        self.assertEqual(offer["amount"],2500000*1000)
+        review = self.m.handle(dict(action="review",args=dict(kind="shift",adaptive=True),
+                                   economic=dict(offer,node="Z",revision=1)))["plan"]
+        self.assertEqual((review["total_sat"],review["max_ppm"]),(2500000,2**33))
+
+    def test_advanced_type_boundaries(self):
+        maximums = {k:hi for k,(_,lo,hi) in eco.FIELDS.items()}
+        for k,hi in maximums.items():
+            with self.subTest(field=k), self.assertRaises(ValueError):
+                eco.validate(dict(maximums,**{k:hi+1}))
+        self.save(**maximums)
+        self.assertEqual(self.simulate(1)["options"],maximums)
+
     def test_invalid_changes(self):
-        for options in [dict(days=181),dict(interval=True),dict(maximum=1),dict(other=10)]:
+        for options in [dict(days=2**53),dict(interval=True),dict(maximum=1),dict(other=10)]:
             with self.assertRaises(ValueError):
                 self.save(**options)
         self.save()

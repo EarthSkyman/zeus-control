@@ -330,9 +330,9 @@ def main():
     if MIGRATION:
         previous = updater.installed()
         need(args.command == "setup" and args.dashboard_port is None
-             and previous in ("0.5.0-beta", "0.6.0-beta", "0.6.1-beta", "0.6.2-beta", "1.0.0", "1.1.0")
+             and previous in ("0.5.0-beta", "0.6.0-beta", "0.6.1-beta", "0.6.2-beta", "1.0.0", "1.1.0", "1.2.0")
              and updater.version(previous) < updater.version(control.VERSION),
-             "Use a newer migration kit for Beta 5 through 6.2, 1.0.0 or 1.1.0. Keep the existing dashboard port.")
+             "Use a newer migration kit for Beta 5 through 6.2, 1.0.0, 1.1.0 or 1.2.0. Keep the existing dashboard port.")
     if args.command == "dashboard":
         launcher = str(control.HOME / "zeus-control")
         os.execv(launcher, [launcher, "serve", "--port", str(instances.read().dashboard)])

@@ -1098,6 +1098,22 @@ class Commands(unittest.TestCase):
                    profile=dict(self.simple_profile(), **params), authorize_payments=True)
         return self.m.handle(req)
 
+    def test_large_simple_settings_survive_save_and_plan(self):
+        opts = dict(interval=1441, max=2**40, margin=101, channelLimit=2**39, maxPpm=2**38,
+                    verifySeconds=61, seconds=1000, rounds=30, memory=4320)
+        self.arm(**opts)
+        profile = self.m.handle(dict(action="view"))["rebalanceProfile"]["profile"]
+        self.assertEqual(profile, dict(self.simple_profile(), **opts))
+        self.s.channels = {"a": channel("a",90), "b": channel("b",10)}
+        self.s.edges = [edge()]
+        args = dict(kind="balance",low=25,high=75,target=50,maxfee=opts["max"],
+                    channel_limit=opts["channelLimit"],max_ppm=opts["maxPpm"],
+                    verify_seconds=61,seconds=1000,rounds=30,memory=4320)
+        plan = self.m.handle(dict(action="review",args=args))["plan"]
+        for key in ("maxfee","channel_limit","max_ppm","verify_seconds","seconds","rounds","memory"):
+            self.assertEqual(plan[key],args[key])
+        self.assertFalse(self.sent)
+
     def test_auto_rebalance_profile_is_node_scoped_and_never_dispatches(self):
         profile = self.simple_profile()
         req = dict(action="save_rebalance_profile", node="Z", revision=0, profile=profile)
@@ -1108,8 +1124,8 @@ class Commands(unittest.TestCase):
         saved = self.arm()
         self.assertEqual(view()["revision"], 1)
         self.assertEqual(view()["profile"], profile)
-        for change in [dict(sequential=1), dict(interval=0), dict(interval=1441), dict(enabled=1), dict(low=50),
-                       dict(seconds=901), dict(max=-1), dict(ids=[])]:
+        for change in [dict(sequential=1), dict(interval=0), dict(interval=2**53), dict(enabled=1), dict(low=50),
+                       dict(seconds=2**53), dict(max=-1), dict(ids=[])]:
             with self.assertRaises(ValueError):
                 self.m.handle(dict(req, revision=1, authorize_payments=True, profile=dict(profile, **change)))
         self.assertEqual(view(), saved)
@@ -1594,7 +1610,7 @@ class Commands(unittest.TestCase):
         self.assertEqual((r["status"], len(self.calls), r["fee"]), ("partial", 2, 20))
 
     def test_payment_settings_validation(self):
-        for args in [dict(verify_seconds=0), dict(verify_seconds=61), dict(max_ppm=-1),
+        for args in [dict(verify_seconds=0), dict(verify_seconds=2**53), dict(max_ppm=-1),
                      dict(channel_limit=False), dict(channel_limit=0), dict(max_ppm=0)]:
             with self.assertRaises(ValueError):
                 self.simulated_transfer([], **args)
@@ -1701,7 +1717,7 @@ class Commands(unittest.TestCase):
             )
         with patch("manager.time.time", return_value=now + 1801):
             self.assertEqual(self.m.handle(dict(action="review", args=self.args))["plan"]["total_sat"], 60000)
-        for k, v in [("rounds", 0), ("rounds", 11), ("minimum", -1), ("memory", 1441)]:
+        for k, v in [("rounds", 0), ("rounds", 2**53), ("minimum", -1), ("memory", 2**53)]:
             with self.assertRaises(ValueError):
                 self.m.handle(dict(action="review", args={**self.args, k: v}))
 
@@ -1908,7 +1924,7 @@ class Commands(unittest.TestCase):
         self.assertEqual((p["connect_seconds"], p["window"]), (17, 145))
 
     def test_rebalance_timeout_bounds_and_no_send_after_deadline(self):
-        for seconds in (9, 901, True):
+        for seconds in (0, 2**53, True):
             with self.assertRaises(ValueError):
                 self.simulated_transfer([], seconds=seconds)
         clock = [0]

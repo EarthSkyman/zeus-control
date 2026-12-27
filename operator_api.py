@@ -80,7 +80,7 @@ def catalog():
     add("safety", "Change Safe Mode. Disabling requires a second call with the returned id and operator consent.",
         "enabled", enabled=BOOL, id=ID)
 
-    routing = dict(adaptive=BOOL, auto=BOOL, maxfee=SAT, margin=INT, auto_time=BOOL, seconds=INT,
+    routing = dict(adaptive=BOOL, auto=BOOL, maxfee=MSAT, margin=INT, auto_time=BOOL, seconds=INT,
                    channel_limit={"type":["integer","null"]}, max_ppm={"type":["integer","null"]},
                    verify_seconds=INT, rounds=INT, memory=INT, minimum=SAT, priority=enum("reliable","cheapest"),
                    exclude_failed=BOOL, retry_pct=INT, auto_target=BOOL, low=INT, high=INT, target=INT,
@@ -191,7 +191,7 @@ def openapi(mode):
                         "default":{"description":"Rejected or unavailable","content":{"application/json":{
                             "schema":obj({"error":STR},"error")}}}})
         paths[PREFIX+name] = {"post":post}
-    return dict(openapi="3.1.0", info=dict(title="Zeus Control", version="1.2.0"),
+    return dict(openapi="3.1.0", info=dict(title="Zeus Control", version="1.3.0"),
                 components={"securitySchemes":{"apiKey":{"type":"http","scheme":"bearer"}}},
                 security=[{"apiKey":[]}], paths=paths)
 

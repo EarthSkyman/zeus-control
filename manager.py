@@ -18,6 +18,7 @@ import strategies
 import plugins
 import native
 from graph import Routing, allocation, auto_balance, direction, distribute, quote
+from native import MAX_HOURS, MAX_INT, MAX_MINUTES, MAX_POLICY
 from native import Snapshot, funding, need, number, point, rejection, txfee
 
 
@@ -963,18 +964,18 @@ def plan(s, args, rows=(), safe=True):
     balance = None
     auto = args.get("auto", False)
     need(type(auto) is bool, "Invalid fee mode.")
-    margin = number(args.get("margin", 25), 0, 100) if auto else None
-    limit = 2**32 - 1 if auto else number(args["maxfee"])
+    margin = number(args.get("margin", 25), 0, MAX_INT) if auto else None
+    limit = MAX_INT if auto else number(args["maxfee"], 0, MAX_INT)
     channel_limit = args.get("channel_limit", 5000)
     max_ppm = args.get("max_ppm", 150)
     if channel_limit is not None:
-        channel_limit = number(channel_limit)
+        channel_limit = number(channel_limit, 0, MAX_INT)
     if max_ppm is not None:
-        max_ppm = number(max_ppm)
-    verify_seconds = number(args.get("verify_seconds", 30), 1, 60)
+        max_ppm = number(max_ppm, 0, MAX_INT)
+    verify_seconds = number(args.get("verify_seconds", 30), 1, MAX_INT)
     graph = s.owner, s.channels, s.edges
-    rounds = number(args.get("rounds", 5), 1, 10)
-    minutes = number(args.get("memory", 30), 0, 1440)
+    rounds = number(args.get("rounds", 5), 1, MAX_INT)
+    minutes = number(args.get("memory", 30), 0, MAX_MINUTES)
     minimum = number(args.get("minimum", 10000), 1, 2100000000000000) * 1000
     priority = args.get("priority", "reliable")
     exclude_failed = args.get("exclude_failed", True)
@@ -1027,11 +1028,11 @@ def plan(s, args, rows=(), safe=True):
         )
     fee = sum(m["fee"] for m in moves)
     if auto:
-        limit = number((fee * (100 + margin) + 99) // 100)
+        limit = min(MAX_INT, (fee * (100 + margin) + 99) // 100)
     return dict(
         routing=routing,
         auto_time=auto_time,
-        seconds=min(900, max(600, len(moves) * rounds * 3)) if auto_time else number(args.get("seconds", 600), 10, 900),
+        seconds=min(900, max(600, len(moves) * rounds * 3)) if auto_time else number(args.get("seconds", 600), 1, MAX_INT),
         **({"auto_balance": balance} if automatic else {}),
         eligible=selected,
         omitted=omitted,
@@ -1252,10 +1253,10 @@ def rebalance_profile(db, owner, request=None):
              "Node or settings changed. Reload before saving.")
         values = request.get("profile")
         flags = {"enabled", "sequential", "autoTarget", "auto", "capChannel", "capRate", "excludeFailed", "autoTime"}
-        ranges = dict(interval=(1, 1440), low=(0, 98), high=(2, 100), target=(1, 99), max=(0, 2**32-1), margin=(0, 100),
-                      channelLimit=(0, 2**32-1), maxPpm=(0, 2**32-1), verifySeconds=(1, 60),
-                      retryPct=(1, 99), seconds=(10, 900), rounds=(1, 10),
-                      minimum=(1, 2100000000000000), memory=(0, 1440))
+        ranges = dict(interval=(1, MAX_MINUTES), low=(0, 98), high=(2, 100), target=(1, 99), max=(0, MAX_INT), margin=(0, MAX_INT),
+                      channelLimit=(0, MAX_INT), maxPpm=(0, MAX_INT), verifySeconds=(1, MAX_INT),
+                      retryPct=(1, 99), seconds=(1, MAX_INT), rounds=(1, MAX_INT),
+                      minimum=(1, 2100000000000000), memory=(0, MAX_MINUTES))
         need(type(values) is dict and set(values) == flags | set(ranges) | {"priority"}
              and all(type(values[k]) is bool for k in flags)
              and values["priority"] in ("reliable", "cheapest"), "Invalid Auto Rebalance options.")
@@ -1636,16 +1637,16 @@ FEE_DEFAULTS = dict(compensate=False,limitSpeed=False,stepPercent=25,baseStep=50
 def fee_config(values):
     need(type(values["compensate"]) is bool,"Choose whether to compensate for fee limits.")
     need(type(values["limitSpeed"]) is bool,"Choose whether to limit adjustment speed.")
-    number(values["stepPercent"],0,100)
-    number(values["baseStep"],1)
-    number(values["ppmStep"],1,5000)
+    number(values["stepPercent"],0,MAX_INT)
+    number(values["baseStep"])
+    number(values["ppmStep"])
     target = values["target"]
     need(type(target) in (float,int) and 0<=target<=100,"Choose a percentile from 0 to 100.")
-    for a,b,maximum in (("floor","ceiling",5000),("low","high",2**32-1)):
-        number(values[a],0,maximum)
-        number(values[b],values[a],maximum)
+    for a,b in (("floor","ceiling"),("low","high")):
+        number(values[a],0,MAX_POLICY)
+        number(values[b],values[a],MAX_POLICY)
     for key in ("intervalHours","windowHours"):
-        number(values[key],1,8760)
+        number(values[key],1,MAX_HOURS)
     return {k:values[k] for k in FEE_DEFAULTS}
 
 
