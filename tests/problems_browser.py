@@ -27,6 +27,8 @@ def exercise(browser, lnd, width):
             req = route.request.post_data_json
             if req["action"] == "view":
                 return route.fulfill(json={"error":"Node unreachable"} if offline else view)
+            if req["action"] == "decision_history" and req["operation"] == "status":
+                return route.fulfill(json=dict(decisions=dict(enabled=False, running=False)))
             if req["action"] == "system" and req["operation"] == "status":
                 return route.fulfill(json=dict(version="review", managed=True, trusted=True,
                                                backup=True, latest={}, progress={}))

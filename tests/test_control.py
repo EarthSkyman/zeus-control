@@ -164,6 +164,22 @@ class Graph(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "threshold"):
             distribute(*self.args, set(), 25, 75, 76, 50)
 
+    def test_index_preserves_direction_avoidance_and_failure_caps(self):
+        from graph import _Incoming
+        owner, channels, edges = self.args
+        edges.extend([edge("A", "X", "ax"), edge("X", "B", "xb")])
+        index = _Incoming(owner, edges, set())
+        for avoided, caps, expected in [
+            (set(), {}, "ab"),
+            ({("ab", "B")}, {}, "ax"),
+            (set(), {("ab", "B"): 10000}, "ax"),
+            (set(), {("ab", "A"): 10000}, "ab"),
+        ]:
+            move = circular(owner, channels, index, "a", "b", 20000000, set(), avoided, caps=caps)
+            self.assertEqual(move["route"][1]["channel"], expected)
+        with self.assertRaises(ValueError):
+            distribute(*self.args, {"ab", "X"}, 25, 75, 50, 1000)
+
     def test_route_guards(self):
         for excluded in [{"A"}, {"ab"}, {"0b"}, {"tx:a"}]:
             with self.assertRaises(ValueError):
@@ -1340,7 +1356,9 @@ class Commands(unittest.TestCase):
         def preview(**kwargs):
             return self.m.handle(dict(action="estimate", args=dict(self.args, **kwargs)))
 
-        q = preview()
+        with (self.m.home / "writer.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            q = preview()
         self.assertEqual((q["fee"], q["maxfee"]), (21, 27))
         self.assertEqual(preview(margin=0)["maxfee"], 21)
         self.assertEqual(preview(margin=50)["maxfee"], 32)
@@ -1350,10 +1368,8 @@ class Commands(unittest.TestCase):
             preview(kind="open")
         with self.assertRaisesRegex(ValueError, "maximum fee"):
             preview(auto=False, maxfee=20)
-        import sqlite3
-
-        with sqlite3.connect(self.m.home / "control.sqlite") as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
+        # A first estimate leaves even the journal schema untouched.
+        self.assertFalse((self.m.home / "control.sqlite").exists())
         k = self.review()
         self.s.edges[0]["base_fee_millisatoshi"] = 0
         self.s.channels["b"]["back"]["base"] = 0

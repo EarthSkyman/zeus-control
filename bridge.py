@@ -1,6 +1,7 @@
 """Pinned XBT CLN adapter for Linux."""
 
 import json
+import os
 import time
 import re
 import socket
@@ -117,13 +118,23 @@ class Fault(ValueError):
         super().__init__(f"CLN {method} ({exc.code}){where}{stage} · {reason}")
 
 
-def bounded_request(path, scope, method, params, timeout=5):
+_BOSS = object()
+
+
+def bounded_request(path, scope, method, params, timeout=5, *, authority=None):
     """Preserve safe diagnostics at the verified RPC boundary."""
+    import full_auto
     need(
         method in READS | WRITES | {"getinfo"}
         or (method == "check" and params.get("command_to_check") == "stfu_channels"
             and set(params) == {"command_to_check", "channel_ids"})
         or (method=="plugin" and params=={"subcommand":"list"})
+        or (authority is _BOSS and method in ("clboss-status","xrebalance-stats") and not params)
+        or (method == "plugin" and authority is _BOSS and params.get("plugin") == full_auto.PLUGIN
+            and ((params.get("subcommand") == "stop" and len(params) == 2) or
+                 (params.get("subcommand") == "start" and "clboss-zeus-exclude" in params
+                  and set(params) <= {"plugin", "subcommand", "clboss-zeus-exclude"} |
+                  {"clboss-"+k for k in full_auto.DEFAULTS})))
         or (method=="newaddr" and params=={"addresstype":"bech32"}),
         "Unsupported method",
     )
@@ -287,7 +298,7 @@ def site(cfg, home, *, checking=False):
         need((home / "enabled").is_file(), "Management disabled.")
         info = identity()
         if method in (
-            "invoice", "offer", "disableoffer",
+            "clboss_start", "invoice", "offer", "disableoffer",
             "sendpay",
             "fundchannel",
             "multifundchannel",
@@ -363,6 +374,27 @@ def site(cfg, home, *, checking=False):
     from settings import Settings
 
     manager = Manager(home, rpc, identity, [], address)
+    def boss_rpc(params):
+        if params["subcommand"] == "start":
+            import full_auto
+            need(full_auto.installed(), "Check the CLBOSS installation.")
+            guard("clboss_start", {})
+        else:
+            identity()
+        return bounded_request(path, scope, "plugin", params, authority=_BOSS)
+
+    def boss_read(method):
+        need(method in ("clboss-status", "xrebalance-stats"), "Unknown plugin status.")
+        identity()
+        return bounded_request(path, scope, method, {}, authority=_BOSS)
+
+    try:
+        if scope[1] == os.getuid() and (Path("/proc")/str(scope[0])/"root").samefile("/"):
+            manager.boss_rpc = boss_rpc
+            manager.boss_read = boss_read
+    except OSError:
+        # Restricted process namespaces cannot verify the plugin installation.
+        pass
     manager.sync = sync
     manager.guarded = guarded
     import recovery

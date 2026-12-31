@@ -1,4 +1,5 @@
 """Reviewed commands. Bounded circular retries only after definitive native evidence."""
+import decision_trace as audit
 
 from copy import copy
 from datetime import datetime
@@ -14,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import economics
+import advanced_fees
 import strategies
 import plugins
 import native
@@ -908,7 +910,9 @@ def opening_plan(s, args, rows):
     return p
 
 
+@audit.planned
 def plan(s, args, rows=(), safe=True):
+    audit.manual_inputs(s,args)
     action = args["kind"]
     if action == "close":
         force = args.get("force") is True
@@ -995,6 +999,7 @@ def plan(s, args, rows=(), safe=True):
             s.channels[src]["spend"] >= amount and s.channels[dst]["receive"] >= amount,
             "Insufficient endpoint liquidity for requested transfer.",
         )
+        audit.inputs_for_shift(s,args,s.channels[src]["spend"],amount,limit)
         m = allocation(
             graph, src, dst, s.channels[src]["spend"], amount, s.excluded,
             limit if channel_limit is None else min(limit, channel_limit), minimum, failures, rounds, max_ppm
@@ -1009,12 +1014,15 @@ def plan(s, args, rows=(), safe=True):
                 and set(selected) <= s.channels.keys(),
                 "Select at least two distinct channels.",
             )
-        selected, omitted = subset(s, sorted(s.channels) if selected is None else selected, False, safe)
+        excluded_peers = rebalance_exclusions(args)
+        candidates = sorted(s.channels) if selected is None else selected
+        selected, omitted = subset(s, [k for k in candidates if s.channels[k]["peer"] not in excluded_peers],
+                                   False, safe)
         if automatic:
             balance = auto_balance(s.channels, selected, number(args["low"]), number(args["high"]))
         moves, skipped, extra, gap = distribute(
             *graph,
-            s.excluded,
+            s.excluded | excluded_peers,
             number(args["low"]),
             number(args["high"]),
             balance["target"] if automatic else number(args["target"]),
@@ -1238,7 +1246,14 @@ def request_rebalance(db, s, r, ready):
         return rebalance_profile(db,node)
 
 
-def rebalance_profile(db, owner, request=None):
+def rebalance_exclusions(values):
+    keys = values.get("excludedPeers", [])
+    need(type(keys) is list and all(type(k) is str and 0 < len(k) <= 66 for k in keys)
+         and len(keys) == len(set(keys)), "Invalid Simple rebalance peer exclusions.")
+    return set(keys)
+
+
+def rebalance_profile(db, owner, request=None, peers=()):
     db.execute("CREATE TABLE IF NOT EXISTS rebalance_profiles("
                "node TEXT PRIMARY KEY, revision INTEGER NOT NULL, profile TEXT NOT NULL, checked INTEGER, result TEXT)")
     row = db.execute("SELECT revision,profile,result,checked FROM rebalance_profiles WHERE node=?", (owner,)).fetchone()
@@ -1251,7 +1266,14 @@ def rebalance_profile(db, owner, request=None):
     if request is not None:
         need(request.get("node") == owner and number(request.get("revision")) == revision,
              "Node or settings changed. Reload before saving.")
+        previous = rebalance_exclusions(values or {})
         values = request.get("profile")
+        need(type(values) is dict, "Invalid Auto Rebalance options.")
+        values = values.copy()
+        # Older clients omit the field. Only an explicit empty list clears it.
+        excluded = rebalance_exclusions(values) if "excludedPeers" in values else previous
+        need(excluded <= previous | set(peers), "Peer changed. Refresh the channel list.")
+        values.pop("excludedPeers", None)
         flags = {"enabled", "sequential", "autoTarget", "auto", "capChannel", "capRate", "excludeFailed", "autoTime"}
         ranges = dict(interval=(1, MAX_MINUTES), low=(0, 98), high=(2, 100), target=(1, 99), max=(0, MAX_INT), margin=(0, MAX_INT),
                       channelLimit=(0, MAX_INT), maxPpm=(0, MAX_INT), verifySeconds=(1, MAX_INT),
@@ -1271,6 +1293,8 @@ def rebalance_profile(db, owner, request=None):
             strategies.inactive(db,owner,"rebalance")
             economics.schema(db)
             need(economics.settings(db, owner)["mode"] != "automatic", "Switch Advanced to Off or Simulation first.")
+        if excluded:
+            values["excludedPeers"] = sorted(excluded)
         revision += 1
         checked = int(time.time())
         with db:
@@ -1410,18 +1434,33 @@ def attempt_page(db, owner, request):
     return dict(total=total, page=page, rows=economics.map_attempts(db,owner,found))
 
 
-def monitor_rebalance(home, owner, factory):
+def acquire_writer(lock, wait=False):
+    """Allow a short verification to finish before starting. Never retry a submission."""
+    for attempt in range(101 if wait else 1):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if not wait or attempt == 100:
+                raise
+            time.sleep(0.02)
+
+
+@audit.boundary
+def monitor_rebalance(home, owner, factory, *, queued_only=False):
     """Claim one due run under the same exclusive lock as manual operations."""
     path = home / "control.sqlite"
     if not path.is_file():
         return
     with (home / "writer.lock").open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquire_writer(lock, wait=queued_only)
         except BlockingIOError:
             return
         db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)
         try:
+            if queued_only and not queued_rebalance(db, owner):
+                return
             # Carry submitted payments, splices and explicit opening refusals across an update
             # even with the browser closed. Reconciliation never dispatches a retry.
             pending = db.execute("""SELECT body FROM jobs WHERE json_extract(body,'$.node')=?
@@ -1449,7 +1488,7 @@ def monitor_rebalance(home, owner, factory):
                 if finished:
                     return  # Recompute cadence from the final receipt on the next tick.
             result = run_due(db, owner, factory)
-            if result is None:
+            if result is None and not queued_only:
                 return economics.tick(db, owner, factory, eligibility, ADVANCED)
             return result
         finally:
@@ -1468,8 +1507,10 @@ def run_due(db, owner, factory):
         return dict(status="expired")
     if not forced and (not saved.get("next") or now < saved["next"]):
         return
+    audit.revision("Simple rebalance",saved["profile"],saved["revision"])
     context = economics.schedule_context(db, owner, factory, now)
     if not context:
+        audit.stop_reason("schedule context unavailable")
         return
     manager, _ = context
     v, revision = saved["profile"], saved["revision"]
@@ -1480,6 +1521,8 @@ def run_due(db, owner, factory):
                 priority=v["priority"], exclude_failed=v["excludeFailed"], retry_pct=v["retryPct"],
                 auto_time=v["autoTime"], seconds=v["seconds"], rounds=v["rounds"],
                 minimum=v["minimum"], memory=v["memory"])
+    if "excludedPeers" in v:
+        args["excludedPeers"] = v["excludedPeers"]
     # Anchor fixed slots to the due time, independent of timer polling delay.
     interval = v["interval"] * 60
     anchor = now
@@ -1650,6 +1693,14 @@ def fee_config(values):
     return {k:values[k] for k in FEE_DEFAULTS}
 
 
+def switch_off_fee_schedule(db, owner, table):
+    # Called only inside the other schedule's enable transaction under writer.lock.
+    # Preserve the approved profile revision, including any independently confirmed manual batch.
+    need(table in ("simple_fees", "advanced_fees"), "Unknown fee schedule.")
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+        db.execute(f"UPDATE {table} SET enabled=0,due=NULL WHERE node=? AND enabled", (owner,))
+
+
 def fee_profile(db, owner, *, migrate=True):
     db.execute("""CREATE TABLE IF NOT EXISTS simple_fees(
         node TEXT PRIMARY KEY, enabled INTEGER, revision INTEGER, due INTEGER, body TEXT)""")
@@ -1677,22 +1728,32 @@ def fee_profile(db, owner, *, migrate=True):
     return profile
 
 
-def monitor_fees(home, owner, factory):
-    strategies.monitor(home,owner,factory)
+@audit.boundary
+def monitor_fees(home, owner, factory, *, regular=True):
+    if regular:
+        strategies.monitor(home,owner,factory)
     from contextlib import closing
     with closing(sqlite3.connect((home/"control.sqlite").as_uri()+"?mode=ro",uri=True)) as db:
         if fee_batch(db,owner).get("active"):
-            # Release writer.lock between channels. Yield to other schedules and UI requests.
-            deadline=time.monotonic()+12
-            for _ in range(12):
-                if time.monotonic()>=deadline or not factory().handle(dict(action=BATCH_TICK,node=owner)).get("more"):
-                    break
-            return
+            return fee_work(owner, factory, BATCH_TICK)
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='simple_fees'").fetchone():
             return
         if db.execute("SELECT 1 FROM simple_fees WHERE enabled AND node=? AND due<=?",
                       (owner,time.time())).fetchone():
-            factory().handle(dict(action=FEE_TICK,node=owner))
+            return fee_work(owner, factory, FEE_TICK)
+
+
+def fee_work(owner, factory, tick):
+    # Every step reacquires the lock, checks the latest policy and sync, and verifies
+    # one write. Yield between steps for stops, edits, and other scheduled tasks.
+    deadline = time.monotonic() + 4
+    for _ in range(12):
+        if not factory().handle(dict(action=tick, node=owner)).get("more"):
+            return False
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.04)
+    return True
 
 
 def fee_preview(s, target, ceiling, peers=(), channels=(), floor=10, low=200, high=500,
@@ -1731,6 +1792,7 @@ def fee_preview(s, target, ceiling, peers=(), channels=(), floor=10, low=200, hi
             elif limitSpeed:
                 budget = economics.fee_allowance(p,settings)
             row.update(economics.simple_quote(c,groups[c["peer"]],target,ceiling,floor,low,high,budget,compensate=compensate))
+        audit.fee(k,c,groups.get(c["peer"],()),settings,None if reason else budget,row)
         rows.append(row)
     return rows
 
@@ -1908,7 +1970,16 @@ class Manager:
             reply = self.rpc("close" if method == "recover_close" else method, **params)
         j.update(phase="submitted")
         self.save(j)
+        audit.job(j,"native response")
+        self.observed(method)
         return reply
+
+    def observed(self,method,key=None,terms=None):
+        try:
+            import live
+            live.notify(self.home,method,key,terms)
+        except Exception:
+            pass
 
     quarantine = None
     isolated_jobs = ()
@@ -2070,6 +2141,8 @@ class Manager:
                 self.db.execute("UPDATE rebalance_profiles SET result=? WHERE node=? AND revision=? AND checked<=?",
                                 (json.dumps(result), job["node"], job["schedule_revision"], job["started"]))
 
+        audit.job(job,"dispatch requested" if dispatching else "journal transition")
+
     def stop(self, j, status, msg):
         if status != "settled" and j.pop("queue", None):
             msg += " Remaining groups stopped."
@@ -2168,7 +2241,12 @@ class Manager:
         finally:
             db.close()
 
+    @audit.boundary
     def handle(self, request):
+        if request.get("action") == "advanced_fee_status":
+            owner = self.identity()["id"]
+            need(request.get("node") == owner, "Node changed.")
+            return advanced_fees.status(self.home, owner)
         if request.get("action")=="fee_batch_status":
             from contextlib import closing
             owner=self.identity()["id"]
@@ -2254,13 +2332,38 @@ class Manager:
                 fee=j.get("fee", 0),
             )
 
+        action = request.get("action")
+        if action == "estimate":
+            # Never dispatch or reconcile here. The approved run plans again under writer.lock.
+            with (self.home / "estimate.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise ValueError("A route estimate is already running. Settings remain available.") from None
+                path = self.home / "control.sqlite"
+                self.db = (sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+                           if path.exists() else sqlite3.connect(":memory:"))
+                try:
+                    return self.command(request)
+                finally:
+                    self.db.close()
+
         with (self.home / "writer.lock").open("a") as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX if request.get("action") is TICK else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if action is TICK:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                else:
+                    acquire_writer(lock, wait=action in (
+                        FEE_TICK, BATCH_TICK, advanced_fees.TICK, advanced_fees.BATCH_TICK,
+                        "fee_save", "fee_enable", "fee_disable", "fee_cancel", "fee_batch",
+                        "advanced_fee_save", "advanced_fee_enable", "advanced_fee_disable",
+                        "advanced_fee_cancel", "advanced_fee_batch", "save_rebalance_profile",
+                        "force_rebalance", "cancel_rebalance",
+                    ))
             except BlockingIOError:
-                if request.get("action") is BATCH_TICK:
+                if request.get("action") in (BATCH_TICK, advanced_fees.BATCH_TICK):
                     return {}
-                if request.get("action") in ("fee_force","fee_batch","fee_cancel"):
+                if request.get("action") in ("fee_force","fee_batch","fee_cancel","advanced_fee_batch","advanced_fee_cancel"):
                     return dict(busy=True)
                 if request.get("action") != "view":
                     raise ValueError("Another request is running. The next refresh will check progress.")
@@ -2298,6 +2401,11 @@ class Manager:
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_reviews'"
             ).fetchone():
                 self.db.execute("DELETE FROM config_reviews WHERE state='review'")
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='full_auto'").fetchone():
+                self.db.execute(
+                    "UPDATE full_auto SET ticket=NULL, expires=0, rev=rev+1 WHERE node=? AND ticket IS NOT NULL",
+                    (node,),
+                )
         return dict(safe=enabled)
 
     def receive_invoice(self, r, owner):
@@ -2525,6 +2633,7 @@ class Manager:
                     save_batch(self.db,owner,batch,"Stopped after settings changed.")
                 self.db.execute("INSERT OR REPLACE INTO simple_fees VALUES (?,?,?,?,?)",
                                 (owner,int(profile["enabled"]),profile["revision"]+1,profile["due"],json.dumps(profile)))
+            audit.fee_revision(profile,committed=True)
             return {}
         if action=="fee_exclude":
             key,scope,exclude = r.get("key"),r.get("scope"),r.get("exclude")
@@ -2543,7 +2652,9 @@ class Manager:
                     save_batch(self.db,owner,batch,"Stopped after exclusions changed.")
                 self.db.execute("INSERT OR REPLACE INTO simple_fees VALUES (?,?,?,?,?)",
                                 (owner,int(profile["enabled"]),profile["revision"]+1,profile["due"],json.dumps(profile)))
+            audit.fee_revision(profile,committed=True)
             return {}
+        audit.fee_revision(profile,settings)
         quotes = fee_preview(s,budgets=profile["budgets"],now=now,peers=profile["peers"],channels=profile["channels"],**settings)
         eligible = {x["id"]:x for x in quotes if not x.get("reason")}
         ready = not blocked and not any(k.startswith("warning") for k in s.info) and bool(self.sync and self.sync(s.info))
@@ -2560,8 +2671,10 @@ class Manager:
             need(all(r.get(k,v)==v for k,v in settings.items()), "Save your fee settings before enabling.")
             body = dict(**settings,peers=profile["peers"],channels=profile["channels"],checked=profile["checked"],budgets=profile["budgets"])
             with self.db:
+                switch_off_fee_schedule(self.db, owner, "advanced_fees")
                 self.db.execute("INSERT OR REPLACE INTO simple_fees VALUES (?,1,?,?,?)",
                                 (owner,profile["revision"]+1,now,json.dumps(body)))
+            audit.fee_revision(profile,committed=True,enabled=True)
             return {}
         if action=="fee_batch":
             items=fee_items(quotes)
@@ -2604,13 +2717,15 @@ class Manager:
                 quote[k] for k in ("base","ppm","nextBase","nextPpm")],
                 "Channel eligibility or fees changed. Preview again.")
         if not ready:
+            audit.stop_reason("waiting for sync or pending operations")
             return {}
-        # Check one channel per tick, record the cooldown before crossing the RPC boundary.
+        # Claim one channel per lock acquisition. Record cooldown before crossing the RPC boundary.
         interval = settings["intervalHours"]*3600
         def remaining(k):
             return profile["checked"][k]+interval-now if k in profile["checked"] else 0
         due = [quote] if manual else [eligible[k] for k in eligible if remaining(k)<=0]
         selected = next((x for x in due if x["change"]),None)
+        audit.selected(eligible,due,selected)
         for x in due:
             if not x["change"] or x is selected:
                 profile["checked"][x["id"]] = now
@@ -2622,7 +2737,7 @@ class Manager:
             budget = profile["budgets"][k]
             for field,key in (("base","nextBase"),("ppm","nextPpm")):
                 budget[field] = max(0,budget[field]-abs(selected[key]-selected[field]))
-        again = max(30,min((remaining(k) for k in eligible),default=interval))
+        again = max(0,min((remaining(k) for k in eligible),default=interval))
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO simple_fees VALUES (?,?,?,?,?)",
                             (owner,int(profile["enabled"]),profile["revision"],
@@ -2645,11 +2760,24 @@ class Manager:
             with self.db:
                 batch_receipt(self.db,owner,batch)
             return dict(more=batch["active"])
+        if ticking and result.get("status") == "settled" and again == 0:
+            return dict(result, more=True)
         return result
 
     def command(self, r, observing=False):
         action = r["action"]
         self.isolated_jobs = ()
+        import full_auto
+        full_auto.guard(self, action, r)
+        if action == "full_auto" and r.get("operation") == "stop":
+            # Stopping the plugin must remain possible during sync or snapshot failure.
+            from types import SimpleNamespace
+            state = SimpleNamespace(owner=self.identity()["id"], channels={})
+            return full_auto.handle(self, r, state, busy=False)
+        if action in ("advanced_fee_disable", "advanced_fee_cancel"):
+            owner = self.identity()["id"]
+            need(r.get("node") == owner, "Node changed.")
+            return advanced_fees.stop(self.db, owner, r)
         if action=="fee_cancel":
             owner=self.identity()["id"]
             batch=fee_batch(self.db,owner)
@@ -2660,12 +2788,13 @@ class Manager:
         if action == "fee_disable":
             owner = self.identity()["id"]
             need(owner==r.get("node"),"Node changed.")
-            fee_profile(self.db,owner)
+            previous_fee=fee_profile(self.db,owner)
             with self.db:
                 batch=fee_batch(self.db,owner)
                 if batch.get("active"):
                     save_batch(self.db,owner,batch,"Automation switched off.")
                 self.db.execute("UPDATE simple_fees SET enabled=0,due=NULL,revision=revision+1 WHERE node=?", (owner,))
+            audit.fee_revision(previous_fee,committed=True,enabled=False)
             return {}
         if action == "fee_size":
             owner = self.identity()["id"]
@@ -2728,9 +2857,24 @@ class Manager:
                 need(not queued_rebalance(self.db,s.owner),"Cancel the queued rebalance first.")
                 need(not rebalance_profile(self.db, s.owner).get("next"), "Switch Simple rebalance off first.")
             return economics.command(self.db, s, r, eligibility)
+        if action == "save_rebalance_profile":
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                return rebalance_profile(self.db, s.owner, r, (c["peer"] for c in s.channels.values()))
         rows = []
         visible = 0
-        for (body,) in self.db.execute("SELECT body FROM jobs ORDER BY rowid DESC"):
+        sql = "SELECT body FROM jobs"
+        if action == "estimate" and not self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'"
+        ).fetchone():
+            sql = None
+        elif action in (FEE_TICK, BATCH_TICK, advanced_fees.TICK, advanced_fees.BATCH_TICK,
+                        "fee_enable", "fee_save", "fee_preview", "fee_batch", "fee_force",
+                        "advanced_fee_enable", "advanced_fee_save", "advanced_fee_preview", "advanced_fee_batch"):
+            # Fee policies need all pending jobs and queues, never completed route plans.
+            sql += " WHERE json_extract(body,'$.status')='pending' OR json_extract(body,'$.queue') IS NOT NULL"
+        history = self.db.execute(sql + " ORDER BY rowid DESC") if sql else ()
+        for (body,) in history:
             job = json.loads(body)
             if job["status"] != "review":
                 visible += 1
@@ -2742,10 +2886,6 @@ class Manager:
             rows.append(job)
         if observing:
             need(action == "view" and any(x.get("queue") or ((x.get("schedule_revision") or x.get("advanced_revision") or x.get("custom_revision")) and x["status"] == "pending") for x in rows), "Another request is running. Refresh shortly.")
-        if action == "save_rebalance_profile":
-            with self.db:
-                self.db.execute("BEGIN IMMEDIATE")
-                return rebalance_profile(self.db, s.owner, r)
         if action == "estimate":
             need(r["args"]["kind"] in ("balance", "shift"), "Only rebalance estimates are supported.")
             p = plan(s, r["args"], rows)
@@ -2795,11 +2935,15 @@ class Manager:
                     or q["boot"] != Path("/proc/sys/kernel/random/boot_id").read_text().strip()):
                 self.stop_queue(queued, "Remaining splice authorization expired.")
                 queued = None
+        if action == "full_auto":
+            return full_auto.handle(self, r, s, busy=queued or pending or blockers or isolated)
         if action in ("force_rebalance","cancel_rebalance"):
             ready=not (queued or pending or isolated) and not any(k.startswith("warning") for k in s.info)
             return request_rebalance(self.db,s,r,ready and action=="force_rebalance" and self.sync and self.sync(s.info))
         if action is strategies.TICK or action=="strategy":
             return strategies.handle(self,r,s,rows,queued or blockers or pending or isolated)
+        if action in advanced_fees.ACTIONS:
+            return advanced_fees.handle(self, r, s, rows, queued or blockers or pending)
         if action is FEE_TICK or action is BATCH_TICK or action in ("fee_batch","fee_preview","fee_enable","fee_exclude","fee_save","fee_force"):
             return self.simple_fees(r,s,rows,queued or blockers or pending)
         if action is TICK:
@@ -2845,6 +2989,8 @@ class Manager:
             data["operation_issues"] = [operation_issue(j, s, scopes[j["id"]]) for j in recent
                                         if j.get("id") in scopes]
             data["safe"] = safe
+            if full_auto.reserved(self.db):
+                data["fullAutoReserved"] = True
             data["isolated"] = [s.channels[j["attempts"][-1]["source"]]["alias"] for j in isolated]
             schedule = rebalance_profile(self.db, s.owner)
             if len(isolated) >= economics.MAX_ISOLATED:
@@ -3039,6 +3185,7 @@ class Manager:
                     (time.time() - 180,),
                 )
                 self.db.execute("INSERT INTO jobs VALUES (?,?)", (j["id"], json.dumps(j)))
+            audit.job(j,"review")
             return dict(id=j["id"], plan=p)
 
         j = next((x for x in rows if x["id"] == r["id"]), None)
@@ -3192,6 +3339,7 @@ class Manager:
         return self.dispatch(j, s, pending, safe, rows)
 
     def dispatch(self, j, s, pending, safe, rows):
+        audit.approval(j)
         p = j["plan"]
         try:
             if p["kind"] == "close":
@@ -3481,6 +3629,9 @@ class Manager:
             j["plan"]["ppm"],
         ):
             return False
+        audit.quoted_policy(j,key,x)
+        audit.verify_policy(j)
+        self.observed("verified",key,x)
         j["details"].append(key + " · verified")
         j["done"] += 1
         del j["current"]
@@ -3502,6 +3653,7 @@ class Manager:
                 if not left:
                     continue
                 if time.monotonic() >= deadline:
+                    audit.job_failure(j,"execution timeout")
                     j["details"].append("Execution time limit. Review remaining liquidity.")
                     return self.finish(j)
                 src, dst = approved["source"], approved["dest"]
@@ -3544,7 +3696,7 @@ class Manager:
                         dst,
                         room,
                         min(left, space),
-                        s.excluded,
+                        s.excluded | rebalance_exclusions(j["args"]),
                         allowance,
                         p["minimum"],
                         policy,
@@ -3644,6 +3796,7 @@ class Manager:
             return False
         if not j.get("hash"):
             # No send is possible until the invoice hash has been journaled.
+            audit.job_failure(j,"interrupted before send")
             j["details"].append("Interrupted before send.")
         else:
             rows = self.rpc("listsendpays", payment_hash=j["hash"])["payments"]

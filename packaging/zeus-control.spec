@@ -3,7 +3,7 @@
 %global debug_package %{nil}
 %global _build_id_links none
 Name: zeus-control
-Version: 1.3.0
+Version: 1.4.0
 Release: 1
 Summary: Local setup and node management for XBT CLN and LND
 License: MIT AND ISC AND BSD-2-Clause AND CC0-1.0

@@ -1,4 +1,5 @@
 """Public topology and explicit, single-part circular paths. Integer msat."""
+import decision_trace as audit
 
 from collections import Counter, defaultdict, deque
 from fractions import Fraction
@@ -97,6 +98,26 @@ def hop(node, channel, q, delay):
     return dict(id=node, channel=channel, amount_msat=q, delay=delay, style="tlv")
 
 
+class _Incoming:
+    """One immutable market snapshot per allocation. Avoidance and limits vary per search."""
+    def __init__(self, owner, edges, excluded):
+        blocked = {owner} | excluded
+        self.by_destination = defaultdict(list)
+        for e in edges:
+            if (e.get("active") and e.get("public")
+                    and not blocked.intersection((e["source"], e["destination"], e["short_channel_id"]))):
+                leg = (e["short_channel_id"], e["destination"])
+                self.by_destination[e["destination"]].append((e["source"], leg, e))
+        self.policies = {}
+
+    def terms(self, edge):
+        # The same directed edge can be visited thousands of times in one estimate.
+        key = id(edge)
+        if key not in self.policies:
+            self.policies[key] = policy(edge)
+        return self.policies[key]
+
+
 def circular(owner, channels, edges, source, dest, amount, excluded, avoid=frozenset(), risk=None, caps=None, hints=None):
     a, b = channels[source], channels[dest]
     if a["peer"] == b["peer"] or not a["usable"] or not b["usable"]:
@@ -108,15 +129,7 @@ def circular(owner, channels, edges, source, dest, amount, excluded, avoid=froze
     p = b["back"]
     if not p or not fits(amount, p) or b["receive"] < amount or amount <= 0:
         raise ValueError("Insufficient receivable liquidity or missing return policy / HTLC limit.")
-    reverse = defaultdict(list)
-    for e in edges:
-        if (
-            e.get("active")
-            and e.get("public")
-            and (e["short_channel_id"], e["destination"]) not in avoid
-            and not ({owner} | excluded).intersection((e["source"], e["destination"], e["short_channel_id"]))
-        ):
-            reverse[e["destination"]].append(e)
+    incoming = edges if isinstance(edges, _Incoming) else _Incoming(owner, edges, excluded)
     # Label-setting backwards from the return peer. Retain the highest-ranked
     # feasible path discovered per node within the delay and hop bounds.
     queue = [(0, charge(amount, p), 21 + p["delay"], b["peer"], (), [hop(owner, b["scid"], amount, 21)])]
@@ -136,12 +149,12 @@ def circular(owner, channels, edges, source, dest, amount, excluded, avoid=froze
                 fee=q - amount,
                 route=[hop(key, a["scid"], q, delay)] + route,
             )
-        for e in reverse[key]:
-            k = e["source"]
-            edge = policy(e)
-            if k not in seen and fits(q, edge):
-                scid = e["short_channel_id"]
-                leg = (scid, key)
+        for k, leg, e in incoming.by_destination.get(key, ()):
+            if k in seen or leg in avoid:
+                continue
+            edge = incoming.terms(e)
+            if fits(q, edge):
+                scid = leg[0]
                 if caps and leg in caps and q > caps[leg]:
                     if hints is not None:
                         # Deduct downstream fees and recheck the new quote before use.
@@ -258,6 +271,7 @@ def quote(graph, src, dst, room, need, excluded, budget, minimum, failures, max_
                     move = alternative(graph, src, dst, q, excluded, policy, reduced, reliable, hints)
                 except ValueError as exc:
                     reason = str(exc)
+                    audit.route_failure(src,dst,q,budget,reduced,reliable,exc)
                     continue
                 if move["fee"] > budget:
                     reason = "Cumulative maximum fee would be exceeded."
@@ -267,7 +281,9 @@ def quote(graph, src, dst, room, need, excluded, budget, minimum, failures, max_
                     reason = "Insufficient source after fees."
                     next_q = max(next_q, (room - move["fee"]) // 1000 * 1000)
                 else:
+                    audit.part(src,dst,q,budget,reduced,reliable,"quoted",move)
                     return move
+                audit.route_failure(src,dst,q,budget,reduced,reliable,reason,move)
             if q == minimum:
                 break
             if hints and refinements < 4:
@@ -338,6 +354,7 @@ def distribute(
     limits=None,
     channel_limit=None,
     max_ppm=None,
+    *, _allocate=None,
 ):
     """Only an out-of-band channel can trigger a move. Neither end crosses target."""
     if not 0 <= low < target < high <= 100:
@@ -347,6 +364,16 @@ def distribute(
 
     def allowance(src):
         return limit if channel_limit is None else min(limit, channel_limit - spent.get(src, 0))
+
+    audit.search_start(locals())
+    def candidate(graph,src,dst,room,need,excluded,budget,*args):
+        try:
+            result=(_allocate or allocation)(graph,src,dst,room,need,excluded,budget,*args)
+        except ValueError as exc:
+            audit.record_pair(src,dst,room,need,budget,None,policy,exc)
+            raise
+        audit.record_pair(src,dst,room,need,budget,result,policy)
+        return result
 
     sources, sinks, skipped, triggered = {}, {}, [], {}
     for key, c in sorted(channels.items()):
@@ -368,7 +395,7 @@ def distribute(
                 skipped.append(c["scid"] + " · no usable liquidity")
         else:
             (sources if delta > 0 else sinks)[key] = room
-    graph = owner, channels, edges
+    graph = owner, channels, edges if _allocate else _Incoming(owner, edges, excluded)
     moves = []
     candidates = []
     for src in sources:
@@ -376,7 +403,7 @@ def distribute(
             if src not in triggered and dst not in triggered:
                 continue
             try:
-                m = allocation(
+                m = candidate(
                     graph, src, dst, sources[src], sinks[dst], excluded, allowance(src), minimum, policy, rounds, max_ppm
                 )
                 candidates.append(m)
@@ -393,7 +420,7 @@ def distribute(
         if q + m["fee"] > sources[src] or q > sinks[dst] or m["fee"] > allowance(src):
             try:
                 candidates.append(
-                    allocation(
+                    candidate(
                         graph, src, dst, sources[src], sinks[dst], excluded, allowance(src), minimum, policy, rounds, max_ppm
                     )
                 )
@@ -409,6 +436,7 @@ def distribute(
             triggered[src] -= q + m["fee"]
         if dst in triggered:
             triggered[dst] += q
+    audit.search_end(moves,sources,sinks,triggered)
     if not moves:
         raise ValueError(skipped[0] if skipped else "No complementary channels outside this band.")
     return (

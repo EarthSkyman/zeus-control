@@ -1,6 +1,6 @@
 # Operator guide (CLN + LND)
 
-Zeus Control 1.3.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control 1.4.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 ## Screens
 
@@ -89,13 +89,98 @@ Keep CLN and the chain backend online. The latest commitment fee excludes sweep 
 
 ### Automatic forwarding policies
 
-Simple Fees defaults off. The authenticated operator confirms a standing policy for all eligible current and future channels on one node. The server checks its schedule while the dashboard service runs. The internal timer dispatches scheduled changes. Force fees now applies confirmed saved-policy proposals one channel at a time even with automation off. Each request checks current and proposed terms, revision, eligibility and remaining allowances. Keep the page open. A mismatch or uncertain result stops the run. Applied channels restart their review interval. It rechecks synchronization, pending operations, channel eligibility and exclusions under the writer lock. It records the review time and remaining allowances and pending job together before using the existing fee submission and native verification path. Uncertain replies require reconciliation. The worker submits at most one channel per check, normally 30 seconds apart, and schedules the earliest outstanding eligible review once caught up. Update review includes this schedule. Pause leaves published policies in place.
+Simple Fees defaults off. The authenticated operator confirms a standing policy for all eligible current and future channels on one node. The server checks its schedule while the dashboard service runs. The internal timer dispatches scheduled changes. Force fees now applies confirmed saved-policy proposals one channel at a time even with automation off. Each request checks current and proposed terms, revision, eligibility and remaining allowances. Confirmed batches continue on the server if you leave the page. A mismatch or uncertain result stops the run. Applied channels restart their review interval. It rechecks synchronization, pending operations, channel eligibility and exclusions under the writer lock. It records the review time and remaining allowances and pending job together before using the existing fee submission and native verification path. Uncertain replies require reconciliation. Simple Fees and Advanced Fees process due changes sequentially, releasing the lock between verified updates so edits and stops can take effect. Each channel keeps its own review interval. A pending operation can still delay the next write. Simple rebalance estimates run separately from saves. Execution always recalculates routes under the writer lock. Update review includes this schedule. Pause leaves published policies in place.
 
 Simple Fees uses active public incoming policies into the same peer, excluding our directions. Payment sizes are 0.1%, 1% and 10% of our channel capacity rounded down to whole sats. The weight for payment A on capacity C is sqrt(C) × (1 − A/C) within advertised limits and zero at or above capacity. The balance assumption is uniform. Sum weights per source node before calculating effective competitor count as (sum of weights)² / sum of squared weights. Each size requires three distinct sources with positive weights and at least two effective competitors. Use at least two qualifying sizes. Confidence uses the smallest effective count across those sizes. Low is below four, medium is four to under eight, and high is eight or more. This describes concentration and does not predict profitability.
 
 For each eligible size use the weighted quantile of effective ppm. Fit integer fee terms by minimizing the sum of squared differences divided by (1 + target ppm)² per size, including msat truncation. Group rates by the repeating msat rounding pattern and search each group for the least loss with the nearest allowed integer base. With Limit adjustment speed off, fit over the full configured ranges. With it on, a per-channel window starts on the first manual or scheduled Simple Fees adjustment. Absolute changes in either direction consume the allowance before submission, including uncertain submissions. Each new window uses the larger of the configured percentage and the absolute allowance for each component. Defaults allow 25% of each component, with at least 50 msat and 2 ppm of movement. Hard bounds take precedence. Accept small improvements to avoid stalling. P0 directly uses both floors. P100 targets one ppm above the highest positive-weight price per size and prefers policies satisfying all such targets where possible. One two-part policy may not fit every size exactly. No transaction history or network-wide benchmark drives this controller.
 
 Profiles predating the four limits start paused with the new defaults. Exclusions and cooldowns persist. Changing an active policy requires explicit confirmation. New profiles default to direct adjustment. Existing bounded profiles retain their speed limit. Saving never enables automation. Switching an active policy to direct adjustment clears review timestamps and schedules an immediate review. Direct adjustments ignore remaining allowances. Re-enabling the limit retains unexpired windows. Pre-window profiles conservatively count previous checks as fully spent for their first window.
+
+### Advanced Fees
+
+In Automations → Auto Fees, open Advanced Fees. Its schedule starts off. Simple Fees starts collapsed on each visit. Expanding or collapsing either panel leaves the schedules unchanged. Enabling either Simple Fees or Advanced Fees switches off the other in the same transaction. Turning a schedule off leaves the other off. Each keeps separate settings, exclusions, review times, movement allowances and manually confirmed batches. A manual batch can run with its schedule off. Cancel it separately before switching if you want to stop its remaining changes. Published fees stay in effect until changed.
+
+Set the per-channel review interval in whole hours and minutes. Hours can be zero. Minutes range from 0 to 59 and the combined interval must be at least one minute. Older profiles retain their saved hours with zero additional minutes. Changing the interval on an active schedule rechecks which channels are due using their last review times.
+
+Zeus 3 uses 0.1%, 1% and 10% of channel capacity. Zeus 9 uses 0.1%, 0.5%, 1%, 5%, 10%, 25%, 50%, 75% and 90%. The same market weighting and integer fee fit described above apply. A payment size must fit the channel policy and have sufficient competing offers. One base and one ppm rate apply to the entire channel.
+
+With Progressive Fees off, each channel targets the central percentile. With it on, outbound is the local balance as a percentage of capacity. Advanced Fees has independent outbound thresholds, which default to 25% and 75%. Changes to the band affect future reviews.
+
+Let z be (midpoint − outbound) divided by half the band width and clamped to [−1, 1]. The target is central percentile + maximum deviation × sign(z) × |z| raised to the steepness exponent, clamped to [0, 100]. Deviation is in percentile points. Any positive exponent is valid. The default 1 is linear. Exponents below 1 respond faster near the midpoint. Higher exponents respond faster near the thresholds.
+
+With Progressive Fees on, choose a **Pricing curve** independently of Zeus 3 or Zeus 9. **Market fit (original)** is the default. Existing profiles retain their saved selection. Turning Progressive Fees off or using zero deviation gives a single central fit.
+
+| Pricing curve | Market fits | Policy between thresholds |
+| --- | --- | --- |
+| Market fit (original) | At the current target percentile | Refit at each outbound balance. As the target falls, one fee component can rise while the other falls. Small and large payments can move in opposite directions. |
+| Joint fit | 1–15 points, default 8 | Choose ordered base and ppm policies together to reduce percentile error across payment sizes. |
+| Standard · 1 point | Central percentile only | Keep the same base fee and ppm at every balance. The progressive curve remains visible for comparison. |
+| Standard · even counts from 2 to 14 | Both thresholds and evenly spaced percentile offsets in between | Average the two nearest policies at the midpoint. |
+| Standard · odd counts from 3 to 15 | Both thresholds, the center and evenly spaced percentile offsets in between | Preserve the central fit exactly. |
+
+For 2–15 points, let u = sign(z) × |z| raised to the steepness exponent. Zeus samples u evenly from +1 to −1, then clips each percentile to P0–P100. At the current u, Zeus linearly blends the two adjacent policies. Outside the thresholds the end policies stay fixed. More points can capture more of the market, but several percentiles can select the same offers.
+
+**Joint fit** searches a bounded set of integer policies near competing prices. It scores the actual rounded fee at each qualifying size by its weighted market percentile, counting tied offers at half weight. It minimizes mean absolute percentile error over evenly spaced outbound balances, with equal weight per size. Both base and ppm must stay flat or fall as outbound increases. One point selects a constant policy across the band. With multiple points, the midpoint can move away from the original central fit. More points do not guarantee lower error.
+
+With compensation on, Joint fit searches within your limits and remaining adjustment allowance. With compensation off, Zeus clamps each component independently after fitting. Preview changes before saving. Improved market rank accuracy can still involve large changes in the quoted fee. Saving the curve does not enable a paused schedule.
+
+**Standard interpolation** uses isotonic regression on base and ppm separately. It pools adjacent fits that rise with outbound liquidity, averaging each group. Odd counts keep the central fit fixed and constrain each side to that value where necessary. Expand the interpolation points above the graph to inspect any corrected fits. Each fit uses the policy limits, compensation and remaining movement allowance. Interpolated P0 also respects the movement allowance. Both components round to the nearest integer, with ties to even. For fixed offers, settings and allowance, neither component can rise as outbound increases. This keeps the total fee flat or falling for every payment size. Separate reviews may see different market prices or allowances.
+
+Set a separate discount or premium for the base fee and ppm. Both default to 0%. Enter a negative percentage for a discount (up to 100%) or a positive percentage for a premium. After fitting and interpolation, Zeus applies each adjustment once to the calculated component, rounds up to whole msat or ppm and enforces the configured limits and remaining movement allowance. Adjustments can change the market rank. Dashed fee lines show the original fit, and thin solid lines show the final fees. The values above the graph include the adjustment. The percentage in parentheses is the requested adjustment, which rounding or limits may reduce or increase.
+
+Each schedule has its own market overview. Preview fees updates the Advanced Fees overview and table without applying changes. Choose Show graph on an eligible channel. Payment (sat) defaults to No Payment. The graph shows the percentile reference and fitted market rank, base fee in msat and rate in ppm at each outbound balance. For interpolation the market reference shows the price of the target percentile at that balance. The displayed anchor policies determine the interpolated fees before discounts or premiums. Use Metric to isolate a series. Selecting a payment shows its fee and uses that size for the market percentile. Real PPM equals the total fee in sat divided by the payment in sat, multiplied by 1,000,000. Select Real PPM under Metric to compare effective rates across balances and payment sizes.
+
+The market percentile counts the share of weighted offers priced below the proposed fee plus half the share tied with it. With No Payment selected, the displayed market percentile is the median of those ranks across qualifying sizes. The graph holds current fees, remaining allowances and market offers fixed. It includes the current balance, both thresholds and their midpoint. Discrete offers and whole ppm rates produce steps. For the original market fit, the graph checks each qualifying size at the sampled balances. Select a flagged amount to see its largest rise between consecutive samples. Sampling can miss changes between points and does not cover every possible payment size.
+
+Save changes stores the policy. Force fees now queues the reviewed changes after confirmation and skips proposals that have changed on recheck. The dashboard service processes reviews and batches with the browser closed.
+
+## Full Auto
+
+**Automations → Full Auto → CLBOSS v0.17.4 by ZmnSCPxj** is opt-in. Ken Sedgwick maintains [CLBOSS](https://github.com/ksedgwic/clboss/releases/tag/v0.17.4). The panel exposes the 24 upstream options plus the XBT2 automatic opening permission. Hover a setting for its native name and default. Restore defaults resets the form and keeps exclusions. Saving never starts CLBOSS.
+
+This is a native Core Lightning plugin with direct access to the node. It can change fees, spend on-chain funds, open channels, rebalance, initiate swaps and optionally close channels. Its own actions run independently of the dashboard, Zeus fee limits, Zeus exclusions and the Zeus operation journal. Review the [upstream operating guide](https://github.com/ksedgwic/clboss/blob/v0.17.4/README.md#operating). Stop other node managers before activation.
+
+- **Automatically open channels** defaults to off, including for previously saved profiles. XBT2 blocks the decision to fund and checks permission again before sending a funding request. Turning it on requires separate consent at every start. CLBOSS may then spend nearly the entire wallet, including future deposits. The maximum applies per channel. The reserve is a target. Stop CLBOSS to change the permission. Quarantined peers always receive an opening exclusion. This control does not govern separate plugins, remote-initiated channels, manual operations or swaps.
+- Choose peer exclusions before starting. Check **Fees** (`lnfee`), **Rebalance** (`balance`), **Open** (`open`) or **Close** (`close`) to prevent that action for all channels with that peer, including future ones. The XBT build loads these protections before the first cycle. They combine with native `clboss-unmanage` tags. Separately configured native tags remain in the plugin database.
+- The switch reviews the saved profile and shows which Zeus schedules will stop. Confirm to cancel queued automated work and disable Zeus fee and rebalance schedules before starting the plugin. Pending financial operations must resolve first. Other schedules stay off through a stop or startup error. Full Auto works with Safe Mode on or off. Changing Safe Mode invalidates an outstanding activation review. It does not stop CLBOSS or restrict its actions. Stop Full Auto before updating Zeus.
+- Check `lightning-cli clboss-status` for current activity, including pending swaps. Stop before editing. A stop cannot undo submitted payments or channel operations. CLBOSS continues after the dashboard closes. A CLN restart ends the dynamic plugin session. If the switch shows **Check**, verify the plugin list and any outstanding work, then clear the reservation using the switch. Never start a second copy.
+- XBT and Bitcoin identify as the same network to the plugin. The XBT build removes Bitcoin seeds, hardcoded peers and built-in swap services. An empty provider list therefore disables new swaps on XBT. Use only separately verified XBT-compatible services. Each API root must be listed on its own line in the root-owned, non-group-writable and non-world-writable file `/usr/local/libexec/zeus-clboss-v0.17.4-xbt2.providers`. Use HTTPS or an onion service with Tor. No XBT swap service has been validated by this project.
+
+### Native plugin setup
+
+Requires local XBT Core Lightning under the same user and filesystem root as Zeus, an enabled management installation and the separate [xrebalance](https://github.com/ksedgwic/xrebalance) plugin v0.4.11 or newer for default rebalancing. To operate without xrebalance, set **Rebalance mode** to **off**. LND cannot run CLBOSS. The dashboard neither downloads nor compiles executables. Stop the previous plugin before installing XBT2. The dashboard requires the new binary path and checks the reported permission. Review provider permissions before creating a new allowlist. The optional build uses the pinned official source and the included [XBT changes](clboss-xbt.patch). Keep the upstream license with the build.
+
+**Guided setup** is available under **System → Updates → Install CLBOSS** or in **Full Auto** when the plugin is missing. Copy the command and run it without sudo as the Zeus user on the CLN host. The helper shipped in the Zeus application checks the source and patch hashes, builds in a temporary directory, and requests administrator access through sudo for missing packages and installation. It will refuse to replace an existing executable. Keep system package indexes current and review dependency changes. After installation, click **Reload** in Full Auto. Activation remains separate.
+
+```sh
+python3 -IBS "$HOME/.local/share/zeus-control/current/install_clboss.py"
+```
+
+**Manual alternative**. Install the [upstream build dependencies](https://github.com/ksedgwic/clboss/blob/v0.17.4/README.md#dependencies), curl and patch. From the directory containing this guide, prepare and verify the source as an unprivileged user.
+
+```sh
+set -eu
+source_dir="$PWD"
+build_dir="$(mktemp -d)"
+cd "$build_dir"
+curl -fL https://github.com/ksedgwic/clboss/releases/download/v0.17.4/clboss-v0.17.4.tar.gz -o clboss.tar.gz
+echo 'eabf7c0d27e19994c957609a92b5c8013cba6b66e5ebd44d78aa6b9f0d7bf9ae  clboss.tar.gz' | sha256sum -c -
+tar -xzf clboss.tar.gz
+cd clboss-0.17.4
+patch -p1 --fuzz=0 < "$source_dir/clboss-xbt.patch"
+./configure
+make -j2
+```
+
+With a source checkout, run `python3 "$source_dir/tests/clboss_native.py" "$PWD/clboss"` from the build directory. After review, have the node administrator install the executable and license.
+
+```sh
+sudo install -D -o root -g root -m 0755 clboss /usr/local/libexec/zeus-clboss-v0.17.4-xbt2
+sudo install -D -o root -g root -m 0644 COPYING /usr/local/share/doc/zeus-clboss-v0.17.4-xbt2/COPYING
+```
+
+Keep the executable and its parent directories root-owned and protected against non-root writes. Use the dashboard for startup. Do not autoload this binary in CLN configuration. The plugin uses separate `data.zeus-clboss` and `keys.zeus-clboss` files in the node's network directory. Protect and back up both, including the private key. Zeus recovery exports do not include these files. Test on a disposable node before using with funds.
 
 ## Data sources
 

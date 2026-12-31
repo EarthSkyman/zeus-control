@@ -132,6 +132,7 @@ def exercise(browser, root):
         data.rebalanceProfile={revision:1,profile:{...autoDefaults}};
         showProfile();expandSimple(true);
     }""")
+    page.evaluate("() => { quoting = new Promise(resolve => window.finishQuote=resolve) }")
     once=find("#forceRebalance")
     assert once.is_enabled()
     page.once("dialog",lambda d:d.accept())
@@ -142,6 +143,32 @@ def exercise(browser, root):
     page.once("dialog",lambda d:d.accept())
     once.click()
     assert "Force rebalance now" in once.inner_text()
+    page.evaluate("() => { window.finishQuote(); quoting=null }")
+    page.evaluate("""() => {
+        data.channels=['Alice','Alice','Bob'].map((alias,i)=>({
+          alias,peer:alias,id:String(i),scid:'1x'+i+'x0',capacity:(i+1)*1000000,
+          settled:i,attempts:5,volume:23500,availability:{samples:10,enabled:8}
+        }));
+        showProfile();
+    }""")
+    boxes=find("#rbPeerRows input")
+    assert boxes.count()==3
+    assert "80%" in find("#rbPeerRows").inner_text() and "2 / 5" in find("#rbPeerRows").inner_text()
+    find("#rbSearch").fill("alice")
+    assert boxes.count()==2
+    boxes.first.check()
+    assert boxes.last.is_checked() and once.is_disabled()
+    assert page.evaluate("profileDraft.excludedPeers") == ["Alice"]
+    find("#rbOnly").check()
+    find("#rbSearch").fill("")
+    assert boxes.count()==2
+    page.set_viewport_size({"width":360,"height":800})
+    assert find("#rbPeers").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    page.set_viewport_size({"width":1520,"height":860})
+    page.evaluate("data.channels=[];showProfile()")
+    assert boxes.count()==1 and boxes.first.is_checked()
+    boxes.first.click()
+    assert page.evaluate("profileDraft.excludedPeers") == []
     find("#interval").fill("4320")
     assert page.evaluate("""() => {
         for(const [id,value] of Object.entries({rounds:30,seconds:3600,verifySeconds:120,
@@ -209,6 +236,8 @@ def exercise(browser, root):
     page.set_viewport_size({"width":390,"height":850})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.evaluate("switchTab('autoFees')")
+    assert find("#feesBody").is_hidden()
+    find("#feesFold").click()
     find("#feeRows input").first.wait_for()
     assert find("#feeTable th button").count()==9
     assert find("#feeTotals .guideHint").count()==7

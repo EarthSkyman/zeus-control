@@ -1,0 +1,125 @@
+--- a/Boss/Mod/Initiator.cpp
++++ b/Boss/Mod/Initiator.cpp
+@@ -404 +404 @@
+-				db = Sqlite3::Db("data.clboss");
++				db = Sqlite3::Db("data.zeus-clboss");
+@@ -416 +416 @@
+-				return Boss::Signer( "keys.clboss"
++				return Boss::Signer( "keys.zeus-clboss"
+--- a/Boss/Mod/BoltzSwapper/ServiceCreator.cpp
++++ b/Boss/Mod/BoltzSwapper/ServiceCreator.cpp
+@@ -421,3 +421 @@
+-		auto it = instances.find(init.network);
+-		if (it != instances.end())
+-			builtin = it->second;
++		/* XBT identifies as bitcoin. Never use BTC providers here. */
+--- a/Boss/Mod/all.cpp
++++ b/Boss/Mod/all.cpp
+@@ -137,2 +137,2 @@
+-	all->install<ConnectFinderByDns>(bus);
+-	all->install<ConnectFinderByHardcode>(bus);
++	/* Bitcoin seed nodes are not XBT peers. */
++	/* No hardcoded BTC peers on XBT. */
+--- a/Boss/Mod/UnmanagedManager.cpp
++++ b/Boss/Mod/UnmanagedManager.cpp
+@@ -7,0 +8,2 @@
++#include"Boss/Msg/ManifestOption.hpp"
++#include"Boss/Msg/Option.hpp"
+@@ -18,0 +21 @@
++#include<algorithm>
+@@ -64,0 +68 @@
++	std::map<Ln::NodeId, std::set<std::string>> protected_peers;
+@@ -72,0 +77,13 @@
++		bus.subscribe<Msg::Manifestation>([this](Msg::Manifestation const&) {
++			return bus.raise(Msg::ManifestOption{
++				"clboss-zeus-exclude", Msg::OptionType_String,
++				Json::Out::direct(std::string("")),
++				"Peers protected by Zeus before the first cycle.", false
++			});
++		});
++		bus.subscribe<Msg::Option>([this](Msg::Option const& o) {
++			if (o.name == "clboss-zeus-exclude")
++				for (auto const& key : split_tags(std::string(o.value)))
++					protected_peers[Ln::NodeId(key.substr(0, 66))].insert(key.substr(67));
++			return Ev::lift();
++		});
+@@ -127,0 +145,3 @@
++				for (auto const& item : protected_peers)
++					if (std::find(nodes.begin(), nodes.end(), item.first) == nodes.end())
++						obj.field(std::string(item.first), combine_tags(item.second));
+@@ -129,0 +150,3 @@
++					auto it = protected_peers.find(n);
++					if (it != protected_peers.end())
++						tags.insert(it->second.begin(), it->second.end());
+@@ -205,0 +229,6 @@
++			/* Overlay selected native tags before Init, without changing
++			 * the operator's stored clboss-unmanage settings. */
++			for (auto const& item : protected_peers)
++				if (item.second.count(tag) &&
++				    std::find(nodes.begin(), nodes.end(), item.first) == nodes.end())
++					nodes.push_back(item.first);
+@@ -219,0 +249 @@
++
+@@ -221,0 +252,7 @@
++			/* Native edits remain stored separately from this session. */
++			auto stored = new_tags;
++			auto it = protected_peers.find(nodeid);
++			if (it != protected_peers.end()) {
++				old_tags.insert(it->second.begin(), it->second.end());
++				new_tags.insert(it->second.begin(), it->second.end());
++			}
+@@ -239 +276 @@
+-			set_tags(tx, nodeid, new_tags);
++			set_tags(tx, nodeid, stored);
+--- a/Boss/Mod/ChannelCreationDecider.cpp
++++ b/Boss/Mod/ChannelCreationDecider.cpp
+@@ -2,0 +3,4 @@
++#include"Boss/Msg/ManifestOption.hpp"
++#include"Boss/Msg/Manifestation.hpp"
++#include"Boss/Msg/Option.hpp"
++#include"Jsmn/Object.hpp"
+@@ -55,0 +60 @@
++	bool auto_open = false;
+@@ -56,0 +62,12 @@
++		bus.subscribe<Msg::Manifestation>([this](Msg::Manifestation const&) {
++			return bus.raise(Msg::ManifestOption{
++				"clboss-auto-open", Msg::OptionType_Bool, Json::Out::direct(false),
++				"Allow spending wallet funds on new channels this session.", false
++			});
++		});
++		bus.subscribe<Msg::Option>([this](Msg::Option const& o) {
++			if (o.name == "clboss-auto-open" && !o.reject_reason)
++				auto_open = (o.value.is_boolean() && bool(o.value))
++				         || (o.value.is_string() && std::string(o.value) == "true");
++			return Ev::lift();
++		});
+@@ -87,0 +105,3 @@
++		/* No funding requests or liquidity requests for new opens without opt-in. */
++		if (!auto_open)
++			return Ev::lift();
+--- a/Boss/Mod/ChannelCreator/Carpenter.hpp
++++ b/Boss/Mod/ChannelCreator/Carpenter.hpp
+@@ -26,0 +27 @@
++	bool auto_open = false;
+--- a/Boss/Mod/ChannelCreator/Carpenter.cpp
++++ b/Boss/Mod/ChannelCreator/Carpenter.cpp
+@@ -6,0 +7,3 @@
++#include"Boss/Msg/Option.hpp"
++#include"Boss/Msg/ProvideStatus.hpp"
++#include"Boss/Msg/SolicitStatus.hpp"
+@@ -39,0 +43,11 @@
++	bus.subscribe<Msg::Option>([this](Msg::Option const& o) {
++		if (o.name == "clboss-auto-open" && !o.reject_reason)
++			auto_open = (o.value.is_boolean() && bool(o.value))
++			         || (o.value.is_string() && std::string(o.value) == "true");
++		return Ev::lift();
++	});
++	bus.subscribe<Msg::SolicitStatus>([this](Msg::SolicitStatus const&) {
++		return bus.raise(Msg::ProvideStatus{
++			"zeus_auto_open", Json::Out::direct(auto_open)
++		});
++	});
+@@ -172,0 +187,3 @@
++		/* Last check at the only funding call, independent of the planner. */
++		if (!auto_open)
++			throw SkipConstruction();

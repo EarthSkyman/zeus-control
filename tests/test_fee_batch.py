@@ -1,12 +1,17 @@
 """Server-only processing after the single approving request has returned."""
 import fcntl
+import json
+import threading
+import time
 import sqlite3
 import unittest
 from unittest.mock import patch
 
+import advanced_fees
 import lnd
 import manager
 import readiness
+import web
 import test_simple_fees
 from test_lnd import A, B, C, Fixture, P
 
@@ -45,6 +50,70 @@ class FeeBatch(unittest.TestCase):
 
     def advance(self):
         manager.monitor_fees(self.home,"Z",self.fresh)
+
+    def enable_schedule(self, prefix):
+        preview = self.fresh().handle(dict(action=prefix+"preview", node="Z"))
+        settings = {}
+        if prefix == "advanced_fee_":
+            settings = dict(advanced_fees.settings(preview["profile"]), band=preview["band"])
+        self.fresh().handle(dict(action=prefix+"enable", node="Z", all_eligible=True,
+                                 revision=preview["profile"]["revision"], confirm=True, **settings))
+
+    def test_due_channels_progress_together_and_respect_cooldowns(self):
+        self.enable_schedule("fee_")
+        self.advance()
+        self.assertEqual(self.calls, ["b", "c"])
+        self.advance()
+        self.assertEqual(self.calls, ["b", "c"])
+
+    def test_advanced_due_channels_progress_together_and_respect_cooldowns(self):
+        self.enable_schedule("advanced_fee_")
+        advanced_fees.monitor_advanced_fees(self.home, "Z", self.fresh)
+        self.assertEqual(self.calls, ["b", "c"])
+        advanced_fees.monitor_advanced_fees(self.home, "Z", self.fresh)
+        self.assertEqual(self.calls, ["b", "c"])
+
+    def test_stop_between_verified_writes(self):
+        self.enable_schedule("fee_")
+        with patch("manager.time.sleep", side_effect=lambda _: self.fresh().handle(
+                dict(action="fee_disable", node="Z"))):
+            self.advance()
+        self.advance()
+        self.assertEqual(self.calls, ["b"])
+
+    def test_wakeup_only_after_success_and_between_regular_checks(self):
+        with web.Server(("127.0.0.1", 0), web.UI) as server:
+            server.next_check = time.monotonic() + 30
+            server.wake = threading.Event()
+            runs = []
+            server.monitor = runs.append
+            request = dict(action="fee_enable", node="Z", all_eligible=True, revision=0, confirm=True)
+            with patch("web.site", side_effect=lambda *_: self.fresh()):
+                def send(req):
+                    return json.loads(web.invoke(self.home, dict(node="Z"), json.dumps(req), wake=server.wake))
+                self.assertIn("error", send(dict(request, revision=99)))
+                self.assertFalse(server.wake.is_set())
+                self.assertNotIn("error", send(request))
+                self.assertTrue(server.wake.is_set())
+            server.service_actions()
+            server.worker.join()
+            server.service_actions()
+            self.assertEqual(runs, [False])
+            self.assertFalse(self.calls)
+
+    def test_advanced_stop_between_verified_writes(self):
+        self.enable_schedule("advanced_fee_")
+        with patch("manager.time.sleep", side_effect=lambda _: self.fresh().handle(
+                dict(action="advanced_fee_disable", node="Z"))):
+            advanced_fees.monitor_advanced_fees(self.home, "Z", self.fresh)
+        advanced_fees.monitor_advanced_fees(self.home, "Z", self.fresh)
+        self.assertEqual(self.calls, ["b"])
+
+    def test_advanced_rechecks_sync_between_channels(self):
+        self.enable_schedule("advanced_fee_")
+        with patch("manager.time.sleep", side_effect=lambda _: self.s.info.update(warning_sync="sync")):
+            advanced_fees.monitor_advanced_fees(self.home, "Z", self.fresh)
+        self.assertEqual(self.calls, ["b"])
 
     def test_cln_browser_gone_busy_and_duplicate(self):
         req,batch=enqueue(self.fresh(),"Z")
@@ -140,9 +209,14 @@ class FeeBatch(unittest.TestCase):
         _,batch=enqueue(self.fresh(),"Z")
         self.assertEqual(batch["total"],90)
         self.advance()
-        self.assertEqual(self.status()["done"],12)
-        for _ in range(8):
+        # A pass stops after 12 writes or four seconds, whichever comes first.
+        done=self.status()["done"]
+        self.assertTrue(1 <= done <= 12)
+        while done < 90:
             self.advance()
+            current=self.status()["done"]
+            self.assertTrue(1 <= current-done <= 12)
+            done=current
         self.assertEqual(self.status()["done"],90)
         self.assertEqual(len(set(self.calls)),90)
         self.assertEqual(len(self.calls),90)

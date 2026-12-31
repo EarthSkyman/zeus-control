@@ -109,6 +109,73 @@ class Forecast(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(**bad)
 
+    def test_local_calendar_history(self):
+        from datetime import datetime
+        def epoch(iso):
+            return int(datetime.fromisoformat(iso).timestamp())
+        # Local midnight in Zagreb changes UTC offset across both DST transitions.
+        for first,second,hours in (("2026-03-29T00:00+01:00","2026-03-30T00:00+02:00",23),
+                                   ("2026-10-25T00:00+02:00","2026-10-26T00:00+01:00",25)):
+            a,b = epoch(first),epoch(second)
+            self.assertEqual(b-a,hours*3600)
+            with sqlite3.connect(":memory:") as db:
+                eco.schema(db)
+                eco.data_schema(db)
+                db.executemany("INSERT INTO economic_events VALUES ('Z',?,?,'a','b',1000,1)",
+                               enumerate([a-1,a,b-1,b,b+300,b+301]))
+                req = dict(node="Z",kind="forward",days=2,hours=24,timeZone="Europe/Zagreb")
+                for elapsed,today in ((0,1),(300,2)):
+                    end = b+elapsed
+                    log = eco.transaction_history(db,"Z",dict(req,until=end),b+600)
+                    self.assertEqual(log["chart"]["starts"],[a,b])
+                    self.assertEqual([p["events"] for p in log["chart"]["points"]],[2,today])
+                    self.assertEqual(log["volume"],sum(p["amount"] for p in log["chart"]["points"]))
+                replay = eco.transaction_history(db,"Z",dict(req,replay=[b-1,b]),b+600)
+                self.assertEqual([r["at"] for r in replay["rows"]],[b-1])
+                with self.assertRaises(ValueError):
+                    eco.transaction_history(db,"Z",dict(req,timeZone="Invalid/Zone"),b+600)
+
+    def test_clock_hours_and_drilldown(self):
+        from datetime import datetime
+        hour = int(datetime.fromisoformat("2026-01-11T18:00+05:45").timestamp())
+        with sqlite3.connect(":memory:") as db:
+            eco.schema(db)
+            eco.data_schema(db)
+            rows = [(hour-1,2),(hour,3),(hour+3599,4),(hour+3600,5)]
+            db.executemany("INSERT INTO economic_events VALUES ('Z',?,?,'a','b',1000,?)",
+                           [(i,t,fee) for i,(t,fee) in enumerate(rows)])
+            req = dict(node="Z",kind="forward",days=7,hours=1,timeZone="Asia/Kathmandu")
+            for now in (hour+7200,hour+7300,hour+8999):
+                log = eco.transaction_history(db,"Z",req,now)
+                chart = log["chart"]
+                self.assertEqual(chart["starts"][-3:],[hour,hour+3600,hour+7200])
+                self.assertEqual(chart["stop"],hour+10800)
+                self.assertEqual([p.get("fee",0) for p in chart["points"][-4:]],[2,7,5,0])
+                self.assertEqual(log["fees"],14)
+                detail = eco.transaction_history(db,"Z",dict(req,until=now,replay=[hour,hour+3600]),now)
+                self.assertEqual([r["fee"] for r in detail["rows"]],[4,3])
+                self.assertEqual(detail["fees"],chart["points"][-3]["fee"])
+
+    def test_local_clock_changes(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        zone = "Europe/Zagreb"
+        def epoch(iso):
+            return int(datetime.fromisoformat(iso).timestamp())
+        for day,offset,expected in (("2026-03-29","+01:00",[0,1,3,4,5]),
+                                    ("2026-10-25","+02:00",[0,1,2,2,3])):
+            a = epoch(day+"T00:00"+offset)
+            bounds = eco.history_intervals(a,a+3*3600,1,1,zone)
+            self.assertEqual([datetime.fromtimestamp(t,ZoneInfo(zone)).hour for t in bounds],expected)
+            self.assertEqual(bounds,list(range(a,a+5*3600,3600)))
+            for hours in (3,6,12,168):
+                bounds = eco.history_intervals(a+100,a+2*86400,2,hours,zone)
+                for t in bounds:
+                    dt = datetime.fromtimestamp(t,ZoneInfo(zone))
+                    self.assertEqual((dt.hour%hours,dt.minute,dt.second),(0,0,0))
+                    if hours==168:
+                        self.assertEqual(dt.weekday(),0)
+
     def test_chart_snapshots(self):
         self.m.handle(dict(action="transaction_history",node="Z",kind="network"))
         with sqlite3.connect(self.m.home/"control.sqlite") as db:

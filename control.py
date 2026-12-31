@@ -21,10 +21,10 @@ from native import need
 from web import setup
 
 # Daniel 12:1
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 UPDATE_FORMAT = 1
 HOME = Path.home() / ".local/share/zeus-control"
-FILES = """plugin_runner.py plugins.py operator_api.py static/zeus_mcp.py API.md lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py strategies.py formulas.py native.py options.json
+FILES = """install_clboss.py full_auto.py clboss-xbt.patch joint_fit.py advanced_fees.py directional.py waiting.py availability.py evidence.py market.py market_store.py obs_codec.py market_fields.py refill.py decision_trace.py decision_store.py history_recovery.py live.py live_fields.py live_store.py observations.py inventory.py plugin_runner.py plugins.py operator_api.py static/zeus_mcp.py API.md lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py strategies.py formulas.py native.py options.json
 readiness.py settings.py web.py wizard.py setup_launcher.py remote_access.py instances.py updater.py provision.py backend.py preferences.py vault.py
 static/wizard.html static/wizard.css static/wizard.js static/app.js static/app.css static/index.html LICENSE README.md SECURITY.md OPERATIONS.md SETUP.md""".split()
 
@@ -107,6 +107,8 @@ def enable_settings(req, *, expected=None):
 
 
 def switch(name, target):
+    import readiness
+    readiness.check_previous_installation(HOME)
     tmp = HOME / (".link-" + secrets.token_hex(8))
     tmp.symlink_to(target)
     os.replace(tmp, HOME / name)
@@ -152,6 +154,8 @@ X-Zeus-Managed=true
 
 
 def install(cfg):
+    import readiness
+    readiness.check_previous_installation(HOME)
     for name in FILES:
         need((BASE / name).is_file() and (not (BASE/name).is_symlink() or (BASE/name).resolve() == BASE.parent/name), "Missing or invalid package file.")
     dest = Path(tempfile.mkdtemp(prefix="release-", dir=HOME))
@@ -192,8 +196,20 @@ exec python3 -IBS current/control.py "$@"
     print("Private browser token file", HOME / "token")
 
 
+def check_full_auto_stopped():
+    import full_auto
+    from contextlib import closing
+    journal = HOME / "control.sqlite"
+    if journal.exists():
+        with closing(sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)) as db:
+            need(not full_auto.reserved(db), "Stop Full Auto before rollback or removal.")
+
+
 def check_rollback():
     """Earlier releases cannot recognize all queued or scheduled work."""
+    check_full_auto_stopped()
+    import readiness
+    readiness.check_previous_installation(HOME)
     journal = HOME / "control.sqlite"
     if not journal.exists():
         return
@@ -213,6 +229,11 @@ def check_rollback():
             need(not db.execute("SELECT 1 FROM strategies WHERE enabled OR due IS NOT NULL").fetchone(),"Pause custom strategies first.")
         if "fee_batches" in tables:
             need(not db.execute("SELECT 1 FROM fee_batches WHERE active").fetchone(),"Cancel the manual fee batch first.")
+        if "advanced_fee_batches" in tables:
+            need(not db.execute("SELECT 1 FROM advanced_fee_batches WHERE active").fetchone(),
+                 "Cancel the Advanced Fees batch first.")
+        if "advanced_fees" in tables:
+            need(not db.execute("SELECT 1 FROM advanced_fees WHERE enabled").fetchone(), "Pause Advanced Fees first.")
         if "simple_fees" in tables:
             need(not db.execute("SELECT 1 FROM simple_fees WHERE enabled").fetchone(), "Pause Simple Fees first.")
         if "economic_settings" in tables:
@@ -276,6 +297,7 @@ def main():
             "Existing node configuration is pinned. Omit setup flags.",
         )
         if args.command == "uninstall":
+            check_full_auto_stopped()
             for link in ("previous", "current"):
                 if (HOME / link).exists():
                     release(link)

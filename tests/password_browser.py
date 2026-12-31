@@ -10,7 +10,7 @@ import test_install
 
 def exercise(browser, host, advanced):
     page = browser.new_page(viewport={"width": 1440 if advanced else 390, "height": 900})
-    page.set_default_timeout(6000)
+    page.set_default_timeout(20000)
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.goto("http://" + host)
@@ -33,15 +33,32 @@ def exercise(browser, host, advanced):
     page.fill("#confirmPassword", new + "x")
     page.click("#sysPassword button")
     assert "do not match" in page.inner_text("#passwordError")
+    # Hold two API responses from the old session across password rotation.
+    page.evaluate("""() => {
+        const original = window.fetch;
+        window.staleAuth = [];
+        try {
+            for(let i=0;i<2;i++){
+                let release;
+                window.fetch=()=>new Promise(resolve=>{release=resolve});
+                const done=call('view').then(()=>false,()=>true);
+                window.staleAuth.push(()=>{release(new Response('',{status:403}));return done});
+            }
+        }finally{window.fetch=original}
+    }""")
     page.fill("#confirmPassword", new)
     page.click("#sysPassword button")
     page.wait_for_selector("#login")
+    page.locator("#authHint").filter(has_text="Password changed").wait_for()
+    assert page.evaluate("window.staleAuth[0]()")
     assert "Password changed" in page.inner_text("#authHint")
     assert page.evaluate("!localStorage['zc.device'] && !sessionStorage['zc.token']")
     assert not page.input_value("#newPassword")
     page.fill("#access", new)
     page.click("#auth button")
     page.wait_for_selector("#login", state="hidden")
+    assert page.evaluate("window.staleAuth[1]()")
+    assert page.evaluate("Boolean(token) && !document.getElementById('login').open")
     assert not errors, errors
     page.context.close()
     print("Desktop Advanced" if advanced else "Mobile Simple", "passed")

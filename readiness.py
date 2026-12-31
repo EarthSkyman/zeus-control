@@ -1,6 +1,7 @@
 """Read-only update review, except for an explicit pause of active schedules."""
 from contextlib import closing, contextmanager
 import fcntl
+import full_auto
 import hashlib
 import json
 import native
@@ -22,9 +23,41 @@ def exclusive(home, name="writer.lock"):
         yield
 
 
+def check_previous_installation(home):
+    """Refuse to strand work reserved by a retired private build."""
+    path = home / "control.sqlite"
+    if not path.exists():
+        return
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        need(not legacy_reservation(db), LEGACY_MESSAGE)
+
+
+LEGACY_MESSAGE = ("Resolve pending work and turn off the Economic Controller in the "
+                  "previous dashboard before updating. Pausing keeps the reservation.")
+
+
+def legacy_reservation(db):
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "automatic_control" not in tables:
+        return False
+    for (raw,) in db.execute("SELECT body FROM automatic_control"):
+        record = json.loads(raw)
+        if not isinstance(record, dict) or record.get("owned") != []:
+            return True
+    if "jobs" not in tables:
+        return False
+    return bool(db.execute("""SELECT 1 FROM jobs WHERE json_type(body,'$.controller')='object'
+        AND (json_extract(body,'$.status') IN ('pending','review')
+             OR json_extract(body,'$.queue') IS NOT NULL) LIMIT 1""").fetchone())
+
+
 def schedules(db, owner, pause=False):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     result = []
+    if full_auto.reserved(db):
+        need(not pause, "Stop Full Auto on its own page before updating.")
+        result.append("Full Auto")
     if "rebalance_once" in tables:
         for node, in db.execute("SELECT node FROM rebalance_once").fetchall():
             need(node==owner,"Another node has a queued rebalance.")
@@ -47,18 +80,27 @@ def schedules(db, owner, pause=False):
             result.append("Custom "+kind)
             if pause:
                 manager.strategies.stop(db,node,kind)
+    if "advanced_fee_batches" in tables:
+        import advanced_fees
+        for node, in db.execute("SELECT node FROM advanced_fee_batches WHERE active").fetchall():
+            need(node==owner,"Another node has an active fee batch.")
+            result.append("Advanced Fees batch")
+            if pause:
+                advanced_fees.save_batch(db,node,advanced_fees.batch_for(db,node),"Cancelled for update.")
     if "fee_batches" in tables:
         for node, in db.execute("SELECT node FROM fee_batches WHERE active").fetchall():
             need(node==owner,"Another node has an active fee batch.")
             result.append("Manual fee batch")
             if pause:
                 manager.save_batch(db,node,manager.fee_batch(db,node),"Cancelled for update.")
-    if "simple_fees" in tables:
-        for node, in db.execute("SELECT node FROM simple_fees WHERE enabled"):
+    for table, label in (("simple_fees", "Simple Fees"), ("advanced_fees", "Advanced Fees")):
+        if table not in tables:
+            continue
+        for node, in db.execute(f"SELECT node FROM {table} WHERE enabled"):
             need(node == owner, "Another node has an active schedule.")
-            result.append("Simple Fees")
+            result.append(label)
             if pause:
-                db.execute("UPDATE simple_fees SET enabled=0,revision=revision+1,due=NULL WHERE node=?", (owner,))
+                db.execute(f"UPDATE {table} SET enabled=0,revision=revision+1,due=NULL WHERE node=?", (owner,))
     if "economic_settings" in tables:
         for node, in db.execute("SELECT node FROM economic_settings WHERE enabled"):
             need(node == owner, "Another node has an active schedule.")
@@ -187,6 +229,8 @@ def review(home, cfg, m, target, current):
             need(db.execute("PRAGMA user_version").fetchone()[0] == 0,
                  "Unknown journal version. A compatible migration is required.")
             active = schedules(db, s.owner)
+            if legacy_reservation(db):
+                blocks.append(LEGACY_MESSAGE)
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone():
                 for body, in db.execute("SELECT body FROM jobs ORDER BY id"):
                     j = json.loads(body)

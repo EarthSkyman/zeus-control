@@ -1,6 +1,6 @@
 # Security and recovery (CLN + LND)
 
-Zeus Control 1.3.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control 1.4.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 This is single-operator software. It has not undergone an independent security audit. An authenticated operator can spend wallet funds on channels and fees. A process with native RPC access has broader powers than the dashboard exposes. Use a trusted host and a dedicated browser profile. Keep backups following your CLN distribution's recovery procedure.
 
@@ -26,3 +26,9 @@ The shipped runner is a diagnostic only. The signed catalog accepts fixed dashbo
 The host starts a fresh isolated Python interpreter with a fixed absolute script, empty supplied environment, closed unrelated descriptors, a separate session and a three-second timeout. The worker drops root identity when applicable, disables core dumps and new privileges, and limits CPU to one second, address space to 96 MiB and response size to 4096 bytes. A default-deny Linux seccomp filter restricts reads to stdin and writes to stdout. Only memory management, clock, futex, signal return and exit calls are additionally allowed. The worker verifies filesystem and socket denials before reading a fixed probe. The host rejects malformed or extra output and never retries without confinement.
 
 This probe does not establish that a future runtime is safe for untrusted code. Before allowing execution, separately review the runtime, package authentication and revocation, per-plugin grants, bounded input and output schemas, scheduling limits and cross-instance separation. Load no plugin code before confinement. Keep RPC credentials, wallet material and financial execution in the host. Require renewed approval for new capabilities. Do not use the probe status as authorization.
+
+## Full Auto and native Core Lightning plugins
+
+Full Auto can start a separately provisioned native CLBOSS process through Core Lightning's plugin RPC. The dashboard accepts no executable path or installation URL from the browser. Zeus checks a fixed path and root ownership of the executable and its parent directories. The administrator must verify and build the pinned upstream source with the XBT changes. Filesystem ownership alone cannot attest to the binary's contents.
+
+Native CLBOSS has the node user's privileges and unrestricted node RPC access. The dashboard plugin worker protections do not apply. CLBOSS may spend funds even when Safe Mode is on or the dashboard is closed. Stop it and verify outstanding operations before maintenance or changing control modes. If the dashboard is unavailable, inspect `lightning-cli plugin list` and use `lightning-cli plugin stop /usr/local/libexec/zeus-clboss-v0.17.4-xbt2` for the managed instance. Verify pending swaps, payments and channels before clearing the reservation. See [Full Auto setup](OPERATIONS.md#full-auto) for network restrictions and additional backup files.

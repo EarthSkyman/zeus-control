@@ -12,7 +12,7 @@ mkdir -p "$base/static" "$units" "$dest/DEBIAN" "$dest/usr/bin" "$dest/usr/share
 chmod 755 "$dest"
 cat > "$dest/DEBIAN/control" <<EOF
 Package: zeus-control
-Version: 1.3.0
+Version: 1.4.0
 Section: net
 Priority: optional
 Architecture: $TARGET_ARCH
@@ -21,7 +21,7 @@ Depends: python3 (>= 3.11), libseccomp2, systemd, dbus-user-session, libpam-syst
 Description: Zeus Control local setup and node management for XBT Core Lightning (CLN) and Lightning Fork (LND)
  Guided installation, recovery copies and authenticated dashboard updates.
 EOF
-install -m644 *.py options.json *.md LICENSE "$base/"
+install -m644 *.py clboss-xbt.patch options.json *.md LICENSE "$base/"
 install -m644 packaging/release.pem "$base/release.pem"
 bin=${LND_BIN:?Build Lightning Fork with packaging/build-lnd.sh and set LND_BIN}
 for exe in lnd lncli; do
@@ -42,6 +42,17 @@ done
 install -m644 "$bin/LICENSE" "$base/LICENSE-Lightning-Fork"
 ln -s ../lib/zeus-control/lncli "$dest/usr/bin/zeus-lncli"
 install -m644 static/* "$base/static/"
+# A packaged first launch copies the same runtime files as an application update.
+python3 -IBS - "$base" <<'PYTHON'
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path.cwd()))
+import control
+for name in control.FILES:
+    target = Path(sys.argv[1]) / name
+    if not target.is_file() or target.read_bytes() != Path(name).read_bytes():
+        sys.exit("Missing or changed runtime file: " + name)
+PYTHON
 install -m644 packaging/zeus-*.service packaging/zeus-*.timer "$units/"
 cat >"$dest/usr/bin/zeus-setup" <<'EOF'
 #!/bin/sh
@@ -61,11 +72,11 @@ Terminal=false
 EOF
 case "$format" in
  deb)
-   dpkg-deb --root-owner-group -Zgzip -z5 --build "$dest" "${1:-../zeus-control_1.3.0_${TARGET_ARCH}.deb}" ;;
+   dpkg-deb --root-owner-group -Zgzip -z5 --build "$dest" "${1:-../zeus-control_1.4.0_${TARGET_ARCH}.deb}" ;;
  rpm)
    sh packaging/fedora-compat.sh "$dest"
    rpmbuild -bb --define "_binary_payload w5.gzdio" --target "$RPM_ARCH" --define "_topdir $dest/rpm" --define "stage $dest" packaging/zeus-control.spec
-   name="zeus-control-1.3.0-1.$RPM_ARCH.rpm"
+   name="zeus-control-1.4.0-1.$RPM_ARCH.rpm"
    cp "$dest/rpm/RPMS/$RPM_ARCH/$name" "${1:-../$name}" ;;
  *) echo "Choose FORMAT=deb or rpm." >&2; exit 1 ;;
 esac

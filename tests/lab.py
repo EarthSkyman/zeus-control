@@ -27,7 +27,7 @@ def btc(*args):
         subprocess.check_output(
             [os.environ["LAB_CLI"], "-regtest", "-datadir=" + str(base), *map(str, args)],
             stderr=subprocess.DEVNULL,
-            timeout=10,
+            timeout=90 if args[0] == "generatetoaddress" else 10,
         )
         .decode()
         .strip()

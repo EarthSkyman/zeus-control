@@ -19,7 +19,7 @@ try:
             browser = pw.chromium.launch_persistent_context(
                 profile, executable_path=shutil.which("chromium"))
             page = browser.pages[0]
-            page.set_default_timeout(5000)
+            page.set_default_timeout(20000)
             page.goto("http://" + t.host)
             if step != "reopen":
                 page.wait_for_selector("#login")

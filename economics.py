@@ -1,7 +1,12 @@
 """Local economic observations and shadow forecasts. No node write interface."""
+import decision_trace as audit
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from copy import copy
+from datetime import datetime, timedelta
+from fractions import Fraction
 from hashlib import sha256
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import json
 import time
 
@@ -224,6 +229,7 @@ def evaluate(models, cfg, remaining, find_route):
                      key=lambda m: (m["rate"], -m["spare"], m["id"]))
     targets = sorted((m for m in models if m["request"] >= floor and m["rate"]),
                      key=lambda m: (-m["rate"]*m["request"], m["id"]))
+    audit.advanced_start(models,cfg,remaining)
     offers, rejected = [], Counter()
     seen, used = 0, set()
     for b in targets:
@@ -241,17 +247,21 @@ def evaluate(models, cfg, remaining, find_route):
             try:
                 move = find_route(a, b, size, budget)
             except ValueError as exc:
+                audit.record_pair(a["id"],b["id"],a["spare"],size,budget,None,None,exc)
                 rejected[str(exc)[:120]] += 1
                 continue
+            audit.pair(a["id"],b["id"],a["spare"],size,budget,move,"quoted")
             amount, fee = move["amount"], move["fee"]
             if not (floor <= amount <= size and 0 <= fee <= budget and amount+fee <= a["spare"]
                     and fee*1000000 <= amount*cfg["ppm"]):
+                audit.advanced_reason("Outside hard limits")
                 rejected["Outside hard limits"] += 1
                 continue
             gross = amount*b["rate"]//1000000
             opportunity = ((amount+fee)*a["rate"]+999999)//1000000
             net = gross-opportunity-fee
             if net <= 0 or net*100 < cfg["roi"]*fee:
+                audit.advanced_reason("Insufficient estimated return")
                 rejected["Insufficient estimated return"] += 1
                 continue
             offer = dict(source=a["id"], dest=b["id"], amount=amount, fee=fee, gross=gross,
@@ -268,7 +278,9 @@ def evaluate(models, cfg, remaining, find_route):
         rejected["No donor above the reserve and demand forecast"] += 1
     if not targets:
         rejected["No priced shortage above the minimum"] += 1
-    return sorted(offers, key=lambda x:-x["net"]), dict(rejected), seen
+    ordered=sorted(offers,key=lambda x:-x["net"])
+    audit.advanced_end(ordered,sources,targets)
+    return ordered, dict(rejected), seen
 
 
 def replay(db, node, cfg, now):
@@ -337,6 +349,7 @@ def simulate(db, snapshot, cfg, now, eligibility):
         return quote((node,snapshot.channels,snapshot.edges), a["id"], b["id"], a["spare"],
                      size, snapshot.excluded, budget, cfg["minimum"]*1000, policy, cfg["ppm"])
 
+    audit.advanced_inputs(models,cfg,paid,reserved,remaining)
     offers, rejects, checked = evaluate(models, cfg, remaining, find)
     summary = dict(count=len(offers), volume=sum(x["amount"] for x in offers),
                    cost=sum(x["fee"] for x in offers), net=sum(x["net"] for x in offers))
@@ -386,6 +399,7 @@ def command(db, snapshot, request, eligibility):
             db.execute("INSERT OR REPLACE INTO economic_settings VALUES (?,?,?,?,?)",
                        (node,cfg["revision"]+1,int(enabled),json.dumps(options),now if enabled else None))
         else:
+            audit.revision("Advanced simulation",cfg["options"],cfg["revision"])
             report = simulate(db,snapshot,cfg["options"],now,eligibility)
             save_run(db,report,node)
         return dashboard(db,node,now)
@@ -453,8 +467,10 @@ def tick(db, owner, factory, eligibility, execute):
             with db:
                 prune(db, now)
         return
+    audit.revision("Advanced simulation",cfg["options"],cfg["revision"])
     context = schedule_context(db, owner, factory, now, forecast=True)
     if not context:
+        audit.stop_reason("schedule context unavailable")
         return
     manager, snapshot = context
     with db:
@@ -565,7 +581,8 @@ def rebalance_runs(db,node):
     # Current jobs retain submitted attempts beyond the seven-day Simple log.
     # Read only the fields needed here. Never expose labels, hashes or invoices.
     return db.execute("""SELECT coalesce(json_extract(body,'$.started'),json_extract(body,'$.created')),
-        CASE WHEN json_extract(body,'$.custom_revision') IS NOT NULL THEN 'custom'
+        CASE WHEN json_type(body,'$.controller')='object' THEN 'Legacy automation'
+             WHEN json_extract(body,'$.custom_revision') IS NOT NULL THEN 'custom'
              WHEN json_extract(body,'$.schedule_revision') IS NOT NULL THEN 'simple'
              WHEN json_extract(body,'$.advanced_revision') IS NOT NULL
                OR json_type(body,'$.economic')='object' THEN 'advanced' ELSE 'manual' END,
@@ -721,6 +738,43 @@ def history_values(kind,r):
     return values
 
 
+def history_intervals(start, end, days, hours, zone):
+    """Local clock boundaries, including the end of the last, partial interval."""
+    need(type(zone) is str and 0 < len(zone) <= 128, "Invalid history time zone.")
+    try:
+        tz = ZoneInfo(zone)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise ValueError("Unknown history time zone.") from None
+    if hours == 24:
+        day = datetime.fromtimestamp(end, tz).date() - timedelta(days=days-1)
+        return [int(datetime.combine(day + timedelta(days=i), datetime.min.time(), tz).timestamp())
+                for i in range(days+1)]
+
+    # Keep the requested elapsed period. Its first and last bars may be partial.
+    local = datetime.fromtimestamp(start, tz)
+    cursor = local.replace(hour=(local.hour//hours)*hours, minute=0, second=0, microsecond=0, fold=0)
+    if hours == 168:
+        cursor -= timedelta(days=cursor.weekday())
+    bounds = []
+    while not bounds or bounds[-1] <= end:
+        # A repeated clock hour has two distinct starts. A skipped hour has none.
+        candidates = [int(cursor.timestamp())]
+        if hours == 1:
+            later = int(cursor.replace(fold=1).timestamp())
+            if later > candidates[0]:
+                candidates.append(later)
+        for at in candidates:
+            if bounds and at <= bounds[-1]:
+                continue
+            if at <= start:
+                bounds.clear()
+            bounds.append(at)
+            if at > end:
+                break
+        cursor += timedelta(hours=hours)
+    return bounds
+
+
 def transaction_history(db,node,request,now,failures=()):
     """Aggregate before pagination. Keep route and balance details only for the requested page."""
     import heapq
@@ -745,7 +799,15 @@ def transaction_history(db,node,request,now,failures=()):
     hours = request.get("hours",24)
     need(type(hours) is int and hours in (1,3,6,12,24,168),"Invalid chart interval.")
     step = hours*3600
-    buckets = [{} for _ in range(max(1,(end-start+step-1)//step))]
+    starts = None
+    count = max(1,(end-start+step-1)//step)
+    if replay is None and "timeZone" in request:
+        bounds = history_intervals(start, end, days, hours, request["timeZone"])
+        starts = bounds[:-1]
+        if hours == 24:
+            start = max(int(now)-KEEP, starts[0])
+        count = len(starts)
+    buckets = [{} for _ in range(count)]
     field = request.get("sort","at")
     desc = request.get("desc",True)
     fields = HISTORY_FIELDS[kind]
@@ -787,7 +849,8 @@ def transaction_history(db,node,request,now,failures=()):
             totals["count"] += 1
             at = r["at"]
             values = history_values(kind,r)
-            slot = buckets[min(len(buckets)-1,int((at-start)//step))]
+            index = bisect_right(starts,at)-1 if starts else min(len(buckets)-1,int((at-start)//step))
+            slot = buckets[index]
             if kind=="network":
                 sizes.add(r["payment"])
                 # Keep the last observation independently for each payment size.
@@ -819,9 +882,12 @@ def transaction_history(db,node,request,now,failures=()):
         if payment not in sizes:
             payment = min(sizes)
         buckets = [b.get(payment,{}) for b in buckets]
+    chart = dict(start=start,step=step,points=buckets,payment=payment,sizes=sorted(sizes))
+    if starts:
+        chart["starts"] = starts
+        chart["stop"] = bounds[-1]
     return dict(rows=rows,**totals,exclusions=policy,knownPeers=known,pages=max(1,(totals["count"]+size-1)//size),until=cutoff,
-                scopes=scopes,fields=["at",*fields],chart=dict(start=start,step=step,points=buckets,
-                payment=payment,sizes=sorted(sizes)))
+                scopes=scopes,fields=["at",*fields],chart=chart)
 
 
 def settled_activity(db, node, start, now, mode):
@@ -1064,47 +1130,261 @@ def fee_allowance(policy,settings):
             for k in ("base","ppm")}
 
 
-def simple_quote(c, group, target, ceiling, floor=10, low=200, high=500, budget=None, compensate=False):
+def fee_sizes(capacity, model=3):
+    """Integer sat amounts from capacity in msat. A tiny channel can round sizes together."""
+    fractions = (1, 10, 100) if model == 3 else (1, 5, 10, 50, 100, 250, 500, 750, 900)
+    return tuple(dict.fromkeys(capacity * f // 1_000_000 for f in fractions))
+
+
+def liquidity_weight(outbound, settings, band):
+    """Signed power curve, +1 at the low threshold and -1 at the high threshold."""
+    lower, upper = band
+    z = max(-1, min(1, (lower + upper - 2 * outbound) / (upper - lower)))
+    magnitude = abs(z) ** settings["steepness"]
+    return magnitude if z > 0 else -magnitude
+
+
+def adjusted_percentile(outbound, settings, band):
+    center = settings["target"]
+    if not settings["progressive"] or not settings["deviation"]:
+        return center
+    return max(0, min(100, center + settings["deviation"] * liquidity_weight(outbound, settings, band)))
+
+
+def check_interpolation(count):
+    need(type(count) is int and 0 <= count <= 15, "Choose market fit or 1–15 interpolation points.")
+
+
+def interpolation_points(count, settings, band):
+    """Space fits evenly in signed power (percentile offset), before clipping to P0–P100."""
+    low, high = band
+    for i in range(count):
+        if 2*i == count-1:
+            ratio = (low + high) / 2
+            yield ratio, adjusted_percentile(ratio, settings, band)
+        elif i == 0 or i == count-1:
+            ratio = low if i == 0 else high
+            yield ratio, adjusted_percentile(ratio, settings, band)
+        else:
+            weight = (count-1-2*i) / (count-1)
+            # Invert the power only for the outbound label and graph sample.
+            z = abs(weight) ** (1 / settings["steepness"])
+            ratio = (low + high - (high-low) * (z if weight > 0 else -z)) / 2
+            yield ratio, max(0, min(100, settings["target"] + settings["deviation"] * weight))
+
+
+def decreasing_fit(values):
+    """Least-squares nonincreasing fit. Pool adjacent violations before any rounding."""
+    blocks = []
+    for total in values:
+        size = 1
+        while blocks and blocks[-1][0] * size < total * blocks[-1][1]:
+            previous, length = blocks.pop()
+            total += previous
+            size += length
+        blocks.append((total, size))
+    return [round(total / size) for total, size in blocks for _ in range(size)]
+
+
+def order_anchors(anchors):
+    """Order both components independently so no fixed-size payment can rise."""
+    mid = len(anchors) // 2
+    for field in ("base", "ppm"):
+        raw = [a[field] for a in anchors]
+        if len(raw) % 2:
+            # Pin the actual center fit, as in the original three-point curve.
+            center = raw[mid]
+            ordered = ([max(x, center) for x in decreasing_fit(raw[:mid])] + [center] +
+                       [min(x, center) for x in decreasing_fit(raw[mid+1:])])
+        else:
+            ordered = decreasing_fit(raw)
+        for a, value in zip(anchors, ordered):
+            a[field] = value
+
+
+def interpolate_fees(anchors, weight):
+    # Interpolate from the cheaper to the dearer policy on each segment.
+    steps = len(anchors) - 1
+    if not steps:
+        return anchors[0]["base"], anchors[0]["ppm"]
+    offset = weight * steps / 2
+    index = min(int(steps/2 + offset), steps - 1)
+    left, right = anchors[steps-index], anchors[steps-index-1]
+    # Subtract the segment origin first to keep the midpoint precise at half-unit ties.
+    t = max(0, min(1, offset + (steps/2 - index)))
+    return tuple(round(left[k] + t * (right[k] - left[k])) for k in ("base", "ppm"))
+
+
+def fee_samples(c, group, model):
     from graph import fits
-    own = c["policy"]
-    points, strengths = [], []
-    for divisor in (1000,100,10):
-        sat = c["capacity"]//(1000*divisor)
-        if not sat or not fits(sat*1000,own):
+    samples = []
+    for sat in fee_sizes(c["capacity"], model):
+        if not sat or not fits(sat*1000, c["policy"]):
             continue
-        prices,n,eff = hybrid_prices(group,sat)
-        if n>=3 and eff>=2-1e-9:
-            points.append((sat,weighted_price(prices,target)))
-            strengths.append(eff)
-    if len(points)<2:
-        return dict(reason="Too few independent offers",confidence="Low")
+        prices, n, eff = hybrid_prices(group, sat)
+        if n >= 3 and eff >= 2-1e-9:
+            samples.append((sat, prices, eff))
+    return samples
+
+
+def simple_quote(c, group, target, ceiling, floor=10, low=200, high=500, budget=None, compensate=False):
+    return market_quote(c, group, target, ceiling, floor, low, high, budget, compensate, model=3)
+
+
+def fitted_fee_ranks(samples, base, ppm):
+    """Rank the fitted fee in the same weighted market at each qualifying size, splitting ties."""
+    ranks = []
+    for sat, prices, _ in samples:
+        fee_msat = base + sat * ppm // 1000
+        # Keep the effective ppm conversion identical to hybrid_prices, including truncation.
+        value = fee_msat * 1_000_000 / (sat * 1000)
+        total = sum(weight for _, weight in prices)
+        below = sum(weight for price, weight in prices if price < value)
+        tied = sum(weight for price, weight in prices if price == value)
+        ranks.append(100 * ((below + tied / 2) / total))
+    return ranks
+
+
+def fee_adjuster(percent, lower, upper):
+    if not percent:
+        return lambda value: value
+    # Preserve decimal percentages exactly, including results on an integer boundary.
+    factor = 1 + Fraction(str(percent)) / 100
+
+    def apply(value):
+        rounded = (value * factor.numerator + factor.denominator - 1) // factor.denominator
+        return min(upper, max(lower, rounded))
+
+    return apply
+
+
+def market_quote(c, group, target, ceiling, floor=10, low=200, high=500, budget=None, compensate=False,
+                 model=3, *, curve=None, include_graph=True, adjustments=(0, 0)):
+    samples = fee_samples(c, group, model)
+    strengths = [eff for _, _, eff in samples]
+    if len(samples) < 2:
+        return dict(reason="Too few independent offers", confidence="Low")
+    own = c["policy"]
+    policies = {}
+    mode = 0
+    if curve is not None:
+        outbound, settings, band = curve
+        if settings["progressive"] and settings["deviation"]:
+            mode = settings.get("interpolation", 0)
+            check_interpolation(mode)
+            if settings.get("jointFit"):
+                mode = number(settings["jointPoints"], 1, 15)
+
+    def targets(percentile):
+        return [(sat, weighted_price(prices, percentile)) for sat, prices, _ in samples]
+
+    def fit(percentile, prices, record=False):
+        key = (tuple(prices), percentile == 0, percentile == 100)
+        if key not in policies:
+            policies[key] = fit_quote(own, prices, strengths, percentile, ceiling, floor, low, high,
+                                      budget, compensate, record, limit_zero=bool(mode))
+        return policies[key]
+
+    points = targets(target)
+    anchors = []
+    if mode:
+        for ratio, percentile in interpolation_points(mode, settings, band):
+            policy = fit(percentile, targets(percentile))
+            anchors.append(dict(outbound=ratio, percentile=percentile,
+                                base=policy["nextBase"], ppm=policy["nextPpm"]))
+        raw = [a.copy() for a in anchors]
+        order_anchors(anchors)
+        if settings.get("jointFit"):
+            import joint_fit
+            limits = fee_bounds(own, floor, ceiling, low, high, budget)
+            joint_fit.optimize(samples, anchors, settings, limits)
+        for a, original in zip(anchors, raw):
+            if a != original:
+                a["original"] = [original["base"], original["ppm"]]
+        base, ppm = interpolate_fees(anchors, liquidity_weight(outbound, settings, band))
+        result = quoted_policy(own, points, strengths, base, ppm)
+        result["anchors"] = anchors
+    else:
+        result = fit(target, points, True)
+    adjust = any(adjustments)
+    if adjust:
+        bottom, top, left, right = fee_bounds(own, floor, ceiling, low, high, budget)
+        base_after = fee_adjuster(adjustments[0], bottom, top)
+        ppm_after = fee_adjuster(adjustments[1], left, right)
+        # Keep the cached fits and interpolation points unchanged for graph sampling.
+        base = base_after(result["nextBase"])
+        ppm = ppm_after(result["nextPpm"])
+        result = dict(result, nextBase=base, nextPpm=ppm, change=(base, ppm) != (own["base"], own["ppm"]))
+    if curve is not None and include_graph:
+        # Keep competitors, current policy and movement allowance fixed for the entire graph.
+        # Sample interpolated policies inside the band even when the thresholds are very close.
+        divisions = 200 if anchors else 8
+        band_steps = {band[0] + (band[1]-band[0])*i/divisions for i in range(divisions+1)}
+        band_steps.update(a["outbound"] for a in anchors)
+        samples_at = sorted(set(range(101)) | band_steps | {outbound})
+        result["curve"] = []
+        result["curveRanks"] = []
+        if adjust:
+            result["curveBefore"] = []
+        ranks = {}
+        for ratio in samples_at:
+            percentile = adjusted_percentile(ratio, settings, band)
+            if anchors:
+                terms = interpolate_fees(anchors, liquidity_weight(ratio, settings, band))
+            else:
+                policy = fit(percentile, targets(percentile))
+                terms = (policy["nextBase"], policy["nextPpm"])
+            if adjust:
+                result["curveBefore"].append(terms)
+                terms = (base_after(terms[0]), ppm_after(terms[1]))
+            if terms not in ranks:
+                ranks[terms] = fitted_fee_ranks(samples, *terms)
+            result["curve"].append([ratio, percentile, *terms])
+            result["curveRanks"].append(ranks[terms])
+    return result
+
+
+def quoted_policy(own, points, strengths, base, ppm):
     strength = min(strengths)
     confidence = "High" if strength>=8 else "Medium" if strength>=4 else "Low"
+    return dict(nextBase=base,nextPpm=ppm,points=points,confidence=confidence,
+                effectiveNodes=strength,change=(base,ppm)!=(own["base"],own["ppm"]))
+
+
+def fee_bounds(own, floor, ceiling, low, high, budget):
     def step(field, lo, hi):
         if budget is None:
             return lo,hi
         v, delta = own[field], budget[field]
         return min(hi,max(lo,v-delta)), max(lo,min(hi,v+delta))
     # A saved bound overrides the adjustment window even when the existing rate lies outside it.
+    return (*step("base", low, high), *step("ppm", floor, ceiling))
+
+
+def fit_quote(own, points, strengths, target, ceiling, floor, low, high, budget, compensate, record,
+              *, limit_zero=False):
+    bottom, top, left, right = fee_bounds(own, floor, ceiling, low, high, budget)
     if target==0:
-        base, ppm = low, floor
+        # Legacy P0 goes directly to the minimum. Interpolated anchors respect the window.
+        base, ppm = (bottom, left) if limit_zero else (low, floor)
     else:
-        left,right = step("ppm",floor,ceiling)
-        bottom,top = step("base",low,high)
         if not compensate:
             # Fit over the full supported policy range before applying either user limit.
             base,ppm = fit_prices(points,MAX_POLICY,0,0,MAX_POLICY,above=target==100)
+            if record:
+                audit.fit(locals())
             base = min(top,max(bottom,base))
             ppm = min(right,max(left,ppm))
         else:
             base,ppm = fit_prices(points,right,left,bottom,top,above=target==100)
+            if record:
+                audit.fit(locals())
             def loss(b,r):
                 return sum((((b+s*r//1000)*1000/s-t)/(1+t))**2 for s,t in points)
             if (budget is not None and floor<=own["ppm"]<=ceiling and low<=own["base"]<=high and
                     loss(base,ppm)>=loss(own["base"],own["ppm"])-1e-14):
                 base,ppm = own["base"],own["ppm"]
-    return dict(nextBase=base,nextPpm=ppm,points=points,confidence=confidence,
-                effectiveNodes=strength,change=(base,ppm)!=(own["base"],own["ppm"]))
+    return quoted_policy(own, points, strengths, base, ppm)
 
 
 def peer_policies(snapshot, peers):
@@ -1114,9 +1394,12 @@ def peer_policies(snapshot, peers):
         a,b = edge.get("source"),edge.get("destination")
         if (not edge.get("active") or not edge.get("public") or snapshot.owner in (a,b)
                 or not a or not b or (a not in peers and b not in peers)):
+            if type(b) is str and b in peers:
+                audit.rejected_offer(edge,"inactive" if not edge.get("active") else "private" if not edge.get("public") else "self or incomplete")
             continue
         p = dict(policy(edge), source=a, capacity=edge["amount_msat"])
         if p["capacity"] <= 0 or p["maximum"] < p["minimum"]:
+            audit.rejected_offer(edge,"capacity or HTLC bounds")
             continue
         if b in peers:
             incoming[b].append(p)

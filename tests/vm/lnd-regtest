@@ -88,8 +88,18 @@ print("LND invoice OK")
 if os.environ.get("ZEUS_LAB_PEERS")=="1":
     import subprocess
     x=manager.client
-    s=manager.snapshot()
-    assert len(s.connected)==2 and s.wallet
+    deadline=time.monotonic()+30
+    previous=None
+    while True:
+        s=manager.snapshot()
+        observed=(len(s.connected),bool(s.wallet))
+        if observed!=previous:
+            print("Readiness peers=%d funded=%s" % observed,flush=True)
+            previous=observed
+        if observed==(2,True) or time.monotonic()>=deadline:break
+        time.sleep(0.25)
+    assert len(s.connected)==2, "Two LND test peers required"
+    assert s.wallet, "Funded LND test wallet required"
     def execute(**args):
         review=manager.handle(dict(action="review",args=args))
         result=manager.handle(dict(action="execute",id=review["id"],**({"confirm":"CLOSE"} if args["kind"]=="close" else {})))

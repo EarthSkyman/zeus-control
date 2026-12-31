@@ -90,7 +90,7 @@ def catalog():
                       fallback=BOOL, partial=BOOL, override_minimum=BOOL,
                       connect_seconds=INT, window=INT, legs=array(obj(dict(peer=STR,sat=SAT),"peer sat")))
     add("estimate", "Estimate a shift or balance without paying. Set adaptive true, auto or maxfee, auto_time or seconds.",
-        "args", read=True, args=obj(dict(routing,kind=enum("shift","balance")),"kind"))
+        "args", read=True, args=obj(dict(routing,excludedPeers=array(STR),kind=enum("shift","balance")),"kind"))
     add("review", "Prepare a single-use plan. Inspect plan before execute. Open takes legs. Close takes id. "
         "Splice takes id or ids, direction and sat. Fees takes ids, base and ppm. Shift takes source, dest and sat. "
         "Balance takes low, high and target or auto_target. For both circular payments use adaptive true and auto or maxfee.",
@@ -107,7 +107,7 @@ def catalog():
         "node", read=True, node=NODE, **fees)
     add("fee_save", "Save a complete Simple Fees policy. Confirm changes to active automation.",
         "node revision "+" ".join(fees), node=NODE, revision=REV, confirm=CONFIRM, **fees)
-    add("fee_enable", "Authorize scheduled fee updates on all eligible channels under saved terms.",
+    add("fee_enable", "Enable Simple Fees on all eligible channels under saved terms and turn off Advanced Fees.",
         "node revision confirm all_eligible", node=NODE, revision=REV, confirm=CONFIRM, all_eligible=BOOL, **fees)
     add("fee_disable", "Pause automatic fees and cancel any active batch.", "node", node=NODE)
     add("fee_exclude", "Change one peer or channel exclusion.", "node revision scope key exclude",
@@ -125,7 +125,7 @@ def catalog():
                                    "retryPct seconds rounds minimum memory").split()})
     profile["priority"] = enum("reliable","cheapest")
     add("save_rebalance_profile", "Save Simple Rebalance. Interval in minutes. Enabling requires payment authorization.",
-        "node revision profile", node=NODE, revision=REV, profile=obj(profile," ".join(profile)), authorize_payments=CONFIRM)
+        "node revision profile", node=NODE, revision=REV, profile=obj(dict(profile, excludedPeers=array(STR)), " ".join(profile)), authorize_payments=CONFIRM)
     add("stop_rebalance", "Disable scheduled Simple Rebalance.", "node", node=NODE)
     add("force_rebalance", "Queue one paid run under saved limits.", "node revision confirm",
         node=NODE, revision=REV, confirm=CONFIRM)
@@ -191,7 +191,7 @@ def openapi(mode):
                         "default":{"description":"Rejected or unavailable","content":{"application/json":{
                             "schema":obj({"error":STR},"error")}}}})
         paths[PREFIX+name] = {"post":post}
-    return dict(openapi="3.1.0", info=dict(title="Zeus Control", version="1.3.0"),
+    return dict(openapi="3.1.0", info=dict(title="Zeus Control", version="1.4.0"),
                 components={"securitySchemes":{"apiKey":{"type":"http","scheme":"bearer"}}},
                 security=[{"apiKey":[]}], paths=paths)
 

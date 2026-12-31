@@ -548,8 +548,18 @@ def exercise(browser, root):
         f('#recordHead button').nth(4).click()
         assert f('#recordHead th').nth(4).get_attribute('aria-sort')==direction
     f('#historyDays').fill('5')
-    f('#historyDays').press('Tab')
+    f('#historyDays').press('Enter')
     assert f('#historyPlot rect').count()==120
+    page.evaluate("""() => {
+        recordNode='';
+        document.querySelector('#historyHours').value='24';
+        document.querySelector('#recordDays').value='180';
+        historyMetrics={};
+        render();
+    }""")
+    assert f('#recordDays').input_value() == f('#historyDays').input_value() == '5'
+    assert f('#historyMetric').input_value() == 'amount'
+    assert f('#historyHours').input_value() == '1'
     f('#recordRows button').click()
     f('#mapInfo [data-return]').wait_for()
     info=f('#mapInfo').inner_text()

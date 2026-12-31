@@ -11,6 +11,7 @@ import economics
 import subprocess
 import threading
 import time
+import advanced_fees
 from manager import monitor_rebalance, monitor_fees, TICK
 from pathlib import Path
 
@@ -154,6 +155,9 @@ class Server(http.server.ThreadingHTTPServer):
     monitor = None
 
     def server_close(self):
+        if hasattr(self, "live"):self.live.close()
+        if hasattr(self, "collection"):
+            self.collection.close()
         if hasattr(self, "remote_stop"):
             self.remote_stop.set()
             self.remote_worker.join()
@@ -172,19 +176,25 @@ class Server(http.server.ThreadingHTTPServer):
                     sock.sendall(ROOT.name.encode() + b"\n" + (ROOT / "static/index.html").read_bytes())
             except OSError:
                 pass
-        if not self.monitor or time.monotonic() < self.next_check:
+        if not self.monitor or (self.worker and self.worker.is_alive()):
             return
-        self.next_check = time.monotonic() + 30
-        if not self.worker or not self.worker.is_alive():
-            self.worker = threading.Thread(target=self.monitor, daemon=True)
-            self.worker.start()
+        now = time.monotonic()
+        regular = now >= self.next_check
+        if not regular and not self.wake.is_set():
+            return
+        if regular:
+            self.next_check = now + 30
+        # Coalesce notifications. The database, never the wakeup, authorizes work.
+        self.wake.clear()
+        self.worker = threading.Thread(target=self.monitor, args=(regular,), daemon=True)
+        self.worker.start()
 
     def handle_error(self, request, client_address):
         # Do not log request data or RPC exceptions.
         pass
 
 
-def invoke(home, cfg, raw):
+def invoke(home, cfg, raw, collection=None, live_reader=None, wake=None):
     try:
         # Setup or the dashboard can opt a running CLN dashboard into settings management.
         # Accept only that transition, never a different socket, node or service.
@@ -198,15 +208,58 @@ def invoke(home, cfg, raw):
                 cfg = current
         request = json.loads(raw)
         need(type(request) is dict, "Invalid request.")
+        if request.get("action")=="availability":
+            need(live_reader is not None, "Observation store unavailable.")
+            import evidence
+            try:
+                return json.dumps(dict(analysis=evidence.request(live_reader,request)),allow_nan=False).encode()
+            except Exception:
+                raise ValueError("Check local evidence, profile, revision and UTC dates.") from None
+        if request.get("action")=="market_history":
+            need(live_reader is not None, "Observation store unavailable.")
+            try:
+                return json.dumps(dict(market=live_reader.market.request(request)),allow_nan=False).encode()
+            except Exception:
+                raise ValueError("Check profile, date, consent and observation storage.") from None
+        if request.get("action")=="decision_history":
+            need(live_reader is not None, "Decisions unavailable.")
+            try:
+                result=live_reader.decisions.request(request)
+                return json.dumps(dict(decisions=result),allow_nan=False).encode()
+            except Exception:
+                raise ValueError("Decision evidence unavailable. Check consent, profile and storage.") from None
+        if request.get("action")=="history_recovery":
+            need(live_reader is not None, "Recovery unavailable.")
+            return json.dumps(dict(recovery=live_reader.recovery.request(request)),allow_nan=False).encode()
+        if request.get("action")=="live_observations":
+            need(live_reader is not None, "Live observations unavailable.")
+            return json.dumps(dict(live=live_reader.request(request)),allow_nan=False).encode()
+        if request.get("action") == "collection_health":
+            need(collection is not None, "Collection unavailable.")
+            return json.dumps(dict(health=collection.request(request)),allow_nan=False).encode()
+        if request.get("action")=="history_inventory":
+            import inventory
+            return json.dumps(inventory.request(home,cfg,request),allow_nan=False).encode()
         def run(request, query):
             if request.get("action") == "review" and request["args"].get("kind") in ("balance", "shift"):
                 need(request["args"].get("adaptive") is True, "Reload to review adaptive routing limits.")
             if request.get("action") == "system":
                 import updater
-                return updater.dashboard(home, cfg, request)
+                result = updater.dashboard(home, cfg, request)
+                if request.get("operation") == "status":
+                    import inventory
+                    preview = inventory.badge(home)
+                    if preview:
+                        result["preview"] = preview
+                return result
             manager = site(cfg, home)
             manager.api_query = query
             answer = manager.handle(request)
+            if (wake is not None and not query and
+                    request.get("action") in ("force_rebalance", "fee_batch", "fee_enable", "fee_save",
+                                              "advanced_fee_batch", "advanced_fee_enable", "advanced_fee_save")
+                    and not answer.get("busy")):
+                wake.set()
             if request.get("action") == "view":
                 answer["recovery_configured"] = bool(manager.verify_timeout)
                 if Path("/usr/bin/zeus-setup").is_file():
@@ -251,6 +304,8 @@ def invoke(home, cfg, raw):
 
 
 def setup(home, cfg, port):
+    import readiness
+    readiness.check_previous_installation(home)
     token = (home / "token").read_bytes().strip()
     need(len(token) == 43, "Invalid token file.")
     server = Server(("127.0.0.1", port), UI)
@@ -262,8 +317,33 @@ def setup(home, cfg, port):
         need(home == control.HOME, "Wrong installation.")
         control.enable_settings(req, expected=cfg)
     server.enable_settings = enable_settings
-    server.invoke = lambda raw: invoke(home, cfg, raw)
-    def check():
+    import observations
+    server.collection = observations.Monitor(home,cfg)
+    import live
+    server.live = live.Live(server.collection)
+    server.wake = threading.Event()
+    server.invoke = lambda raw: invoke(home, cfg, raw, server.collection, server.live, server.wake)
+    def check(regular=True):
+        if regular:
+            check_queue()
+        try:
+            if monitor_fees(home, cfg["node"], lambda: site(cfg, home), regular=regular):
+                server.wake.set()
+        except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            pass
+        try:
+            if advanced_fees.monitor_advanced_fees(home, cfg["node"], lambda: site(cfg, home)):
+                server.wake.set()
+        except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            pass
+        try:
+            if regular:
+                economics.collect_fees(home, cfg["node"], lambda: site(cfg, home))
+            monitor_rebalance(home, cfg["node"], lambda: site(cfg, home), queued_only=not regular)
+        except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            pass  # Retry next tick without logging private node data.
+
+    def check_queue():
         try:
             journal = home / "control.sqlite"
             if journal.is_file():
@@ -276,15 +356,6 @@ def setup(home, cfg, port):
                     site(cfg, home).handle(dict(action=TICK))
         except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
             pass
-        try:
-            monitor_fees(home, cfg["node"], lambda: site(cfg, home))
-        except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
-            pass
-        try:
-            economics.collect_fees(home, cfg["node"], lambda: site(cfg, home))
-            monitor_rebalance(home, cfg["node"], lambda: site(cfg, home))
-        except (sqlite3.Error, OSError, ValueError, KeyError, subprocess.SubprocessError):
-            pass  # Retry next tick without logging private node data.
 
     if cfg.get("backend")=="lnd":
         import lnd

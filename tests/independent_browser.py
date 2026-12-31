@@ -51,6 +51,35 @@ def exercise(browser, root):
     }""")
     find('#mode').click()
     find('[data-tab=channels]').click()
+    page.evaluate("""() => {
+        window.originalChannels=data.channels;
+        data.channels=[[10000000,4000000,6000000],[1000000,900000,100000],
+                       [100000,10000,90000],[0,0,0],[100000,null,null],[100000,0,100000]]
+          .map(([capacity,owned,remote],i)=>({...originalChannels[0],id:String(i),
+              capacity,owned,remote,closure:i===5?'settled':null}));
+        table();
+    }""")
+    def order():
+        return find('#grid tbody tr').evaluate_all("rows=>rows.map(r=>r.dataset.row).join('')")
+    find('[data-sort=owned]').click()
+    assert order()=="102345"
+    balance=find('#grid tbody tr').first.locator('td[data-label="Our side / theirs"] b span')
+    assert balance.inner_text()=="900" and balance.get_attribute("title")=="90% of capacity"
+    find('[data-sort=owned]').click()
+    assert order()=="201345"
+    find('[data-sort=remote]').click()
+    assert order()=="201345"
+    find('#order').click()
+    assert order()=="102345"
+    find('#sort').select_option('capacity')
+    assert order().startswith("01")
+    page.set_viewport_size({"width":416,"height":860})
+    find('#sort').select_option('owned')
+    assert order()=="102345"
+    find('#sort').select_option('remote')
+    assert order()=="201345"
+    page.set_viewport_size({"width":1520,"height":860})
+    page.evaluate("() => {data.channels=originalChannels; table()}")
     find('[data-sort=uptime]').click()
     cells=find('.local td[data-label="Uptime %"]')
     assert cells.all_inner_texts()==["25%","0%","—"]

@@ -1,4 +1,5 @@
 """Private per-node strategy library and bounded execution through the native journal."""
+import decision_trace as audit
 import hashlib
 import json
 import math
@@ -226,6 +227,7 @@ def preview(db,s,kind,cfg,program,z,now):
                 row["reason"]="Cooling down"
         except ValueError as exc:
             row.update(reason=str(exc),invalid=True)
+    audit.custom_rows(kind,cfg,program,rows,events,now,z)
     return rows,dict(settings=core.fee_config(policy) if kind=="fees" else profile,target=target)
 
 
@@ -239,6 +241,7 @@ def choose(db,s,kind,cfg,rows,now,jobs):
     used=db.execute("SELECT coalesce(sum(reserved),0) FROM strategy_log WHERE node=? AND kind=? AND at>?",
                     (s.owner,kind,now-DAY)).fetchone()[0]
     fee=min(cfg["fee"],cfg["daily"]-used)
+    audit.custom_begin(active,fee,used,cfg["fee"])
     if fee<0:
         return []
     active.sort(key=lambda r:-r["trace"]["priority"])
@@ -257,11 +260,12 @@ def choose(db,s,kind,cfg,rows,now,jobs):
                 checks+=1
                 try:
                     plan=core.plan(s,args,jobs,True)
+                    audit.custom_quote(a,b,amount,plan)
                     if plan["moves"][0]["amount"]==amount*1000:
                         args["estimated_msat"]=plan["fee"]
                         return [args]
                 except ValueError:
-                    pass
+                    audit.custom_quote(a,b,amount)
                 if checks>=10:
                     return []
     return []
@@ -336,6 +340,8 @@ def require_free(db,node,kind):
     if kind=="fees":
         need(not core.fee_batch(db,node).get("active"),"Cancel the running fee batch first.")
         need(not core.fee_profile(db,node)["enabled"],"Turn off Simple Fees first.")
+        import advanced_fees
+        need(not advanced_fees.reserved(db,node),"Turn off Advanced Fees and finish its batch first.")
     else:
         need(not core.queued_rebalance(db,node),"Cancel the queued rebalance first.")
         need(not core.rebalance_profile(db,node).get("next") and ec.settings(db,node)["mode"]!="automatic",
@@ -391,8 +397,10 @@ def handle(m,r,s,jobs,blocked):
             ec.record_forwards(db,node,getattr(s,"forward_history",[]),now)
     if op=="replay":
         return replay(db,s,kind,cfg,program,r.get("channel"),r.get("days"),now)
+    audit.revision("Custom "+kind,cfg,rev)
     rows,explain=preview(db,s,kind,cfg,program,z,now)
     actions=choose(db,s,kind,cfg,rows,now,jobs)
+    audit.custom_end(actions)
     ready=not blocked and not any(k.startswith("warning") for k in s.info) and bool(m.sync and m.sync(s.info))
     terms=[node,kind,rev,cfg,actions]
     digest=hashlib.sha256(json.dumps(terms,sort_keys=True).encode()).hexdigest()

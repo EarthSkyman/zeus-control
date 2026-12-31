@@ -896,10 +896,14 @@ def watch(home, cfg, server):
             try:
                 client = site(cfg, home, False).client
                 client.identity()
+                live=getattr(server,"live",None)
 
                 def observe(e):
                     if stop.is_set():
                         raise ValueError()
+                    if live:
+                        if not live.stream:live.connected(True)
+                        live.observe(e)
                     if e.get("event_type") == "FORWARD" and (
                         "link_fail_event" in e or "forward_fail_event" in e
                     ):
@@ -907,6 +911,7 @@ def watch(home, cfg, server):
 
                 client.call("/v2/router/htlcevents", stream=True, timeout=300, observe=observe)
             except (ValueError, KeyError, TypeError, OSError, sqlite3.Error):
+                if getattr(server,"live",None):server.live.connected(False)
                 stop.wait(10)
 
     threading.Thread(target=collect, daemon=True).start()

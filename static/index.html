@@ -19,7 +19,7 @@
 <div id="rail">
 
 <div class="railTitle">Navigation</div><nav aria-label="Main"><button data-tab="treasury" class="selected"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8V6H5a2 2 0 0 1 0-4h13v4M3 4v14a2 2 0 0 0 2 2h15v-5M21 10h-5a2.5 2.5 0 0 0 0 5h5z"/></svg>Treasury</button><details id="networkNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V5m-6 11 4-4m4 0 4 4M9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></svg>Lightning</summary><button data-tab="channels">Our channels</button><button data-tab="nodes">Available nodes</button><button data-tab="map">Network Map</button><button data-tab="problems">Problems</button></details>
-<details id="automationNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5M13 8l-3 5h4l-3 4"/></svg>Automations</summary><button data-tab="automation">Auto Rebalance</button><button data-tab="autoFees">Auto Fees</button><button data-tab="statistics">Statistics</button></details>
+<details id="automationNav" open><summary><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5M13 8l-3 5h4l-3 4"/></svg>Automations</summary><button data-tab="automation">Auto Rebalance</button><button data-tab="autoFees">Auto Fees</button><button data-tab="fullAuto">Full Auto</button><button data-tab="statistics">Statistics</button></details>
 <button data-tab="records" id="dataNav"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>Data</button>
 <div id="settingsNav">
 <button type="button" id="settingsToggle" aria-expanded="false" aria-controls="settingsLinks">Settings</button>
@@ -38,6 +38,7 @@
 <main class="wrap">
 <div class="heading"><div><h1 id="title">Treasury</h1><p id="subtitle">Loading native wallet and channels…</p></div>
 <div class="refresh"><small id="updated"></small><button id="refresh" title="Refresh now" aria-label="Refresh now">↻</button></div></div>
+<div id="decisionLine"><span id="decisionBrief">Decisions · check collection</span> <button class="small" data-decisions="all">Evidence & availability</button></div>
 <div id="runNotice" role="status" hidden><span>Auto Rebalance in progress · Manual channel changes temporarily unavailable</span><button type="button" class="small" id="viewRun">View progress</button></div>
 <div id="alert" role="status" hidden></div>
 <section id="systemPage" hidden>
@@ -60,6 +61,16 @@
 <button type="button" id="pluginExport">Export settings</button> <label>Restore settings <input id="pluginRestore" type="file" accept=".json"></label></details>
 <p id="pluginNotice" role="status"></p><div id="pluginRows"></div>
 </div>
+<template id="bossSetupTemplate">
+ <details class="bossSetup">
+  <summary>Install CLBOSS v0.17.4 XBT2</summary>
+  <p>Requires local XBT Core Lightning with management enabled. Run as the Zeus user on the same host as CLN. Stop any previous CLBOSS first. LND is unsupported.</p>
+  <p>Paste this command into the node terminal. Setup downloads and verifies the source, builds locally and uses sudo for missing build tools and installation. Internet access is required. Review the system package list before approving.</p>
+  <code>python3 -IBS "$HOME/.local/share/zeus-control/current/install_clboss.py"</code>
+  <button type="button" class="small">Copy install command</button>
+  <p>Installation leaves Full Auto off. In Zeus Advanced, open Automations → Full Auto and click Reload. For rebalancing, install xrebalance v0.4.11+ separately or set Rebalance mode to off. Review spending permissions before activation.</p>
+ </details>
+</template>
 <div class="panel sysCard" id="sysUpdates">
 <div class="sysRow"><div><h2>Software updates</h2><p id="sysInstalled"></p></div><button id="sysCheck" class="solid" disabled>Check GitHub</button></div>
 <p id="sysAvailable" role="status">Reading update status…</p>
@@ -74,6 +85,8 @@
 <button id="sysCancel">Cancel</button>
 </div>
 <p class="sysNote">Checking is optional. Zeus verifies the release signature before installing the dashboard and Setup. Only the dashboard restarts. Node software and the system package stay unchanged.</p>
+<h3>Full Auto · Optional plugin</h3>
+<p id="sysBossInfo"></p><div id="sysBossSetup" hidden></div>
 </div>
 <div class="panel sysCard" id="sysBackups" hidden>
 <h2>Encrypted backups</h2><p id="sysBackupStatus"></p>
@@ -122,7 +135,7 @@
 <p class="sysNote">Saving signs you out on all devices. API keys and the recovery token stay valid. If you forgot your password, reset it in local Setup → Overview.</p>
 </form>
 <div class="panel sysCard" id="sysAbout" hidden>
-<h2>Zeus Control</h2><p id="sysBuild"></p><p id="sysNode"></p>
+<h2>Zeus Control</h2><span class="obsBadge" id="sysPreview" hidden></span><p id="sysBuild"></p><p id="sysNode"></p>
 <a href="https://github.com/EarthSkyman/zeus-control/releases" rel="noopener noreferrer" target="_blank">Release history ↗</a>
 </div>
 <p id="sysMessage" role="alert" hidden></p>
@@ -205,17 +218,58 @@
  </div>
 </section>
 </section>
-<section id="autoFees" hidden>
+<section id="fullAuto" hidden>
  <section class="panel">
-  <div class="kicker"><h3>Market overview</h3><small id="feeStamp"></small></div>
+  <div class="autoHead">
+   <h2><button id="bossFold" aria-expanded="false" aria-controls="bossBody">CLBOSS v0.17.4 <small>by ZmnSCPxj</small></button></h2>
+   <label class="autoSwitch"><input id="bossSwitch" type="checkbox" role="switch" aria-label="CLBOSS" disabled><span id="bossMode">Checking…</span></label>
+  </div>
+  <div id="bossBody" hidden>
+   <p>Maintained by Ken Sedgwick · Core Lightning · XBT build</p>
+   <p>Zeus Safe Mode does not restrict CLBOSS. Automatic channel opening is off by default. CLBOSS manages fees and rebalances independently. Channel closing and swaps have separate settings. Starting it turns off other Zeus automations. They stay off when you stop it.</p>
+   <div id="bossInfo"></div>
+   <div id="bossSetup" hidden></div>
+   <form id="bossForm">
+    <fieldset id="bossEdit" disabled>
+     <div id="bossFields"></div>
+     <h3>Peer exclusions</h3>
+     <p>Check an action to prevent it on all current and future channels with that peer. These settings apply only to CLBOSS.</p>
+     <input class="search" type="search" id="bossSearch" placeholder="Find a peer or channel" aria-label="Find a peer or channel">
+     <div id="bossPeers"></div>
+    </fieldset>
+    <div class="autoActions">
+     <button type="button" id="bossReload">Reload</button>
+     <button type="button" id="bossDefaults">Restore defaults</button>
+     <small id="bossState"></small>
+     <button type="submit" class="primary" id="bossSave" disabled>Save settings</button>
+    </div>
+   </form>
+  </div>
+  <p id="bossMessage" role="status"></p>
+  <div id="bossReview" hidden>
+   <h3>Review activation</h3>
+   <p id="bossSummary"></p>
+   <p><strong id="bossOpeningState"></strong></p>
+   <div id="bossOpeningConsent" hidden>
+    <label class="choice"><input id="bossAllowOpen" type="checkbox" autocomplete="off"> I authorize CLBOSS to spend on-chain funds to open channels without further approval. It can use nearly the entire wallet, including future deposits.</label>
+   </div>
+   <p>CLBOSS can spend funds on enabled actions even with Safe Mode on. It continues when the dashboard closes. A Core Lightning restart ends this session.</p>
+   <button id="bossCancel">Cancel</button> <button class="primary" id="bossStart">Start CLBOSS</button>
+  </div>
+ </section>
+</section>
+<section id="autoFees" hidden>
+ <button class="small decisionLink" data-availability>Availability by amount</button> <button class="small decisionLink" data-decisions="fees">Decision history</button>
+ <section class="panel">
+  <div class="kicker"><h3>Market overview · Simple Fees</h3><small id="feeStamp"></small></div>
   <div class="forwardMetrics" id="feeTotals"></div>
  </section>
  <section class="panel">
   <div class="autoHead">
-   <h2><button id="feesFold" aria-expanded="true" aria-controls="feesBody">Simple Fees</button></h2>
+   <h2><button id="feesFold" aria-expanded="false" aria-controls="feesBody">Simple Fees</button></h2>
    <label class="autoSwitch" id="feeSwitchLabel"><input id="feeSwitch" type="checkbox" role="switch" aria-label="Simple Fees" disabled><span id="feeMode">Off</span></label>
   </div>
-  <div id="feesBody">
+  <div id="feesBody" hidden>
    <form id="feeControls">
     <div class="feesGrid">
      <div>
@@ -260,6 +314,150 @@
    <div class="ecoScroll"><table id="feeTable" aria-label="Simple Fees preview"><thead><tr><th>Channel</th><th>Exclude peer</th><th>Exclude channel</th><th>Capacity · sat</th><th>Base · msat</th><th>Variable · ppm</th><th>Market targets · sat → ppm</th><th>Confidence</th><th>Status</th></tr></thead><tbody id="feeRows"></tbody></table></div>
   </div>
  </section>
+ <section id="afOverview" class="panel" aria-labelledby="afOverviewTitle">
+  <div class="kicker"><h3 id="afOverviewTitle">Market overview · Advanced Fees</h3><small id="afStamp" role="status"></small></div>
+  <div class="forwardMetrics" id="afTotals"></div>
+ </section>
+ <section id="advancedFees" class="panel">
+  <div class="autoHead">
+   <h2><button id="afFold" aria-expanded="false" aria-controls="afBody">Advanced Fees</button></h2>
+   <label class="autoSwitch"><input id="afSwitch" type="checkbox" role="switch" aria-label="Advanced Fees" disabled><span id="afMode">Off</span></label>
+  </div>
+  <div id="afBody" hidden>
+   <details class="afFormula">
+    <summary>Show formula</summary>
+    <p>Outbound = local balance ÷ channel capacity. The midpoint between the two Advanced Fees thresholds is neutral.</p>
+    <p>z = clamp((midpoint − outbound) ÷ half the band width, −1, 1)</p>
+    <p>Progressive target = clamp(central percentile + deviation × sign(z) × |z|<sup>steepness</sup>, 0, 100)</p>
+    <p>Market fit prices each balance separately. Standard interpolation fits the market at 1–15 points, then orders base and ppm separately. One point holds the central fit. Odd counts keep the central fit fixed.</p>
+    <p>Joint fit selects base and ppm together across the whole band. It searches for the lowest mean absolute difference between the target and actual market percentile, giving each qualifying payment size equal weight. One point gives a constant policy. The default is 8 points.</p>
+    <p>Both interpolation methods space points evenly across the percentile range before clipping. They blend neighbouring policies using the signed power above and round both components to whole units. With fixed inputs, neither fee component rises as outbound increases.</p>
+    <p>At each size, competing offers into this peer are weighted by (capacity − payment) ÷ √capacity. A size needs 3 independent sources and 2 effective competitors. At least two sizes must qualify.</p>
+    <p>After fitting and interpolation, Zeus multiplies each component by (1 + adjustment ÷ 100), rounds up to whole msat or ppm and enforces your fee and movement limits.</p>
+    <p>The market percentile ranks the final fee against competing prices. Ties count half. No Payment shows the median rank across qualifying sizes. Selecting a payment shows its own rank.</p>
+    <p>Market fit and standard interpolation price each reference point by minimizing the sum of ((quoted ppm − target ppm) ÷ (1 + target ppm))². P0 uses your minimums. P100 targets 1 ppm above the highest offer.</p>
+   </details>
+   <form id="afControls">
+    <fieldset id="afInputs" disabled>
+     <div class="afGrid">
+      <div>
+       <div class="afPair">
+        <label class="field">Review interval (hours)<input id="afInterval" type="number" min="0" max="2501999792983" step="1" required></label>
+        <label class="field">Review interval (minutes)<input id="afIntervalMinutes" type="number" min="0" max="59" step="1" required></label>
+       </div>
+       <label class="autoSwitch"><input type="checkbox" role="switch" id="afSpeed">Limit adjustment speed</label>
+       <fieldset id="afSteps" hidden disabled>
+        <div class="afPair">
+         <label class="field">Adjustment window (hours)<input id="afWindow" type="number" min="1" max="2501999792983" required></label>
+         <label class="field">Movement per window (%)<input id="afPercent" type="number" min="0" max="9007199254740991" required></label>
+         <label class="field">Minimum base movement (msat)<input id="afBaseStep" type="number" min="0" max="4294967295" required></label>
+         <label class="field">Minimum rate movement (ppm)<input id="afPpmStep" type="number" min="0" max="4294967295" required></label>
+        </div>
+       </fieldset>
+       <label class="autoSwitch"><input id="afCompensate" type="checkbox" role="switch">Compensate for fee limits</label>
+       <label class="field">Central percentile · 0–100<input id="afTarget" type="number" min="0" max="100" step="any" required></label>
+       <div class="afPair">
+        <label class="field">Minimum ppm<input id="afFloor" type="number" min="0" max="4294967295" required></label>
+        <label class="field">Maximum ppm<input id="afCeiling" type="number" min="0" max="4294967295" required></label>
+        <label class="field afAdjustment">PPM discount / premium (%)<input id="afPpmAdjustment" type="number" min="-100" max="4294967295" step="any" required></label>
+        <label class="field">Minimum base (msat)<input id="afLow" type="number" min="0" max="4294967295" required></label>
+        <label class="field">Maximum base (msat)<input id="afHigh" type="number" min="0" max="4294967295" required></label>
+        <label class="field afAdjustment">Base discount / premium (%)<input id="afBaseAdjustment" type="number" min="-100" max="4294967295" step="any" required></label>
+        <small class="afAdjustment">Use a negative percentage for a discount, positive for a premium or 0 for no change. Fees round up within your limits.</small>
+       </div>
+      </div>
+      <div class="afSavedPolicy">
+       <h3>Saved policy</h3><div id="afSaved"></div>
+       <button type="button" id="afForce" disabled>Force fees now</button>
+       <button type="button" id="afCancel" hidden>Cancel remaining</button>
+       <small id="afProgress" role="status"></small>
+      </div>
+     </div>
+     <div class="afPricing">
+      <div class="afModels">
+       <label>Model <select id="afModel"><option value="3">Zeus 3</option><option value="9">Zeus 9</option></select></label>
+       <label class="autoSwitch"><input id="afProgressive" type="checkbox" role="switch">Progressive Fees</label>
+      </div>
+      <small id="afSizes"></small>
+      <fieldset id="afCurveSettings" hidden disabled>
+       <div class="afCurveFields">
+        <label class="field">Pricing curve<select id="afInterpolation" aria-describedby="afCurveHelp">
+         <option value="0">Market fit (original)</option>
+         <option value="joint">Joint fit</option>
+         <optgroup label="Standard interpolation">
+          <option value="1">1 point · fixed center</option>
+          <option value="2">2-point interpolation</option>
+          <option value="3">3-point interpolation</option>
+          <option value="4">4-point interpolation</option>
+          <option value="5">5-point interpolation</option>
+          <option value="6">6-point interpolation</option>
+          <option value="7">7-point interpolation</option>
+          <option value="8">8-point interpolation</option>
+          <option value="9">9-point interpolation</option>
+          <option value="10">10-point interpolation</option>
+          <option value="11">11-point interpolation</option>
+          <option value="12">12-point interpolation</option>
+          <option value="13">13-point interpolation</option>
+          <option value="14">14-point interpolation</option>
+          <option value="15">15-point interpolation</option>
+         </optgroup>
+        </select></label>
+        <label class="field" id="afJointField" hidden>Joint fit points<select id="afJointPoints" aria-describedby="afCurveHelp"></select></label>
+        <label class="field">Maximum deviation (± percentile points)<input id="afDeviation" type="number" min="0" max="100" step="any" required></label>
+        <label class="field">Steepness<input id="afSteepness" type="number" min="0" step="any" required></label>
+       </div>
+       <small id="afCurveHelp"></small>
+       <div class="afPresets" aria-label="Steepness presets">
+        <button type="button" data-power="0.5">Sensitive · 0.5</button>
+        <button type="button" data-power="1">Linear · 1</button>
+        <button type="button" data-power="2">Quadratic · 2</button>
+        <button type="button" data-power="4">Quartic · 4</button>
+       </div>
+       <div class="afPair">
+        <label class="field">Lower threshold (% outbound)<input id="afLowerBand" type="number" min="0" max="99" step="1" required></label>
+        <label class="field">Upper threshold (% outbound)<input id="afUpperBand" type="number" min="1" max="100" step="1" required></label>
+       </div>
+       <div id="afBand" aria-live="polite"></div>
+      </fieldset>
+     </div>
+    </fieldset>
+    <div class="autoActions"><button type="submit" id="afPreview" disabled>Preview fees</button><button type="button" id="afReset">Discard edits</button><small id="afMessage" role="status"></small><button type="button" id="afSave" class="solid" disabled>Save changes</button></div>
+   </form>
+   <div id="afSummary" class="kicker"></div>
+   <section id="afGraph" hidden>
+    <div class="afGraphHead">
+     <h3>Channel pricing</h3>
+     <button id="afClose" class="small">Close graph</button>
+    </div>
+    <div class="afGraphTools">
+     <label class="field">Channel<select id="afChannel"></select></label>
+     <label class="field">Metric<select id="afMetric">
+      <option value="policy">Percentile + fees</option>
+      <option value="rates">Base + ppm</option>
+      <option value="rank">Market percentile</option>
+      <option value="target">Target percentile</option>
+      <option value="base">Base (msat)</option>
+      <option value="ppm">Variable (ppm)</option>
+      <option value="fee" id="afFeeMetric" disabled>Fee (sat)</option>
+      <option value="realPpm" id="afRealPpmMetric" disabled>Real PPM</option>
+     </select></label>
+     <label class="field">Payment (sat)<select id="afAmount"><option value="">No Payment</option></select></label>
+    </div>
+    <div id="afAnchors" hidden></div>
+    <div id="afValues" aria-live="polite"></div>
+    <div id="afPlot" tabindex="0" role="slider" aria-label="Preview outbound liquidity" aria-valuemin="0" aria-valuemax="100"></div>
+    <div class="afLegend"><span id="afCurrent"></span><span id="afLimits"></span><span>Outbound liquidity (%)</span></div>
+    <small id="afRankNote"></small>
+    <div id="afReversals" hidden></div>
+   </section>
+   <div class="ecoScroll">
+    <table id="afTable" aria-label="Advanced Fees preview"><thead><tr>
+     <th>Channel</th><th>Outbound</th><th>Target percentile</th><th>Base · msat</th><th>Variable · ppm</th><th>Market targets</th><th>Confidence</th><th>Capacity · sat</th><th>Exclude peer</th><th>Exclude channel</th><th>Status</th>
+    </tr></thead><tbody id="afRows"></tbody></table>
+   </div>
+   <small>Exclusions save immediately and apply only to Advanced Fees. Zero base with zero ppm stays protected.</small>
+  </div>
+ </section>
 </section>
 <section id="records" hidden>
  <div class="recordTools">
@@ -267,9 +465,230 @@
   <button id="rebalanceTab" aria-pressed="false">Successful rebalance history</button>
   <button id="failureTab" aria-pressed="false">Failures</button>
   <button id="archiveTab" aria-pressed="false">Snapshots</button>
+  <button id="obsTab" aria-pressed="false">Observability</button>
   <label class="period">Period <select id="recordDays"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="180" selected>Last 180 days</option></select></label>
  </div>
- <div class="panel">
+ <div class="panel" id="obsPanel" hidden>
+  <div class="obsHead"><h2>Observability storage</h2><button id="obsCollapse" class="small">Collapse all</button></div>
+  <section id="obsStorage" aria-label="Observation database usage">
+   <div id="storageSummary">Checking storage…</div>
+   <div id="storageMeter" role="meter" aria-label="Storage limit used" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+   <p id="storageWarning" role="status" hidden></p>
+   <div id="storageControls" class="recordTools" hidden>
+    <label>Limit (MiB) <input id="liveBudget" type="number" min="16" max="1048576" step="1" value="1024" required></label>
+    <button id="liveSave" class="small" hidden>Save limit</button>
+    <span id="storageNotice" role="status"></span>
+   </div>
+   <p>Includes the shared observation database and its working files. The Zeus operation journal and CLBOSS database are separate. Used space excludes reusable database pages. Lowering the limit can expire older diagnostics.</p>
+   <details>
+    <summary>What rolls over or pauses at 85%?</summary>
+    <p>Forwarding attempts, fee records and channel liquidity stay protected from size-based cleanup. Simple and Advanced Fees keep detailed calculations for verified updates and a summary of each review. Fee and route previews are not saved. Route searches keep counts and rejection reasons. Job updates preserve attempts, routes and outcomes with lossless compression.</p>
+    <p>Every 10 minutes during live recording, Zeus trims the oldest diagnostic records. Search summaries and older previews can use 2% of the limit, older route candidates 8% and peer pings 3%, measured by record content. These allowances halve at 80% usage and drop to one eighth at 85%.</p>
+    <p>At 85%, Zeus stops saving new route diagnostics and reserves the remaining space from history imports. Market and reliability snapshots pause at 85% usage or below 640 MiB of free disk space. This includes graph policies, peer and node details, network events, routing estimates learned by the node and on-chain transaction details. Checks resume automatically when space allows. Missed snapshots leave gaps.</p>
+    <p>Forwarding and decision recording continue until the shared budget has 4 MiB or less remaining or disk space falls below 512 MiB. The 180-day expiry still applies. Increase the limit before recording stops to avoid gaps.</p>
+   </details>
+   <details id="storageBreakdown">
+    <summary>Storage by data type</summary>
+    <div class="recordTools"><button class="small" id="storageScan">Refresh breakdown</button><span id="storageAt" role="status"></span></div>
+    <p>Each percentage is a share of the total at scan time. Expand a category to see what it includes. Indexes and working space count once.</p>
+    <div id="storageRows"></div>
+   </details>
+  </section>
+  <h2 class="obsGroup">Collection</h2>
+  <details class="obsRow" id="healthRow">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span id="healthTitle">Collection health</span><small id="healthSummary">Checking…</small></summary>
+   <div class="obsBody">
+   <div class="recordTools"><button class="small" id="healthRefresh">Refresh health</button><button class="solid" id="healthAction" hidden></button></div>
+  <p id="healthStatus" role="status"></p>
+  <p class="feeNote">Optional local checks every 60 seconds, even with your browser closed. Zeus checks the linked node and stores timestamps, height, sync, duration, gaps and error categories in a private database. Rolling target 180 days. No payment data. Disk usage grows with observations. Storage forecast needs more evidence.</p>
+  <div id="healthInfo"></div>
+  <p class="feeNote">Stale after 90 seconds without successful contact. Health does not measure forwarding or liquidity coverage. Pausing affects only this monitor. Existing collection and automation continue.</p>
+   </div>
+  </details>
+  <details class="obsRow" id="liveRow">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-6m5 6V7m6 13V4m5 16v-9"/></svg><span id="liveTitle">Live observations</span><small id="liveSummary">Checking…</small></summary>
+   <div class="obsBody">
+   <section id="liveSection">
+   <div class="recordTools"><button class="small" id="liveRefresh">Refresh observations</button><button class="solid" id="liveAction" hidden></button></div>
+   <p class="feeNote">Optional local recording of sensitive forwarding metadata, channel identifiers, balances and policies. Rolling target 180 days from activation. Start or pause these feeds together. Health and automation stay independent.</p>
+   <p id="liveStatus" role="status"></p>
+   <p class="feeNote">Pauses exclude new receipts and leave a gap.</p>
+   <div id="liveFeeds"></div>
+   <h3>Recent parts</h3>
+   <p class="feeNote">Earned fees come from settlements. Failed attempts earn nothing. Core Lightning also reports offered fees when available. On Core Lightning, Zeus samples local channels about every 5 seconds and links new attempts to readings before and after receipt. Inspect a row for liquidity and timing. A dash means no value was captured or applicable.</p>
+   <p class="feeNote">Raw activity may include tests and owner traffic. Parts can be retries or belong to one payment. Failures do not establish lost demand. Pre-event evidence requires a matching funding generation, no gaps and ordered samples within 90 seconds. Payer knowledge is unknown.</p>
+   <div id="liveParts"></div><div id="liveDetail"></div>
+   <h3>Channels and policies</h3>
+   <p class="feeNote">Amounts in msat. Changes are bounded by observations. Effective time and closure cause may be unknown. Refresh triggered by activity provides post-event evidence.</p>
+   <div id="liveChannels"></div>
+   <button class="small" data-liquidity>View liquidity</button>
+  </section>
+   </div>
+  </details>
+  <details class="obsRow" id="decisionRow">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v12q0 3 3 3h10m-4-4 4 4-4 4M5 11h10q4 0 4-4V3m-4 4 4-4 4 4"/></svg><span id="decisionTitle">Decisions &amp; own activity</span><small id="decisionSummary">Checking…</small></summary>
+   <div class="obsBody">
+   <section id="decisions" aria-labelledby="decisionTitle">
+   <div class="recordTools">
+    <button class="small" data-liquidity>View liquidity</button><button class="small" id="decisionRefresh">Refresh</button><button id="decisionConsent" disabled>Review collection</button>
+   </div>
+   <p class="feeNote">Optional local records of fee inputs, channel balances, routes, job outcomes and private payments. Uses the shared live budget for up to 180 days. Pausing live observations also pauses capture. No policy changes.</p>
+   <button class="small" id="deleteForecastArchive" hidden>Delete archived forecasts</button>
+   <p role="status" id="decisionStatus"></p>
+   <div id="decisionCoverage"></div>
+   <div class="recordTools">
+    <label>History <select id="decisionFilter"><option value="all">All events</option><option value="fees">Fees</option><option value="rebalance">Rebalance</option><option value="jobs">Jobs</option><option value="settings">Settings &amp; skips</option></select></label>
+    <label>Quote amount · sat <input id="decisionAmount" type="number" step="1" min="1" value="10000"></label>
+    <button class="small" id="decisionApply">Inspect</button>
+   </div>
+   <div id="decisionRows"></div>
+   <button id="olderDecisions" class="small" hidden>Earlier events</button>
+   <div id="decisionSources"></div>
+  </section>
+   </div>
+  </details>
+  <details class="obsRow" id="marketRow">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M6 15l4-5 4 2 6-7m-5 0h5v5"/></svg><span id="marketTitle">Market &amp; reliability</span><small id="marketSummary">Checking…</small></summary>
+   <div class="obsBody">
+   <section id="marketPanel" aria-labelledby="marketTitle">
+   <div class="recordTools"><button class="small" id="marketRefresh">Refresh</button><button id="marketConsent" disabled>Review market collection</button></div>
+   <p class="feeNote">Optional local history of directed policies, peer events, learned estimates and transaction links. Shares the live observation budget. No strategy changes or extra pings.</p>
+   <p role="status" id="marketStatus"></p>
+   <div id="marketMetrics"></div>
+   <div id="marketDataTools"><div class="recordTools" id="evidenceTools"><label>Evidence through UTC<input id="marketAt" type="datetime-local" step="1"></label>
+    <button id="marketInspect">Inspect</button><button id="marketNow" class="small">Latest</button></div></div>
+   <p class="feeNote" id="marketCutoff"></p>
+   <details class="historyRow" id="replayRow">
+    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8m6-10 5 4-5 4z"/></svg><span id="replayTitle">Refill replay</span><small role="status" id="replaySummary">Checking…</small></summary>
+    <div class="obsBody">
+  <p id="replayCutoff" role="status"></p>
+  <div id="waiting"><h3>What forwarding income was at risk if we had waited?</h3>
+    <p id="waitingResult"></p><div id="waitingFacts"></div>
+    <small>One refill at a time. A dependency in replay cannot prove lost income.</small>
+   </div>
+
+  <p class="feeNote">Replay holds the observed route fixed. Exposure does not establish incremental profit.</p>
+  <button class="small" data-source="decision">Recorded decisions</button>
+    </div>
+   </details>
+   <div id="marketEvidence"></div>
+   <div class="recordTools"><button class="small" id="marketBack">Previous directions</button><button class="small" id="marketNext">Next directions</button></div>
+  </section>
+   </div>
+  </details>
+  <h2 class="obsGroup">History &amp; annotations</h2>
+  <details class="obsRow" id="liquidityRow">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18l-4-4m4 14H3l4 4"/></svg><span>Liquidity history</span><small>Directional flow &amp; availability</small></summary>
+   <div class="obsBody" id="availability">
+   <div class="liquidityBar">
+    <label>Period<select id="avPeriod"><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="">Custom UTC</option></select></label>
+    <label>Analysis filter<select id="avFilter"><option value="all">Gross · all evidence</option><option value="tests">Remove tests</option><option value="owned">Remove adjacent owned</option><option value="excluded">Remove marked exclusions</option></select></label>
+    <button class="solid" id="avRun">Inspect interval</button>
+    <button class="small" data-collapse="availability">Collapse all</button>
+   </div>
+   <div class="avFields" id="avDates" hidden><label>Start UTC<input type="datetime-local" step="1" id="avFrom"></label><label>End UTC · exclusive<input type="datetime-local" step="1" id="avTo"></label></div>
+   <details class="historyRow" id="flowRow">
+    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18l-4-4m4 14H3l4 4"/></svg><span id="flowTitle">Directional flow</span><small role="status" id="flowSummary">Checking…</small></summary>
+    <div class="obsBody">
+     <small>All sizes · all local peers by default · independent of Routed transactions exclusions</small>
+     <div id="flowPanel"></div>
+    </div>
+   </details>
+   <details class="historyRow" id="avRow">
+    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5m0 14h18M7 15v-4m5 4V6m5 9V9"/></svg><span id="avTitle">Availability by amount</span><small role="status" id="avSummary">Checking…</small></summary>
+    <div class="obsBody">
+   <p class="feeNote">Could we serve this amount locally? Review the first constraint, recovery and recorded earnings. Remote routes and unobserved demand remain unknown.</p>
+   <div class="avFields">
+    <label>Channel generation<select id="avChannel"><option value="">First observed</option></select></label>
+    <label>Channel role<select id="avSide"><option value="out">Outgoing</option><option value="in">Incoming</option></select></label>
+    <label>Opposite channel<select id="avOther"><option value="">All counterparts</option></select></label>
+    <label>Outgoing amount · msat<input inputmode="numeric" id="avAmount" list="avSizes" value="10000000"></label>
+    <datalist id="avSizes"></datalist>
+   </div>
+     <div class="recordTools"><button class="small" id="avExport" disabled>Aggregate report ↓</button><small id="avStatus" role="status"></small></div>
+     <div id="avResult"></div>
+    </div>
+   </details>
+   <details class="historyRow" id="orderRow">
+    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18m0 4v5l4 2"/></svg><span id="orderTitle">Waiting comparison</span><small role="status" id="orderSummary">Checking…</small></summary>
+    <div class="obsBody">
+     <div class="recordTools"><button class="small" data-inspector>Edit channel or amount</button><small id="orderSelection"></small></div>
+   <div class="avFields" id="econFields">
+    <label>Waiting comparison · attempt sizes<select id="econMode"><option value="exact">Exact threshold</option><option value="band">Inclusive size band</option></select></label>
+    <label id="econMin" hidden>Minimum · msat<input inputmode="numeric" id="econLow"></label>
+    <label id="econMax" hidden>Maximum · msat<input inputmode="numeric" id="econHigh"></label>
+   </div>
+     <div id="orderResult"></div>
+    </div>
+   </details>
+   <details class="historyRow" id="proofRow">
+    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4"/></svg><span id="proofTitle">Evidence &amp; reconciliation</span><small role="status" id="proofSummary">Checking…</small></summary>
+    <div class="obsBody">
+     <div class="recordTools"><button class="small" data-source="avNotes">Annotations</button><button class="small" data-source="live">Source records</button></div>
+   <div class="recordTools" id="avPages" hidden><button class="small" id="avPrev">Previous</button><small id="avPage"></small><button class="small" id="avNext">Next</button></div>
+     <div id="proofResult"></div>
+    </div>
+   </details>
+   </div>
+  </details>
+  <details class="obsRow" id="inventoryRow">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v4H3zM5 9v11h14V9M10 13h4"/></svg><span id="inventoryTitle">History inventory</span><small id="inventorySummary">Not scanned</small></summary>
+   <div class="obsBody">
+   <div class="recordTools">  <label class="period">Period <select id="obsDays"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="180" selected>Last 180 days</option></select></label><button class="solid" id="obsRefresh">Refresh inventory</button></div>
+  <span class="obsBadge" id="obsPreview" hidden></span>
+  <p id="obsStatus" role="status"></p>
+  <div id="obsResults"></div>
+   </div>
+  </details>
+  <details class="obsRow" id="recoveryRow">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></svg><span id="recoveryTitle">History recovery</span><small id="recoverySummary">Checking…</small></summary>
+   <div class="obsBody">
+   <section id="histRecovery">
+
+   <p class="feeNote">Preview retained records on this node. Import stores sensitive evidence locally for up to 180 days from event time. It never changes accounting or live counters. A pause excludes affected records. Earlier gaps and missing sources remain uncertain.</p>
+   <div class="recordTools">
+    <label>From UTC (inclusive) <input id="histFrom" type="datetime-local" step="1"></label>
+    <label>Until UTC (exclusive) <input id="histUntil" type="datetime-local" step="1"></label>
+    <button id="histReset" class="small">Last 180 days</button>
+   </div>
+   <div class="recordTools">
+    <label><input type="checkbox" value="forwards" checked> Forward parts</label>
+    <label><input type="checkbox" value="attempts" checked> Rebalance attempts</label>
+    <label><input type="checkbox" value="support" checked> Supporting evidence</label>
+   </div>
+   <div class="recordTools">
+    <button id="histPreview" class="solid">Preview recovery</button>
+    <button id="histImport" hidden>Import reviewed history</button>
+    <button id="histStop" hidden>Stop after batch</button>
+    <button id="histResume" hidden>Resume reviewed import</button>
+   </div>
+   <p id="histState" role="status"></p><div id="histResults"></div>
+  </section>
+   </div>
+  </details>
+  <details class="obsRow" id="avNotes">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16 16 4q2-2 4 0t0 4L8 20l-5 1zM14 6l4 4"/></svg><span id="avNotesTitle">Other nodes I own &amp; annotations</span><small id="avNotesSummary">Local edits</small></summary>
+   <div class="obsBody">
+   <div class="recordTools"><button class="small" data-liquidity>Liquidity</button><button class="small" id="noteLoad">Load annotation context</button></div>
+    <p id="noteTarget"></p><p id="noteStatus" role="status"></p>
+    <p>Private analysis only. Exclusions imply no ownership. Adjacent peers and visits on our own routes cannot identify third-party origin.</p>
+    <div class="avFields">
+     <label>Applies to<select id="avKind"><option value="owner">Other nodes I own</option><option value="channel">Selected channel</option><option value="job">Recorded job</option></select></label>
+     <label id="avOwnerLabel">Public node ID<input id="avOwner" autocomplete="off" maxlength="66"></label>
+     <label id="avJobLabel" hidden>Job on this page<select id="avJob"></select></label>
+     <label>Effective from UTC<input type="datetime-local" step="1" id="avStart"></label>
+     <label>Until UTC · exclusive<input type="datetime-local" step="1" id="avEnd"></label>
+     <label>Origin<select id="avOrigin"><option>unknown</option><option>manual</option><option>external controller</option><option>dashboard</option></select></label>
+     <label>Purpose<select id="avPurpose"><option>unknown</option><option>test</option><option>operating</option></select></label>
+     <label>Confidence<select id="avConfidence"><option>unknown</option><option>estimated</option><option>confirmed</option></select></label>
+    </div>
+    <div class="recordTools"><label><input id="avExclude" type="checkbox"> Mark excluded</label><button class="small" id="avSave" disabled>Save local annotation</button></div>
+    <div id="avHistory"></div>
+   </div>
+  </details>
+ </div>
+ <div class="panel" id="recordPanel">
+
   <div id="failureTools" class="recordTools" hidden><label>Activity <select id="failureKind"><option value="failures">Failed forwards</option><option value="failed_rebalance">Failed rebalance attempts</option></select></label></div>
   <div id="archiveTools" class="recordTools" hidden>
    <label>Series <select id="recordSeries"><option value="prices">Peer and channel fees</option><option value="network">Network benchmark</option><option value="balances">Channel liquidity</option><option value="forecasts">Advanced forecasts</option><option value="maps">Network maps</option></select></label>
@@ -295,6 +714,10 @@
    </div>
    <div class="historyDates"><small id="historyStart"></small><small id="historyMidDate"></small><small id="historyEnd"></small></div>
    <p class="feeNote" id="historyHelp"></p>
+   <details id="historyBreakdown" hidden>
+    <summary></summary>
+    <div role="status"></div>
+   </details>
   </section>
   <section id="dataExclusions" hidden>
    <h3>Data exclusions</h3>
@@ -311,6 +734,7 @@
  </div>
 </section>
 <section id="market" hidden>
+ <button class="small decisionLink" data-availability>Availability by amount</button> <button class="small decisionLink" data-decisions="all">Decision history</button>
 <section class="panel">
 <div class="kicker marketTools"><h3>Statistics filters</h3>
 <label>Period <select id="marketDays"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="180">Last 180 days</option></select></label>
@@ -320,7 +744,9 @@
 </section>
 <div id="marketGroups"></div>
 </section>
+<div class="panel" id="bossLock" hidden>Full Auto has control. Stop it before running other automations. <button id="bossOpen" class="small">View Full Auto</button></div>
 <section id="automation" hidden>
+ <button class="small decisionLink" data-availability>Availability by amount</button> <button class="small decisionLink" data-decisions="rebalance">Decision history</button>
 <section id="liveRun" class="panel" hidden aria-label="Live rebalance progress">
 <div class="kicker"><h3 id="liveMode"></h3><span id="runClock"></span></div>
 <div class="forwardMetrics" id="runMetrics"></div>
@@ -353,6 +779,19 @@
 <div class="runOnce"><button type="button" id="forceRebalance" disabled>Force rebalance now</button>
 <small id="forceRebalanceNote" role="status"></small></div>
 <p id="lastCheck"></p><div id="autoFields"></div>
+<section id="rbPeers" aria-labelledby="rbPeerTitle">
+<div class="rbTools"><h3 id="rbPeerTitle">Peer exclusions</h3><span id="rbPeerCount"></span></div>
+<p>Save settings to exclude peers from scheduled and one-time Simple rebalances, including intermediate hops. This covers all current and future channels with each peer.</p>
+<div class="rbTools"><input id="rbSearch" type="search" aria-label="Search rebalance peers" placeholder="Search alias, key or channel">
+<label><input type="checkbox" id="rbOnly"> Excluded only</label></div>
+<div class="ecoScroll"><table id="rbTable" aria-label="Simple rebalance peer exclusions">
+<thead><tr><th><button type="button" data-key="alias">Channel</button></th>
+<th><button type="button" data-key="excluded">Exclude peer</button></th>
+<th><button type="button" data-key="uptime">Uptime %</button></th>
+<th><button type="button" data-key="capacity" id="rbCapacity">Capacity</button></th>
+<th><button type="button" data-key="settled">Settled</button> / <button type="button" data-key="attempts">Attempts</button></th>
+<th><button type="button" data-key="volume" id="rbVolume">Forwarded</button></th></tr></thead>
+<tbody id="rbPeerRows"></tbody></table></div></section>
 <div class="autoActions"><small id="saveNote" role="status"></small><button type="submit" class="solid" id="saveProfile">Save settings</button></div>
 </div></form>
 <details class="panel" id="economic">

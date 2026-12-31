@@ -344,7 +344,9 @@ def dashboard(home, cfg, request):
     ready = managed and trusted()
     backup = managed and vault.POLICY.is_file()
     if action == "status":
+        import full_auto
         return dict(version=control.VERSION, managed=managed, trusted=ready,
+                    clbossInstalled=full_auto.installed(),
                     backup=backup, latest=_record("latest.json") if managed else {},
                     progress=_record("dashboard-update.json") if managed else {})
     need(managed, "Open Setup on the host that runs this dashboard.")

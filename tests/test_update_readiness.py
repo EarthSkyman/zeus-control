@@ -36,6 +36,24 @@ class Review(unittest.TestCase):
     def review(self):
         return readiness.review(self.home, dict(node="Z"), self.m, "0.6.2-beta", "release-first")
 
+    def test_retired_writer_must_release_and_finish_before_upgrade(self):
+        self.db.execute("CREATE TABLE automatic_control(node TEXT PRIMARY KEY,body TEXT)")
+        self.j.update(status="settled", controller={"revision": 7})
+        for owned, status in ((["fees"], "settled"), ([], "pending"), ([], "review")):
+            self.db.execute("INSERT OR REPLACE INTO automatic_control VALUES ('Z',?)",
+                            (json.dumps(dict(owned=owned,paused=True)),))
+            self.j.update(status=status)
+            self.save()
+            with self.assertRaises(ValueError):
+                readiness.check_previous_installation(self.home)
+            with self.assertRaises(ValueError):
+                readiness.require(self.review())
+        self.j.update(status="settled")
+        self.save()
+        readiness.check_previous_installation(self.home)
+        readiness.require(self.review())
+        self.assertEqual(json.loads(self.db.execute("SELECT body FROM jobs").fetchone()[0]), self.j)
+
     def test_cln_warning_bound_to_exact_review(self):
         r = self.review()
         self.assertIn("peer", r["warnings"][0])

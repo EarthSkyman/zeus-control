@@ -1,17 +1,17 @@
-# Zeus Control 1.3.0 · Linux setup (CLN + LND)
+# Zeus Control 1.4.0 · Linux setup (CLN + LND)
 
-Zeus Control 1.3.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control 1.4.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 Zeus Control targets Debian 13, Ubuntu 24.04 or 26.04 LTS and Fedora 44 on x86-64 or ARM64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
 
 ## Start
 
-One version covers both backends. Check `uname -m` and `/etc/os-release`. For a new installation, use the matching file from the [1.3.0 installer release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.3.0). Existing 1.0.0 installations can use the [dashboard updater](#updates-and-trust).
+One version covers both backends. Check `uname -m` and `/etc/os-release`. For a new installation, use the matching file from the [1.4.0 installer release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0). Existing 1.0.0 installations can use the [dashboard updater](#updates-and-trust).
 
 | System | x86_64 | aarch64 |
 |---|---|---|
-| Debian 13, Ubuntu 24.04 or 26.04 | `zeus-control_1.3.0_amd64.deb` | `zeus-control_1.3.0_arm64.deb` |
-| Fedora 44 | `zeus-control-1.3.0-1.x86_64.rpm` | `zeus-control-1.3.0-1.aarch64.rpm` |
+| Debian 13, Ubuntu 24.04 or 26.04 | `zeus-control_1.4.0_amd64.deb` | `zeus-control_1.4.0_arm64.deb` |
+| Fedora 44 | `zeus-control-1.4.0-1.x86_64.rpm` | `zeus-control-1.4.0-1.aarch64.rpm` |
 
 1. Verify the package's detached signature against the independently trusted [release key](#verification-and-rollback). From its directory run `sudo apt install ./FILENAME.deb` on Debian or Ubuntu, or `sudo dnf install ./FILENAME.rpm` on Fedora. Substitute the exact filename above. Leave dependency and SELinux checks enabled. Installing the package alone does not create a wallet.
 2. Launch **Zeus Control** from the desktop as the operator. Alternatively run `zeus-setup`. On a headless server use `zeus-setup --no-browser` and forward loopback ports 8791 and 8790 over SSH. Open the printed private URL only in a trusted browser. Never publish either port or share the URL.
@@ -20,7 +20,7 @@ One version covers both backends. Check `uname -m` and `/etc/os-release`. For a 
 
 ### Installer and application versions
 
-The package version identifies the system launcher, service units, dependencies, native binaries and offline application. It can stay at 1.3.0 across application patches. The dashboard and Setup share the active application version for each Linux account.
+The package version identifies the system launcher, service units, dependencies, native binaries and offline application. It can stay at 1.4.0 across application patches. The dashboard and Setup share the active application version for each Linux account.
 
 On first dashboard installation the final checkbox defaults to checking GitHub for a newer stable 1.3.x patch. This contacts GitHub and may disclose your IP address. Uncheck the update option to install the bundled application offline. New node provisioning may still require network access. Setup uses the bundled application if discovery is unreachable or no compatible patch is found. If a selected download or its verification fails, installation stops. Retry or explicitly select the offline option. Reopen Setup to see the active version under Updates.
 
@@ -105,14 +105,14 @@ The updater runs under the same Linux account in a separate user service. It ver
 
 **System → Backups** checks a configured encrypted archive against the current recovery material or creates a new encrypted copy after confirmation. A checksum check cannot replace a recovery drill. Use local Setup for initial configuration and offline recovery. **About Zeus** lists the dashboard version and node identity.
 
-### Desktop or SSH upgrade from 1.2.0, 1.1.0, 1.0.0 or Beta 5 through 6.2
+### Desktop or SSH upgrade from 1.3.0, 1.2.0, 1.1.0, 1.0.0 or Beta 5 through 6.2
 
 1. You can stay on your current version. Daily notifications start off and only check for releases. Verify your recovery kit, back up dashboard state with the dashboard stopped, disable both rebalance schedules and clear queued and pending work before updating. Keep CLN or LND and the chain backend online.
-2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.3.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
+2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.4.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
 3. Refresh the dashboard and verify the node ID, settings, history and backup status before re-enabling schedules. If the check fails, keep automation off and inspect the error. Never erase pending work to get past a check.
 4. The running setup session still serves its original code. Exit that process or wait for its 30-minute session to end. Open **Zeus Control** from the desktop again. Over SSH run `~/.local/share/zeus-control/zeus-setup --no-browser` with the same tunnel. Use this path if a custom desktop entry overrides the shortcut. Keep session links private.
 
-The signed release changes the dashboard and setup wizard together for this login. The system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the matching 1.3.0 system package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
+The signed release changes the dashboard and setup wizard together for this login. The system command at `/usr/bin/zeus-setup`, system timers and packaged binaries stay at their installed version. Use the matching 1.4.0 system package for initial setup of additional accounts needing configurable ports, new system units or dependencies. Existing services keep their current node software. Source-only installations use the [source update](README.md#source-upgrade).
 
 ### When the dashboard cannot load the node
 
@@ -130,7 +130,7 @@ Check the node identity and the connection to the chain backend. Open **Updates*
 
 ### Review an update with unresolved operations
 
-1.3.0 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause active schedules** stops future runs and refreshes the review. This also cancels queued one-time rebalances and remaining manual fee changes. Cancel unsent splice groups separately. You can pause while reviewing a blocker. Submitted work still needs verification. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
+1.4.0 lists pending operations, disconnected channels and running schedules. An offline peer alone does not block installation. **Pause active schedules** stops future runs and refreshes the review. This also cancels queued one-time rebalances and remaining manual fee changes. Cancel unsent splice groups separately. You can pause while reviewing a blocker. Submitted work still needs verification. Installation requires separate confirmation. Schedules stay off even if you cancel. Wait for active commands and cancel unsent groups from the dashboard. Unverified work and incompatible journal formats cannot be overridden.
 
 For an expired self-payment with a matching outgoing HTLC or a confirmed splice awaiting lock-in, Zeus may offer **Install anyway**. Check the node ID and operations, acknowledge the risk and confirm the restart. The dashboard briefly stops monitoring. Payments can still settle or fail and channels can go on chain. Keep the node and chain backend online. The journal and existing transaction guards remain in place. Check **Problems** after the restart. Never retry a pending payment. A changed operation requires a fresh review. Manual rollback still requires all work to clear.
 
@@ -141,13 +141,13 @@ Managed nodes use the bundled chain client. For external nodes, the dashboard ac
 
 ### Optional migration utility
 
-The 1.3.0 migration utility supports 1.2.0, 1.1.0, 1.0.0 and Beta 5 through 6.2. Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-1.3.0.sh`, `zeus-control-1.3.0.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
+The 1.4.0 migration utility supports 1.3.0, 1.2.0, 1.1.0, 1.0.0 and Beta 5 through 6.2. Beta 5 and 6 block pending jobs. Later versions support review for some pending operations. To use the new review directly, close setup, verify recovery material and download the four release files into a private directory on the dashboard machine. Get `migrate-1.4.0.sh`, `zeus-control-1.4.0.tar.gz` and their two matching `.sig` files. Use the existing dashboard account. Verify the utility with your previously trusted release key before running it.
 
 ```sh
 key=/usr/lib/zeus-control/release.pem
 if [ -e /etc/zeus-control/release.pem ]; then key=/etc/zeus-control/release.pem; fi
-openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-1.3.0.sh -sigfile migrate-1.3.0.sh.sig &&
-sh ./migrate-1.3.0.sh
+openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in migrate-1.4.0.sh -sigfile migrate-1.4.0.sh.sig &&
+sh ./migrate-1.4.0.sh
 ```
 
 For SSH append `--no-browser --port 8891` to the final command and forward that loopback port to your PC. Keep the current dashboard port unchanged. The utility checks the signed archive before opening a temporary update-only wizard. Review the correct node and choose whether to install. Close the temporary setup when done. After 30 minutes reopen setup with a fresh private link. Never share that link. This does not upgrade the system package or node software.
@@ -239,6 +239,10 @@ History depends on retained node and local records. The seven-day Simple executi
 ### Data charts and sorting
 
 Select a period above the table or enter 1–180 days below it. Choose an interval from 1 hour to 1 week and a metric. The network benchmark chart uses one payment size at a time. Hover, tap or focus the chart and use the arrow keys to inspect intervals. Click a data heading twice to reverse sorting across the full period. Map and channel detail buttons stay with their records.
+
+The browser remembers the period and interval for each node and the metric for each history type. Select a bar in **Routed transactions** or **Successful rebalance history** to see its matching transactions and fees. With the chart focused, use the arrow keys and press Enter to open the list.
+
+Hours begin on the local clock hour. Longer hourly intervals start at multiples of the selected interval from midnight. Weeks begin on Monday. These views keep the selected elapsed period, so the first and last columns can be partial. **1 day** uses local calendar dates from midnight to midnight, including today through the last refresh. Each view uses the same period for the chart, table and totals.
 
 Events are counted or summed in each interval. Effective ppm uses total fees and total volume. Empty intervals mean no matching records and have no effective rate. Snapshot charts use the latest observation per interval and leave gaps when data is missing. The map chart counts saved snapshots.
 

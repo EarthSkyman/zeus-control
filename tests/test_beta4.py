@@ -66,8 +66,9 @@ class Beta4(unittest.TestCase):
             self.assertEqual(post("/login", dict(req, **change))[0], 400)
         self.assertEqual(post("/login", dict(req, node="unknown"))[0], 409)
         self.assertEqual(post("/login", dict(req, current=password+"x"))[0], 403)
-        self.assertEqual(post("/login", req)[0], 403)
         self.assertFalse(target.exists())
+        # test_password_backoff checks both sides of the one-second boundary
+        # with a controlled clock. A real verification can itself take longer.
         time.sleep(1.2)
         self.assertEqual(post("/login", req), (200, b"{}"))
         after = view()
