@@ -1,0 +1,31 @@
+name: Attach verified 1.4.0 files to the release draft
+on:
+  push:
+    branches: [stage-assets-v1.4.0]
+permissions: {}
+jobs:
+  attach:
+    if: github.repository == 'EarthSkyman/zeus-control' && github.actor == 'EarthSkyman'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 2ae9331e198eeeb75525ff3dac9096c9ae8a8d2f
+          persist-credentials: false
+      - name: Check frozen manifest, file digests and detached signatures
+        run: |
+          echo 'def0930be1f4a8ab91c695baf6a5a8cf41f789b66aef075682ef618c8ab89d5f  SHA256SUMS' | sha256sum -c
+          sha256sum --strict -c SHA256SUMS
+          test "$(git ls-files | wc -l)" = 14
+          for file in *.deb *.rpm *.tar.gz migrate-1.4.0.sh; do
+            openssl pkeyutl -verify -rawin -pubin -inkey release.pem -in "$file" -sigfile "$file.sig"
+          done
+      - name: Attach files only to the unmodified empty draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/EarthSkyman/zeus-control/releases/505773746 | jq -e '.target_commitish == "3ffb11cc2b73183dc51eca0e2143161ab94627b5" and .draft and .tag_name == "v1.4.0" and (.assets | length == 0)'
+          gh release upload v1.4.0 --repo EarthSkyman/zeus-control SHA256SUMS release.pem *.deb *.rpm *.tar.gz migrate-1.4.0.sh *.sig
