@@ -1,5 +1,9 @@
 # Zeus Control — 1.4.0 (CLN + LND)
 
+[![Zeus verification](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml)
+
+[Trust and verification](TRUST.md) · [Test results](docs/validation/README.md) · [Changelog](CHANGELOG.md)
+
 [Latest published version](https://github.com/EarthSkyman/zeus-control/releases/latest) · [Linux installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0) · [Installation and verification](SETUP.md#start)
 
 Version 1.4.0 adds Advanced Fees with per-channel pricing graphs and minute-level reviews, peer exclusions in Simple Rebalance, and storage controls for local observations. Existing fee schedules retain their settings. Advanced Fees starts off.
