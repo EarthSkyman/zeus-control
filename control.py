@@ -21,7 +21,7 @@ from native import need
 from web import setup
 
 # Daniel 12:1
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 UPDATE_FORMAT = 1
 HOME = Path.home() / ".local/share/zeus-control"
 FILES = """install_clboss.py full_auto.py clboss-xbt.patch joint_fit.py advanced_fees.py directional.py waiting.py availability.py evidence.py market.py market_store.py obs_codec.py market_fields.py refill.py decision_trace.py decision_store.py history_recovery.py live.py live_fields.py live_store.py observations.py inventory.py plugin_runner.py plugins.py operator_api.py static/zeus_mcp.py API.md lnd.py access.py recovery.py bundled.py integration.py bridge.py control.py earnings.py economics.py graph.py manager.py strategies.py formulas.py native.py options.json

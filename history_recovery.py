@@ -13,6 +13,7 @@ DAY = 86400
 VERSION = 1
 BATCH = 96
 GROUPS = ("forwards", "attempts", "support")
+DAILY = ("network_availability", "peer_connections")
 TERMINAL = ("settled", "local_failed", "failed")
 
 
@@ -26,6 +27,19 @@ class Drift(Exception):
 
 class Limit(Exception):
     pass
+
+
+def scratch_body(raw):
+    # Only the disposable plan uses BLOBs. Hash and store the original JSON.
+    if len(raw) >= 512:
+        encoded = zlib.compress(raw.encode(), 1)
+        if len(encoded) < len(raw):
+            return encoded
+    return raw
+
+
+def original_body(raw):
+    return zlib.decompress(raw).decode() if isinstance(raw, bytes) else raw
 
 
 def stamp(x):
@@ -252,7 +266,9 @@ class Plan:
         self.ping_times = {}
         self.db = sqlite3.connect(":memory:", check_same_thread=False)
         self.db.row_factory = sqlite3.Row
-        self.db.executescript("""pragma temp_store=memory;pragma max_page_count=32768;
+        # Larger pages avoid a whole overflow page for each wide WITHOUT ROWID
+        # sample. Keep the same 128 MiB scratch budget across SQLite builds.
+        self.db.executescript("""pragma page_size=16384;pragma temp_store=memory;pragma max_page_count=8192;
   create table plan(src text,key text,at integer,day text,pair text,status text,reason text,fact text,body text,kind text,primary key(src,key)) without rowid;
   create index fact_match on plan(fact);
   create table staging(id integer primary key,body text,ref text);
@@ -343,7 +359,7 @@ class Plan:
                 status or body.get("status", "observed"),
                 reason,
                 fact,
-                pack(body),
+                scratch_body(pack(body)) if kind == "support" else pack(body),
                 kind,
             ),
         )
@@ -1061,9 +1077,12 @@ class Plan:
         self.tick()
         try:
             fn()
-        except (Drift, Stop):
+        except (Drift, Stop, Limit, MemoryError):
             raise
         except Exception as e:
+            # SQLITE_FULL can roll back ALL previously staged sources.
+            if isinstance(e, sqlite3.Error) and getattr(e, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+                raise Limit from e
             self.source(t)["status"] = (
                 "unavailable"
                 if isinstance(e, (FileNotFoundError, NotImplementedError))
@@ -1104,6 +1123,9 @@ class Plan:
         return self.finish()
 
     def finish(self):
+        self.tick()
+        if self.db.execute("select count(*) from plan").fetchone()[0] != self.count:
+            raise Drift
         with (reader(self.m.path) if self.m.path.exists() else nullcontext()) as db:
             if db is not None and exists(db, "recovery_scope"):
                 check_schema(db, self.scope)
@@ -1147,6 +1169,22 @@ class Plan:
         )
         h.update(b"OBS-04.1")
         facts = set()
+        # Older versions included the running counters in the identity. Bind
+        # revisions to the first imported fact for that source, UTC day and peer.
+        days = {}
+        if db is not None and "support" in self.groups:
+            for day in range(self.start // DAY, (self.end - 1) // DAY + 1):
+                at = day * DAY * NS
+                for src, body, fact, imported in db.execute(
+                    "select src,body,fact,imported from recovery_evidence "
+                    "where at=? and src in (?,?)", (at, *DAILY)
+                ):
+                    peer = json.loads(body).get("peer")
+                    if peer:
+                        key = (src, at, peer)
+                        days[key] = min(days.get(key, (imported, fact)), (imported, fact))
+                        if len(days) > 160000:
+                            raise Limit
         fresh = extra = size = 0
         self.db.execute("alter table plan add column evidence text")
         self.db.execute("alter table plan add column disposition text")
@@ -1154,6 +1192,9 @@ class Plan:
         for index, x in enumerate(self.db.execute("select * from plan order by src,key")):
             if index % 128 == 0:
                 self.tick()
+            staged = x["body"]
+            if isinstance(staged, bytes):
+                x = dict(x, body=original_body(staged))
             src = x["src"]
             f = json.loads(x["body"])
             reason = x["reason"]
@@ -1163,6 +1204,11 @@ class Plan:
             payload = x["body"]
             recorded = x["at"]
             known = False
+            if src in DAILY and (src, recorded, f.get("peer")) in days:
+                # A partial-day replay cannot date increments observed after
+                # its cutoff. Keep the saved snapshot until the day is closed.
+                fact = days[src, recorded, f["peer"]][1]
+                known = recorded + DAY * NS > self.end * NS
             if src == "networkevents" and "members" in f:
                 remaining = set(f["members"])
                 if db is not None:
@@ -1199,8 +1245,9 @@ class Plan:
                     facts.add(fact)
             self.miss(src, disposition)
             self.db.execute(
-                "update plan set evidence=?,disposition=?,body=?,at=? where src=? and key=?",
-                (eid, disposition, payload, recorded, src, x["key"]),
+                "update plan set evidence=?,disposition=?,fact=?,body=?,at=? where src=? and key=?",
+                (eid, disposition, fact, staged if payload == x["body"] else scratch_body(payload),
+                 recorded, src, x["key"]),
             )
             s = self.sources[src]
             s.setdefault("states", Counter())[x["status"]] += 1
@@ -1430,7 +1477,8 @@ def persist(p, params, stop, progress, resume=False):
             for x in batch:
                 if x["disposition"] == "already linked":
                     continue
-                f = json.loads(x["body"])
+                raw = original_body(x["body"])
+                f = json.loads(raw)
                 at = x["at"] or f.get("run_at")
                 if not at or at < (now // NS - 180 * DAY) * NS:
                     raise Drift
@@ -1443,7 +1491,7 @@ def persist(p, params, stop, progress, resume=False):
                         x["key"],
                         at,
                         x["reason"],
-                        x["body"],
+                        raw,
                         now,
                     ),
                 )

@@ -1,12 +1,12 @@
-# Zeus Control 1.4.0 · Linux setup (CLN + LND)
+# Zeus Control 1.4.1 · Linux setup (CLN + LND)
 
-Zeus Control 1.4.0 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
+Zeus Control 1.4.1 supports XBT Core Lightning (CLN) and XBT Lightning Fork (LND). Each installation manages one node. See [setup and backend requirements](SETUP.md) for supported versions and differences.
 
 Zeus Control targets Debian 13, Ubuntu 24.04 or 26.04 LTS and Fedora 44 on x86-64 or ARM64 with systemd, a normal login session and a browser. Use a dedicated, trusted Linux account. A process running as the same user as either daemon can spend wallet funds. Test with disposable nodes before committing funds. No independent audit has been performed.
 
 ## Start
 
-One version covers both backends. Check `uname -m` and `/etc/os-release`. For a new installation, use the matching file from the [1.4.0 installer release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0). Existing 1.0.0 installations can use the [dashboard updater](#updates-and-trust).
+Application 1.4.1 uses the 1.4.0 system installers. Choose the latest stable patch in Setup or use Updates after installation. Check `uname -m` and `/etc/os-release`. For a new installation, use the matching file from the [1.4.0 installer release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0). Existing 1.0.0 installations can use the [dashboard updater](#updates-and-trust).
 
 | System | x86_64 | aarch64 |
 |---|---|---|
@@ -22,7 +22,7 @@ One version covers both backends. Check `uname -m` and `/etc/os-release`. For a 
 
 The package version identifies the system launcher, service units, dependencies, native binaries and offline application. It can stay at 1.4.0 across application patches. The dashboard and Setup share the active application version for each Linux account.
 
-On first dashboard installation the final checkbox defaults to checking GitHub for a newer stable 1.3.x patch. This contacts GitHub and may disclose your IP address. Uncheck the update option to install the bundled application offline. New node provisioning may still require network access. Setup uses the bundled application if discovery is unreachable or no compatible patch is found. If a selected download or its verification fails, installation stops. Retry or explicitly select the offline option. Reopen Setup to see the active version under Updates.
+On first dashboard installation the final checkbox defaults to checking GitHub for a newer stable 1.4.x patch. This contacts GitHub and may disclose your IP address. Uncheck the update option to install the bundled application offline. New node provisioning may still require network access. Setup uses the bundled application if discovery is unreachable or no compatible patch is found. If a selected download or its verification fails, installation stops. Retry or explicitly select the offline option. Reopen Setup to see the active version under Updates.
 
 Existing installations retain their current version until you approve an update. Use a new system package when the platform requirements change. The source installer uses the verified local archive you supply.
 
@@ -105,10 +105,10 @@ The updater runs under the same Linux account in a separate user service. It ver
 
 **System → Backups** checks a configured encrypted archive against the current recovery material or creates a new encrypted copy after confirmation. A checksum check cannot replace a recovery drill. Use local Setup for initial configuration and offline recovery. **About Zeus** lists the dashboard version and node identity.
 
-### Desktop or SSH upgrade from 1.3.0, 1.2.0, 1.1.0, 1.0.0 or Beta 5 through 6.2
+### Desktop or SSH upgrade from 1.4.0, 1.3.0, 1.2.0, 1.1.0, 1.0.0 or Beta 5 through 6.2
 
 1. You can stay on your current version. Daily notifications start off and only check for releases. Verify your recovery kit, back up dashboard state with the dashboard stopped, disable both rebalance schedules and clear queued and pending work before updating. Keep CLN or LND and the chain backend online.
-2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.4.0** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
+2. As the original Linux user, open **Zeus Control → Updates → Check GitHub**. Select **Install 1.4.1** and confirm. Allow the dashboard to restart. Do this separately for each operator. No package reinstall is needed for this per-account upgrade.
 3. Refresh the dashboard and verify the node ID, settings, history and backup status before re-enabling schedules. If the check fails, keep automation off and inspect the error. Never erase pending work to get past a check.
 4. The running setup session still serves its original code. Exit that process or wait for its 30-minute session to end. Open **Zeus Control** from the desktop again. Over SSH run `~/.local/share/zeus-control/zeus-setup --no-browser` with the same tunnel. Use this path if a custom desktop entry overrides the shortcut. Keep session links private.
 

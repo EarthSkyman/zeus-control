@@ -116,6 +116,53 @@ class History(unittest.TestCase):
             self.db.execute("select count(*) from economic_events").fetchone()[0], 180
         )
 
+    def test_full_scratch_cannot_publish_partial_preview(self):
+        self.setup()
+        self.populate(3)
+        self.db.commit()
+        p = hr.Plan(self.w, self.at, self.end, list(hr.GROUPS))
+        self.addCleanup(p.close)
+        pages = p.db.execute("pragma page_count").fetchone()[0]
+        p.db.execute(f"pragma max_page_count={pages + 2}")
+        def overflow():
+            self.assertGreater(p.db.execute("select count(*) from plan").fetchone()[0], 0)
+            p.db.execute("insert into staging values(-1,zeroblob(262144),'test')")
+        with patch.object(p, "lifecycle", overflow), self.assertRaises(hr.Limit):
+            p.scan()
+        self.assertFalse(hasattr(p, "result"))
+        with self.assertRaises(hr.Drift):
+            p.finish()
+        self.assertFalse(hr.checkpoint(self.w))
+
+    def test_compressed_mixed_recovery_preserves_previous_import(self):
+        self.setup()
+        self.populate(5)
+        self.db.execute("create table fee_history(node,channel,hour,at,metrics)")
+        metrics = json.dumps({key + str(size): size for key in hr.SIZED
+                              for size in range(1000, 1010)})
+        self.db.executemany("insert into fee_history values(?,?,?,?,?)",
+                            [(base.PIN, str(i), 1, self.at, metrics) for i in range(120)])
+        with patch.object(hr, "scratch_body", lambda raw: raw):
+            original = self.plan(hr.GROUPS)
+            with self.assertRaises(hr.Stop):
+                self.persist(original, stop=True)
+        with self.w.m.transaction(False) as db:
+            prior = [tuple(row) for row in db.execute("select * from recovery_evidence")]
+        retry = self.plan(hr.GROUPS)
+        self.assertEqual(original.token, retry.token)
+        self.assertEqual(retry.result["links"], retry.rows - len(prior))
+        self.assertEqual(retry.db.execute(
+            "select count(*) from plan where typeof(body)='blob'").fetchone()[0], 120)
+        self.persist(retry, resume=True)
+        with self.w.m.transaction(False) as db:
+            rows = {tuple(row) for row in db.execute("select * from recovery_evidence")}
+            self.assertTrue(set(prior).issubset(rows))
+            self.assertEqual(len(rows), retry.rows)
+            self.assertEqual(db.execute(
+                "select count(*) from recovery_evidence where typeof(body)!='text'").fetchone()[0], 0)
+        again = self.plan(hr.GROUPS)
+        self.assertEqual((again.result["links"], again.result["facts"]), (0, 0))
+
     def test_multiset(self):
         self.setup()
         self.populate(4)
@@ -327,6 +374,33 @@ class History(unittest.TestCase):
         p.scan()
         return p
 
+    def test_partial_day_replay_and_final_totals(self):
+        self.setup()
+        day = int(time.time()) // hr.DAY - 2
+        self.at = day * hr.DAY
+        for table in hr.DAILY:
+            self.db.execute(f"create table {table}(node,day,peer,enabled,samples)")
+            self.db.execute(f"insert into {table} values(?,?,?,?,?)",
+                            (base.PIN, day, "A", 2, 3))
+        groups = ("support",)
+        first = self.window(0, 3600, groups)
+        self.assertEqual(first.result["facts"], 2)
+        self.persist(first)
+        for table in hr.DAILY:
+            self.db.execute(f"update {table} set samples=5")
+        self.assertEqual(self.window(0, 3600, groups).result["links"], 0)
+        self.db.execute("insert into peer_connections values(?,?,?,?,?)",
+                        (base.PIN, day, "B", 2, 3))
+        final = self.window(0, hr.DAY, groups)
+        self.assertEqual((final.result["facts"], final.result["links"], final.result["detail"]),
+                         (1, 3, 2))
+        self.persist(final)
+        self.assertEqual(self.window(0, hr.DAY, groups).result["links"], 0)
+        with self.w.m.transaction(False) as db:
+            self.assertEqual(tuple(db.execute(
+                "select count(*),count(distinct fact) from recovery_evidence"
+            ).fetchone()), (5, 3))
+
     def test_historical_sizes_and_accounting(self):
         self.setup()
         self.db.execute("create table fee_history(node,channel,hour,at,metrics)")
@@ -346,6 +420,7 @@ class History(unittest.TestCase):
         self.assertEqual(stats["network.median"]["preserved"], 1)
         samples = {}
         for at, raw in p.db.execute("select at,body from plan where src='fee_history'"):
+            raw = hr.original_body(raw)
             self.assertEqual(at, self.at * NS)
             self.assertNotIn("secret", raw)
             self.assertNotIn("privateLabel", raw)

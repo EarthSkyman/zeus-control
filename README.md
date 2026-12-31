@@ -1,10 +1,8 @@
-# Zeus Control — 1.4.0 (CLN + LND)
-
-[![Zeus verification](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml)
-
-[Trust and verification](TRUST.md) · [Test results](docs/validation/README.md) · [Changelog](CHANGELOG.md)
+# Zeus Control — 1.4.1 (CLN + LND)
 
 [Latest published version](https://github.com/EarthSkyman/zeus-control/releases/latest) · [Linux installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0) · [Installation and verification](SETUP.md#start)
+
+Version 1.4.1 fixes large combined history imports. If you imported with 1.4.0, preview the same period and sources again. Review new evidence before importing. Zeus preserves existing records and skips previously imported evidence. The 1.4.0 system installers remain current.
 
 Version 1.4.0 adds Advanced Fees with per-channel pricing graphs and minute-level reviews, peer exclusions in Simple Rebalance, and storage controls for local observations. Existing fee schedules retain their settings. Advanced Fees starts off.
 
@@ -68,11 +66,11 @@ Switch to **Zeus Advanced** from the top of the sidebar. Use **Guide** to show c
 
 See the [operator guide](OPERATIONS.md) for calculation details, daemon differences and troubleshooting, and [setup and recovery](SETUP.md) for installation, upgrades and rollback.
 
-## Already running 1.3.0, 1.2.0, 1.1.0, 1.0.0 or Beta 5 through 6.2?
+## Already running 1.4.0, 1.3.0, 1.2.0, 1.1.0, 1.0.0 or Beta 5 through 6.2?
 
-These versions can upgrade directly to 1.4.0. If your installed updater blocks a pending operation, use the [optional signed migration utility](SETUP.md#optional-migration-utility) to review it. Only verified cases support a warning override.
+These versions can upgrade directly to 1.4.1. If your installed updater blocks a pending operation, use the [optional signed migration utility](SETUP.md#optional-migration-utility) to review it. Only verified cases support a warning override.
 
-Updates are optional. If you installed through the system package, verify your backups, pause fee and rebalance schedules, cancel unsent groups and let pending work finish. Open **Zeus Control → Updates → Check GitHub**, choose **Install 1.4.0** and confirm. Reload the dashboard and check the node identity before resuming automation. The same signed download includes the updated setup wizard for that account. [Desktop, SSH and rollback instructions](SETUP.md#updates-and-trust). Source installs use [source upgrade](#source-upgrade).
+Updates are optional. If you installed through the system package, verify your backups, pause fee and rebalance schedules, cancel unsent groups and let pending work finish. Open **Zeus Control → Updates → Check GitHub**, choose **Install 1.4.1** and confirm. Reload the dashboard and check the node identity before resuming automation. The same signed download includes the updated setup wizard for that account. [Desktop, SSH and rollback instructions](SETUP.md#updates-and-trust). Source installs use [source upgrade](#source-upgrade).
 
 ## Native installer (CLN + LND)
 
@@ -82,7 +80,7 @@ Installation and recovery tests used isolated systems and disposable nodes. Veri
 
 [Remote Access](SETUP.md#remote-access) provides SSH forwarding commands and opt-in Tailscale dashboard access for selected devices on CLN and LND.
 
-The CLN wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. The 1.4.0 installers include an offline copy. On first installation Setup checks GitHub for newer signed stable 1.3.x application patches by default. Existing operators use Updates. The native package provides the initial launcher, dependencies, service definitions and bundled binaries. Changes to these system components require a separate package upgrade.
+The CLN wizard can reuse synchronized local Knots or reach a remote instance through a verified SSH host. It can select mounted backup drives, configure startup before login, set a dashboard password and install signed dashboard updates from GitHub. The 1.4.0 installers include an offline copy. On first installation Setup checks GitHub for newer signed stable 1.4.x application patches by default. Existing operators use Updates. The native package provides the initial launcher, dependencies, service definitions and bundled binaries. Changes to these system components require a separate package upgrade.
 
 ## Dashboard-only installation (CLN + LND)
 
@@ -95,17 +93,17 @@ The dashboard-only installer leaves CLN, its wallet, system services and network
 ## Source upgrade
 
 1. Disable both rebalance schedules and finish pending operations. Stop the dashboard and back up the private installation directory, daemon configuration, and node recovery material separately.
-2. Download the **zeus-control-1.4.0.tar.gz** release asset and its **.sig** into an empty directory. Use an independently verified public key at the path below. [Check its fingerprint](SETUP.md#updates-and-trust) before running the installer.
+2. Download the **zeus-control-1.4.1.tar.gz** release asset and its **.sig** into an empty directory. Use an independently verified public key at the path below. [Check its fingerprint](SETUP.md#updates-and-trust) before running the installer.
 3. As the original operator, run
 
 ```sh
-openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in zeus-control-1.4.0.tar.gz -sigfile zeus-control-1.4.0.tar.gz.sig &&
-tar -xzf zeus-control-1.4.0.tar.gz &&
-cd zeus-control-1.4.0 &&
+openssl pkeyutl -verify -pubin -inkey release.pem -rawin -in zeus-control-1.4.1.tar.gz -sigfile zeus-control-1.4.1.tar.gz.sig &&
+tar -xzf zeus-control-1.4.1.tar.gz &&
+cd zeus-control-1.4.1 &&
 ./install.sh update
 ```
 
-Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the 1.4.0 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
+Restart the dashboard with the installed launcher and reload your browser. The update preserves node binding, token, settings mode and journal. It leaves CLN or LND running. If you need to revert, turn off both schedulers, cancel queued work, resolve pending operations and stop Zeus Control. Run `./install.sh rollback` from the 1.4.1 directory. This switches code only. Never replace the journal with an older copy to bypass a pending operation.
 
 ## Dashboard-only quick start
 
