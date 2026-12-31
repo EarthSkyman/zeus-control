@@ -1,5 +1,9 @@
 # Zeus Control — 1.4.1 (CLN + LND)
 
+[![Zeus verification](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml)
+
+[Trust and verification](TRUST.md) · [Test results](docs/validation/README.md) · [Changelog](CHANGELOG.md)
+
 [Latest published version](https://github.com/EarthSkyman/zeus-control/releases/latest) · [Linux installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0) · [Installation and verification](SETUP.md#start)
 
 Version 1.4.1 fixes large combined history imports. If you imported with 1.4.0, preview the same period and sources again. Review new evidence before importing. Zeus preserves existing records and skips previously imported evidence. The 1.4.0 system installers remain current.
