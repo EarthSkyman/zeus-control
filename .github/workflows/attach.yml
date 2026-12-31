@@ -1,0 +1,32 @@
+name: Attach verified 1.4.1 files to the release draft
+on:
+  push:
+    branches: [stage-assets-v1.4.1]
+permissions: {}
+jobs:
+  attach:
+    if: github.repository == 'EarthSkyman/zeus-control' && github.actor == 'EarthSkyman'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: eb66934806553907c2589d9f25f0919dc98a1012
+          persist-credentials: false
+      - name: Check frozen manifest, file digests and detached signatures
+        run: |
+          echo '618a9da3cdc675abc3d5b4c40acd940528d6157b5c84d4ef80b304919a318254  SHA256SUMS' | sha256sum -c
+          echo '5ba00213d731f6247ee918cf1c95efe846f4d58e2563eb45ff21a38530f142ac  zeus-control-1.4.1.tar.gz.sig' | sha256sum -c
+          sha256sum --strict -c SHA256SUMS
+          test "$(git ls-files | wc -l)" = 3
+          curl --proto '=https' -fsSL --retry 3 https://raw.githubusercontent.com/EarthSkyman/zeus-control/49e545c383c7ef0539d72d681cd5c64d60b3765f/packaging/release.pem -o "$RUNNER_TEMP/key.pem"
+          echo "105b3ad388856fcfe12e409d6f105cc69259f806d075e5a562ddd6527c964d0b  $RUNNER_TEMP/key.pem" | sha256sum -c
+          openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/key.pem" -in zeus-control-1.4.1.tar.gz -sigfile zeus-control-1.4.1.tar.gz.sig
+      - name: Attach files only to the unmodified empty draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/EarthSkyman/zeus-control/releases/505941147 | jq -e '.target_commitish == "49e545c383c7ef0539d72d681cd5c64d60b3765f" and .draft and .tag_name == "v1.4.1" and (.assets | length == 0)'
+          gh release upload v1.4.1 --repo EarthSkyman/zeus-control SHA256SUMS zeus-control-1.4.1.tar.gz zeus-control-1.4.1.tar.gz.sig
