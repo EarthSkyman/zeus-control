@@ -2,7 +2,18 @@
 
 Zeus Control manages a funded Lightning node. Treat the dashboard, Setup, the installer and their Linux account as trusted software with access to funds. Test on a disposable node first. No independent security audit or byte-for-byte reproduction of the installer has been established.
 
-[Signed release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0) · [Public checks](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml) · [Test record](docs/validation/README.md) · [Changes](CHANGELOG.md)
+[Application patch](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.1) · [System installers](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0) · [Public checks](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml) · [Test record](docs/validation/README.md) · [Changes](CHANGELOG.md)
+
+## Verify the 1.4.1 application update
+
+The 1.4.0 installers and key remain current. Setup and the dashboard verify updates automatically. For manual checks, download the three assets from [v1.4.1](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.1) into a separate directory. Use an independently trusted release key as described below.
+
+```sh
+sha256sum --check SHA256SUMS
+openssl pkeyutl -verify -rawin -pubin -inkey release.pem -in zeus-control-1.4.1.tar.gz -sigfile zeus-control-1.4.1.tar.gz.sig
+```
+
+The expected archive SHA-256 is `d34ca4b69bb953d3217e4d7764c898c9a3e06d3c04a3bf9ca45e27b906a78702`. The [application snapshot](https://github.com/EarthSkyman/zeus-control/tree/49e545c383c7ef0539d72d681cd5c64d60b3765f) matches the signed archive. The [download mirror](https://github.com/EarthSkyman/zeus-control/tree/eb66934806553907c2589d9f25f0919dc98a1012) contains the same files.
 
 ## Before installing v1.4.0
 
@@ -50,7 +61,7 @@ To repeat the signature and source checks, use a clone with the v1.4.0 tag, Pyth
 
 ```sh
 git rev-parse refs/tags/v1.4.0
-python3 -IBS .github/checks/release.py /path/to/downloads
+python3 -IBS .github/checks/release.py /path/to/downloads v1.4.0
 ```
 
 Expected tag commit `3ffb11cc2b73183dc51eca0e2143161ab94627b5`. To inspect later changes use the [public comparison](https://github.com/EarthSkyman/zeus-control/compare/v1.4.0...main). Main can contain newer tests and documentation. A commit or a passing test does not trigger an installed update.

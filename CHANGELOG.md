@@ -2,6 +2,12 @@
 
 [Latest stable downloads](https://github.com/EarthSkyman/zeus-control/releases/latest) · [How to verify](TRUST.md) · [Test evidence](docs/validation/README.md)
 
+## [v1.4.1](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.1)
+
+- Fixed missing records in large combined history imports. Recovery now compresses temporary data and stops if it cannot stage the full import.
+- Repeating a partial-day import skips previously imported daily peer counters. Completed-day updates stay linked to the same history.
+- If you imported with 1.4.0, preview the same period and sources again to recover missing records. The 1.4.0 Linux installers remain current.
+
 ## [v1.4.0](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0)
 
 - Advanced Fees adds pricing curves, independent liquidity thresholds and final base and ppm adjustments. Compare original and adjusted fees by channel and payment size. Fee review intervals now support minutes.

@@ -2,11 +2,19 @@
 
 [Public Actions history](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml) · [Trust and verification](../../TRUST.md) · [Changelog](../../CHANGELOG.md)
 
+## v1.4.1
+
+[Signed application](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.1) · [Application snapshot](https://github.com/EarthSkyman/zeus-control/tree/49e545c383c7ef0539d72d681cd5c64d60b3765f) · [Verification guide](../../TRUST.md)
+
+The maintainer ran 721 tests on Debian 13. The original signed 1.4.0 amd64 installer accepted the signed patch with CLN and LND test fixtures. Fresh Setup, upgrade, forced health failure, rollback, retry and state retention passed. A live CLN history recovery check preserved existing evidence and found no additions on repeat preview. The [1.4.0 platform limits](v1.4.0.md) still apply.
+
+All three release assets matched the expected bytes after anonymous download. The signature verified and every archived file matched the tag. The original 1.0.0 through 1.4.0 amd64 updaters discovered, verified and extracted the patch in isolated accounts. The [hosted job](https://github.com/EarthSkyman/zeus-control/actions/runs/53056969401) verified and attached files only. The [manual download workflow](../../.github/workflows/downloads.yml) can repeat the public checks while 1.4.1 is latest.
+
 ## v1.4.0
 
 [Maintainer checks and limitations](v1.4.0.md) · [Application snapshot](https://github.com/EarthSkyman/zeus-control/tree/3ffb11cc2b73183dc51eca0e2143161ab94627b5) · [Release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0)
 
-The [manual download workflow](../../.github/workflows/downloads.yml) checks 14 files and tests discovery and extraction with the original 1.0.0 through 1.3.0 updaters while 1.4.0 is the latest release. See the [workflow history](https://github.com/EarthSkyman/zeus-control/actions/workflows/downloads.yml) for completed runs.
+The 1.4.0 download checks covered 14 files and discovery with the original 1.0.0 through 1.3.0 updaters. See the [workflow history](https://github.com/EarthSkyman/zeus-control/actions/workflows/downloads.yml) for completed runs.
 
 ## v1.3.0 · 2026-12-27 UTC
 

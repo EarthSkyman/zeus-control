@@ -177,6 +177,17 @@ jobs:
       - name: Exercise CLN and LND on the native Debian package
         run: bash .github/checks/native.sh "$RUNNER_TEMP/current/zeus-control_1.4.0_${{ matrix.cpu }}.deb"
 
+      - name: Verify the signed 1.4.1 patch and its exact source
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/EarthSkyman/zeus-control.git refs/tags/v1.4.1:refs/tags/v1.4.1
+          patch="$RUNNER_TEMP/patch-141"
+          mkdir "$patch"
+          for name in SHA256SUMS zeus-control-1.4.1.tar.gz{,.sig}; do
+            curl --proto '=https' -fsSL --retry 5 --max-time 180 "https://github.com/EarthSkyman/zeus-control/releases/download/v1.4.1/$name" -o "$patch/$name"
+          done
+          (cd "$patch" && echo '618a9da3cdc675abc3d5b4c40acd940528d6157b5c84d4ef80b304919a318254  SHA256SUMS' | sha256sum -c && sha256sum -c SHA256SUMS)
+          python3 -IBS .github/checks/release.py "$patch" v1.4.1
+
   build:
     name: Build from source and test CLN and LND
     runs-on: ubuntu-24.04

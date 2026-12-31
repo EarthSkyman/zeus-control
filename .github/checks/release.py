@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tarfile
 
-TAG = sys.argv[2] if len(sys.argv) > 2 else "v1.4.0"
+TAG = sys.argv[2] if len(sys.argv) > 2 else "v1.4.1"
 COMMIT = {
     "v1.4.1": "49e545c383c7ef0539d72d681cd5c64d60b3765f",
     "v1.4.0": "3ffb11cc2b73183dc51eca0e2143161ab94627b5",
