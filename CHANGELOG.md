@@ -2,6 +2,15 @@
 
 [Latest stable downloads](https://github.com/EarthSkyman/zeus-control/releases/latest) · [How to verify](TRUST.md) · [Test evidence](docs/validation/README.md)
 
+## [v1.4.0](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0)
+
+- Advanced Fees adds pricing curves, independent liquidity thresholds and final base and ppm adjustments. Compare original and adjusted fees by channel and payment size. Fee review intervals now support minutes.
+- Exclude peers in Simple Rebalance and sort channel balances by percentage.
+- Review storage use by data type, adjust the observation limit and inspect recorded forwarding fees and liquidity samples.
+- Optional Full Auto requires a separate CLBOSS installation on compatible local CLN nodes. Enabling it stops other automations. Review spending permissions before activation. Automatic channel opening defaults to off.
+
+[Validation and coverage limits](docs/validation/v1.4.0.md)
+
 ## [v1.3.0](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.3.0) · 2026-12-27 UTC
 
 - Auto Rebalance allows larger payments, fee rates, budgets and timing values. Advanced payments can exceed 1 million sat.

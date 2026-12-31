@@ -113,7 +113,7 @@ jobs:
       - name: Exercise CLN and LND on the native Debian package
         run: bash .github/checks/native.sh "$RUNNER_TEMP/current/zeus-control_1.2.0_${{ matrix.cpu }}.deb"
 
-  current:
+  stable_130:
     name: Signed v1.3.0 and CLN + LND on ${{ matrix.cpu }}
     strategy:
       fail-fast: false
@@ -144,6 +144,38 @@ jobs:
         run: python3 -IBS .github/checks/release.py "$RUNNER_TEMP/current" v1.3.0
       - name: Exercise CLN and LND on the native Debian package
         run: bash .github/checks/native.sh "$RUNNER_TEMP/current/zeus-control_1.3.0_${{ matrix.cpu }}.deb"
+
+  current:
+    name: Signed v1.4.0 and CLN + LND on ${{ matrix.cpu }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: amd64
+            runner: ubuntu-24.04
+          - cpu: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch the signed files from the 1.4.0 release
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/EarthSkyman/zeus-control.git refs/tags/v1.4.0:refs/tags/v1.4.0
+          files="$RUNNER_TEMP/current"
+          mkdir "$files"
+          base=https://github.com/EarthSkyman/zeus-control/releases/download/v1.4.0
+          for name in zeus-control_1.4.0_{amd64,arm64}.deb zeus-control-1.4.0-1.{x86_64,aarch64}.rpm zeus-control-1.4.0.tar.gz migrate-1.4.0.sh; do
+            for file in "$name" "$name.sig"; do
+              curl --proto '=https' -fsSL --retry 5 --max-time 180 "$base/$file" -o "$files/$file"
+            done
+          done
+      - name: Verify all six signatures and compare the application archive with its tag
+        run: python3 -IBS .github/checks/release.py "$RUNNER_TEMP/current" v1.4.0
+      - name: Exercise CLN and LND on the native Debian package
+        run: bash .github/checks/native.sh "$RUNNER_TEMP/current/zeus-control_1.4.0_${{ matrix.cpu }}.deb"
 
   build:
     name: Build from source and test CLN and LND

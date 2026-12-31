@@ -5,8 +5,9 @@ import subprocess
 import sys
 import tarfile
 
-TAG = sys.argv[2] if len(sys.argv) > 2 else "v1.3.0"
+TAG = sys.argv[2] if len(sys.argv) > 2 else "v1.4.0"
 COMMIT = {
+    "v1.4.0": "3ffb11cc2b73183dc51eca0e2143161ab94627b5",
     "v1.3.0": "b49ba6a1ebcbfa6b4fbefb958100da01cbb2e173",
     "v1.2.0": "282f6e78c1a98bd786f268905c5b1e6dec1f294e",
     "v1.0.0": "ebd0bd44d714da59f900fc0354ecee79c82969ab",
@@ -16,6 +17,14 @@ KEY = Path("packaging/release.pem")
 FINGERPRINT = "c7852ac08842c4b5ef802d623a4347f2463ca43969a68e61086b269b838d9033"
 SOURCE = f"zeus-control-{TAG[1:]}.tar.gz"
 DIGESTS = {
+    "v1.4.0": {
+        "zeus-control_1.4.0_amd64.deb": "25ca4491477fffef6af0a720998e267d3642858d8128ddc01ca07203d1be3da9",
+        "zeus-control_1.4.0_arm64.deb": "5a638de35bff397973cb3fd089739bc25253a35bea073af8a4651dd3a14a61d2",
+        "zeus-control-1.4.0-1.aarch64.rpm": "eb0fb28ae35da993a1636aec044d1e3cbb88dae1888230b8043e792d00f74f6b",
+        "zeus-control-1.4.0-1.x86_64.rpm": "c6a8872402ead752f6e220966307c5cde366c6f95c21267b4f47bcc86effdf4c",
+        "zeus-control-1.4.0.tar.gz": "19d694044fa73dbe1a93175af9db7aa991b134f798dcc005efa8907d96a5b7b4",
+        "migrate-1.4.0.sh": "c245499939a76d2af1927af000700ea9efcc7f5367ea3a2a99f719e8f12ff572"
+    },
     "v1.3.0": {
         "zeus-control_1.3.0_amd64.deb": "b1fa79c269ac9690ec6f44050fce8792fedda9263070d183cba0085b7229ef3b",
         "zeus-control_1.3.0_arm64.deb": "5a16e454c656c017d364de345246632ca1bddc1e9b452d8b4f4d7a558f1a053c",

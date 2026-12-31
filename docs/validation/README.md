@@ -2,6 +2,12 @@
 
 [Public Actions history](https://github.com/EarthSkyman/zeus-control/actions/workflows/verify.yml) · [Trust and verification](../../TRUST.md) · [Changelog](../../CHANGELOG.md)
 
+## v1.4.0
+
+[Maintainer checks and limitations](v1.4.0.md) · [Application snapshot](https://github.com/EarthSkyman/zeus-control/tree/3ffb11cc2b73183dc51eca0e2143161ab94627b5) · [Release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.4.0)
+
+The [manual download workflow](../../.github/workflows/downloads.yml) checks 14 files and tests discovery and extraction with the original 1.0.0 through 1.3.0 updaters while 1.4.0 is the latest release. See the [workflow history](https://github.com/EarthSkyman/zeus-control/actions/workflows/downloads.yml) for completed runs.
+
 ## v1.3.0 · 2026-12-27 UTC
 
 [Release](https://github.com/EarthSkyman/zeus-control/releases/tag/v1.3.0) · [Source at the tag](https://github.com/EarthSkyman/zeus-control/tree/b49ba6a1ebcbfa6b4fbefb958100da01cbb2e173) · [Signed files](https://github.com/EarthSkyman/zeus-control/tree/96d4888203703d704e72d08c1a912b3a9760fa74) · [Download and updater checks](https://github.com/EarthSkyman/zeus-control/actions/workflows/downloads.yml)
